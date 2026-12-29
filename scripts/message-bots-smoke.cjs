@@ -39,7 +39,9 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
     /** A channel's own tools address, from the private file its CLI was started with. */
     const tools = path.join(storage, 'channel-tools'); const known = new Set();
     const agent = async (engine, words) => {
-      await startChat(page, engine, words); const file = await until(async () => (await fs.readdir(tools).catch(() => [])).find((name) => !known.has(name)), `${engine} is given the tools`); known.add(file); const text = await fs.readFile(path.join(tools, file), 'utf8');
+      // A bot's chat has a file of its own: only one that comes with this channel is the channel's.
+      for (const name of await fs.readdir(tools).catch(() => [])) known.add(name);
+      await startChat(page, engine, words); const file = await until(async () => (await fs.readdir(tools).catch(() => [])).find((name) => !known.has(name)), `${engine} is given the tools`); const text = await fs.readFile(path.join(tools, file), 'utf8');
       const url = file.endsWith('.address') ? text.trim() : JSON.parse(text).mcpServers['trace-channels'].env.CODING_HUB_CHANNEL_TOOLS_URL; await page.getByText(`Reply 1 to: ${words}`, { exact: false }).first().waitFor({ timeout: 60000 });
       return async (action, body = {}) => { const answer = await fetch(`${url}/${action}`, { method: 'POST', body: JSON.stringify(body) }); const value = await answer.json(); return answer.ok ? value : { refused: value.error?.message ?? value.message ?? JSON.stringify(value) }; };
     };
@@ -75,7 +77,7 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
     await sheet.getByRole('button', { name: 'Cancel', exact: true }).click(); await asks.waitFor({ state: 'detached' }); assert.match((await claude('bot-message', { bot: 'Bram', text: 'merge it  now.', as_person: true })).refused, /said no/); assert.deepEqual(await mine('Merge it now.').then((all) => all.filter((text) => !text.includes('chose not to send'))), []);
 
     // The same for Codex: a Codex channel and a Codex bot.
-    const codex = await agent('Codex', 'Hello Codex'); assert.equal((await codex('bot-message', { bot: 'Tess', text: 'Test the parser' })).sent, true); const tested = await codex('bot-wait', { bot: 'Tess', timeoutSeconds: 60 }); assert.equal(tested.outcome, 'done', JSON.stringify(tested)); assert.match(tested.reply, /Test the parser/);
+    const codex = await agent('Codex', 'Hello Codex'); const asked = await codex('bot-message', { bot: 'Tess', text: 'Test the parser' }); assert.equal(asked.sent, true, JSON.stringify(asked)); const tested = await codex('bot-wait', { bot: 'Tess', timeoutSeconds: 60 }); assert.equal(tested.outcome, 'done', JSON.stringify(tested)); assert.match(tested.reply, /Test the parser/);
     assert.equal((await received('recv')).filter((entry) => entry.engine === 'codex' && /^\[Message from CH\d+|\n\[Message from CH\d+/.test(entry.text)).length, 1);
 
     // Off again with the channel tools: nothing answers.

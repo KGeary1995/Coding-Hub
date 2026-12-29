@@ -13,6 +13,14 @@
 
 Channels that were running before the update get this once you restart them; Trace says which.
 
+**A linked Mac's screen**
+
+- **Unlock never types on silence.** If Trace gets no answer about whether the Mac is locked, also just after its screen opens or reconnects, it types nothing and says so. If you know it is locked, enter the password again and choose **Type it anyway**.
+
+**Daily standup**
+
+- **An edit no longer changes how a run counts.** If you change a routine while it waits or runs, what it learns still waits for your approval when the run was given the Tasks board, also after Trace restarts.
+
 1.125.2 gives the Daily standup more to read, and makes unlocking a Mac from your phone safer on a weak signal.
 
 **Daily standup**
@@ -24,7 +32,7 @@ Channels that were running before the update get this once you restart them; Tra
 
 **The phone's Screen**
 
-- **No password on an old answer.** Unlock asks the Mac whether it is still locked. On a weak signal that answer could come so late that someone had already unlocked the Mac, and the password was typed into whatever was open. After 5 seconds the phone now gives up, types nothing and lets you try again. On the phone and in the computer's own viewer, an old answer also no longer counts once a newer one says the Mac is unlocked, and a question that gets no answer never counts as "locked". Only when Trace on the Mac is closed or too old to say does the computer's viewer still type the password on your word, as before.
+- **No password on an old answer.** Unlock asks the Mac whether it is still locked. On a weak signal that answer could come so late that someone had already unlocked the Mac, and the password was typed into whatever was open. After 5 seconds the phone now gives up, types nothing and lets you try again. On the phone and in the computer's own viewer, an old answer also no longer counts once a newer one says the Mac is unlocked, and a question that gets no answer never counts as "locked". In the computer's viewer that holds for a Mac shown as locked; when Trace could not say before either, it still types the password on your word (1.126.0 narrows this).
 - **What Unlock said goes away** once the Mac is unlocked.
 
 Install it on the computer that runs your bots and on the one your phone is paired with.

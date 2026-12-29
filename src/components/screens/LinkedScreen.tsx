@@ -58,7 +58,7 @@ export function LinkedScreen({ computer, onClose }: { computer: LinkedComputer; 
   const [hasSaved, setHasSaved] = useState(false);
   /** The saved sign-in when it is that Mac's user (not a bare VNC password): the same password unlocks its screen. */
   const savedLogin = useRef<string | null>(null);
-  const [locked, setLocked] = useState<boolean | null>(null); const lockedNow = useRef(locked); lockedNow.current = locked; const [unlockPassword, setUnlockPassword] = useState(''); const [unlocking, setUnlocking] = useState(false);
+  const [locked, setLocked] = useState<boolean | null>(null); const lockedNow = useRef(locked); lockedNow.current = locked; /** Unlock could not check whether it is locked, and typed nothing: its button then offers to type anyway, until the next answer. */ const [unchecked, setUnchecked] = useState(false); const [unlockPassword, setUnlockPassword] = useState(''); const [unlocking, setUnlocking] = useState(false);
   /** The unlock form, opened from the bar when Trace on that Mac cannot say whether it is locked (closed, or older). */
   const [unlockOpen, setUnlockOpen] = useState(false);
   /** Why the computer refused the sign-in, kept for the disconnect that follows; other notes give way to it. */
@@ -129,7 +129,7 @@ export function LinkedScreen({ computer, onClose }: { computer: LinkedComputer; 
 
   // A locked Mac sends its screen black to every viewer but Apple's, and a locked Windows computer takes no keys or clicks
   // from Trace at its lock screen: ask Trace there, and say so here instead.
-  const checkLock = useMemo(() => lockChecker(async () => (await workbench<LinkedScreenState>({ action: 'linked-screen-state', id: computer.id })).locked, setLocked), [computer.id]);
+  const checkLock = useMemo(() => lockChecker(async () => (await workbench<LinkedScreenState>({ action: 'linked-screen-state', id: computer.id })).locked, (now) => { setLocked(now); setUnchecked(false); if (now === false) setUnlockOpen(false); }), [computer.id]);
   useEffect(() => {
     if (status !== 'connected' || !kind) { setLocked(null); return; }
     void checkLock(); const timer = setInterval(() => void checkLock(), LOCK_CHECK_MS);
@@ -171,17 +171,18 @@ export function LinkedScreen({ computer, onClose }: { computer: LinkedComputer; 
   const forget = () => void screen({ action: 'screen-forget-credentials', id: computer.id }).then(() => { setHasSaved(false); savedLogin.current = null; }, (error: Error) => setMessage(error.message));
   /**
    * Wakes the Mac, waits for its password field, types the password there and presses Return; then looks again. Shown as
-   * locked, it types only on a new answer that says so; where Trace there never could say, on the person's own word.
+   * locked, it types only on a new answer that says so; where Trace there cannot say, on the person's own word. With no
+   * answer in time it types nothing, and the next press may type anyway.
    */
   const unlock = async (password: string) => {
     const client = rfb.current; if (!client || !password || unlocking) return;
     // Keys reach the other computer only while controlling it.
-    setControl(true); client.viewOnly = false; setUnlocking(true); setMessage(''); setUnlockPassword(''); const sure = locked === true;
+    setControl(true); client.viewOnly = false; setUnlocking(true); setMessage(''); setUnlockPassword(''); setUnchecked(false);
     const send = (keys: KeyStroke[]) => { for (const key of keys) client.sendKey(key.keysym, key.code, key.down); };
     try {
-      const now = await unlockScreen(password, { send, check: checkLock, open: () => rfb.current === client, sure });
+      const now = await unlockScreen(password, { send, check: checkLock, open: () => rfb.current === client, sure: locked === true, anyway: unchecked });
       if (rfb.current !== client) return; if (now === null) setUnlockOpen(false);
-      if (now === null && sure && lockedNow.current !== false) setMessage(`Trace could not check whether ${computer.name} is locked. Try again in a moment.`);
+      if (now === undefined && lockedNow.current !== false) { setUnchecked(true); setUnlockOpen(true); }
       if (now) setMessage(`${computer.name} is still locked. Check the password and try again; if it is right, unlock it there once and reconnect.`);
     } finally { setUnlocking(false); client.focus(); }
   };
@@ -216,9 +217,10 @@ export function LinkedScreen({ computer, onClose }: { computer: LinkedComputer; 
       {/* The hint sits outside the label, so it does not become part of the field's name. */}
       <span className="linked-screen-field"><label className="ui-field">Password for {computer.name} <input type="password" autoFocus value={unlockPassword} autoComplete="off" disabled={unlocking} aria-describedby={`unlock-hint-${computer.id}`} onChange={(event) => setUnlockPassword(event.target.value)} /></label>
         <small className="ui-hint" id={`unlock-hint-${computer.id}`}>Trace wakes it and types this password at its lock screen. Works only with Remote Management on there, with Control allowed.</small></span>
+      {unchecked && <p className="ui-banner danger" role="alert"><CircleAlert aria-hidden="true" /><span>Trace could not check whether {computer.name} is locked, so it typed nothing. Try again in a moment. If you know it is locked, enter the password again and choose <strong>Type it anyway</strong>: if someone has unlocked it, the password goes into whatever is open there.</span></p>}
       <span className="linked-screen-actions">
-        <button className="button primary" type="submit" disabled={!unlockPassword || unlocking}>{unlocking ? 'Unlocking…' : 'Wake and unlock'}</button>
-        {savedLogin.current && <button className="tr-detail-button" type="button" disabled={unlocking} onClick={() => void unlock(savedLogin.current ?? '')}><span className="tr-detail-label">Use saved password</span></button>}
+        <button className="button primary" type="submit" disabled={!unlockPassword || unlocking}>{unlocking ? 'Unlocking…' : unchecked ? 'Type it anyway' : 'Wake and unlock'}</button>
+        {savedLogin.current && <button className="tr-detail-button" type="button" disabled={unlocking} onClick={() => void unlock(savedLogin.current ?? '')}><span className="tr-detail-label">{unchecked ? 'Type saved password anyway' : 'Use saved password'}</span></button>}
       </span>
     </form>}
     {status === 'signin' && <form className="linked-screen-signin ui-card" onSubmit={signIn}>

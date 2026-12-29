@@ -91,6 +91,8 @@ export interface BotRun {
   details?: string;
   /** The folder the run was queued for, as a mark (a hash, never the path), while it waits or runs: one a quit interrupted is not run again in another folder. */
   folderMark?: string;
+  /** While the background runner works on it: the run started with outside text (a standup's Tasks board), whatever its routine says by the time it is collected. */
+  outside?: true;
 }
 /** A bot as the Bots page and the phone see it: the next run and the state, never a webhook's secret. */
 export interface BotView extends Bot { memoryKey: string; /** The folder its chat and runs work in. */ directory: string; nextAt: string | null; state: 'idle' | 'queued' | 'running' | 'held' | 'paused'; lastRun: BotRun | null; routineNext: Record<string, string | null>;

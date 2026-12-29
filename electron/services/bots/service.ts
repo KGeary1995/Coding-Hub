@@ -2138,7 +2138,7 @@ export class BotService {
     const next: BotRun = { ...(existing ?? { id: item.id, botId: item.botId, routineId: item.routineId, trigger: item.fired.slice(0, 500), at: item.at.toISOString() }), ...change, note: change.note.slice(0, 1000) };
     // An event's details (the 8,000 characters its message uses) are kept until the run ends, so a quit while it waits or
     // runs can make it again with them (reconcile); never in its history.
-    if (!LIVE.has(next.result)) { delete next.details; delete next.folderMark; }
+    if (!LIVE.has(next.result)) { delete next.details; delete next.folderMark; delete next.outside; }
     try { this.store.putRun(next); } catch { /* Storage unwritable: nothing more can be kept. */ }
     // Persist starts beyond the 200 display records. Panel reservations are idempotent by run ID.
     if (change.startedAt && (next.trigger === PANEL_TRIGGER || next.routineId !== roomRoutineId(next.botId) || countsToday(item.room))) { try { this.store.countStart(next.botId, next.id, change.startedAt); } catch { /* Counted from its record while that is kept. */ } }
@@ -2288,6 +2288,8 @@ export class BotService {
     if (item.room && this.roomPaused(item.room.teamId)) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: ROOM_PAUSED_NOTE }, false); return; }
     // Its jobs from other bots turned off meanwhile: recorded, not left waiting.
     const routine = this.routineOf(bot, item.routineId); if (!routine) { this.queue.splice(this.queue.indexOf(item), 1); if (item.handoff) this.finish(item, { result: 'skipped', note: 'Skipped: it no longer takes jobs from other bots.' }); if (item.channel) this.finish(item, { result: 'skipped', note: 'Skipped: it no longer takes messages from channels.' }, false); return; }
+    // Made a standup while it waited: its message is built now, so it holds the Tasks board after all.
+    if (readsBoard(routine)) item.untrusted = true;
     // Moved to another folder since it was queued (another project's team): it is not run there (docs/bots.md, section 4.3).
     if (this.movedFrom(bot, item)) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: `Skipped: ${bot.name} moved to another folder after this was queued, so Trace did not run it there. ${item.room ? 'Ask again' : 'Run it again'} if it still needs doing.` }); return; }
     // Ordinary room messages are exempt. Every panel participant, including the lead, spends a daily run.
@@ -2804,8 +2806,6 @@ export class BotService {
       return notice ? { notice: { ...notice, quiet: this.extra.quiet() } } : {};
     } catch { return {}; }
   }
-  /** The runner's runs still going that started with outside text: their routine may be edited before they are collected. */
-  private runnerUntrusted = new Set<string>();
   /** Saves runs the runner made; the ids saved, for it to forget. */
   collect(runs: FiredRun[]): string[] {
     const saved: string[] = [];
@@ -2817,11 +2817,10 @@ export class BotService {
       // One closed as interrupted (closeLost) that the runner reports after all is saved as it really went.
       const known = this.store.runs(bot.id).find((run) => run.id === fired.id); if (known?.endedAt && known.where === 'runner' && known.result !== 'running' && known.note !== RUNNER_LOST_NOTE) { saved.push(fired.id); continue; }
       this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, checkedAt: Date.parse(fired.checkedAt) > Date.parse(current.checkedAt) ? fired.checkedAt : current.checkedAt, ...(fired.pausedUntil ? { pausedUntil: fired.pausedUntil } : {}) }));
-      const item = { id: fired.id, botId: bot.id, routineId: routine.id, at: new Date(fired.at), fired: 'schedule, while Trace was closed', details: null, manual: false, untrusted: untrustedRun(routine, null) || this.runnerUntrusted.has(fired.id) };
-      if (item.untrusted && !fired.endedAt) this.runnerUntrusted.add(fired.id); else this.runnerUntrusted.delete(fired.id);
+      const item = { id: fired.id, botId: bot.id, routineId: routine.id, at: new Date(fired.at), fired: 'schedule, while Trace was closed', details: null, manual: false, untrusted: untrustedRun(routine, null) || known?.outside === true };
       // Only from a runner of a Trace before missed runs always caught up.
       if (fired.missed) { this.record(item, { result: 'missed', where: 'runner', note: 'Missed while Trace was closed: it was more than 12 hours late.', endedAt: fired.at }); saved.push(fired.id); continue; }
-      if (!fired.endedAt) { this.record(item, { result: 'running', where: 'runner', startedAt: fired.startedAt, note: 'Running in the background runner.' }); continue; }
+      if (!fired.endedAt) { this.record(item, { result: 'running', where: 'runner', startedAt: fired.startedAt, note: 'Running in the background runner.', ...(item.untrusted ? { outside: true as const } : {}) }); continue; }
       // Stopped by a pause: nothing is read from the half answer (no lesson, hand-off or alert), as for a run of Trace's (stopWork).
       if (fired.stopped) { this.record(item, { result: 'failed', where: 'runner', startedAt: fired.startedAt, endedAt: fired.endedAt, note: fired.stopped }); saved.push(fired.id); continue; }
       if (fired.output === undefined) { this.record(item, { result: 'skipped', where: 'runner', startedAt: fired.startedAt, endedAt: fired.endedAt, note: fired.error ?? 'Skipped.' }); saved.push(fired.id); continue; }

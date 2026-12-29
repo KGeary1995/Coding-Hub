@@ -106,14 +106,14 @@ export const WAKE_KEYS: KeyStroke[] = [{ keysym: XK_SHIFT_L, code: 'ShiftLeft', 
  * Asks whether a computer is locked, one checker for each screen shown: both the check every few seconds and Unlock use
  * it, so their questions can overlap. An answer that comes after a newer question's is dropped for that newer one, in
  * what is shown and in what Unlock is told: on an old "locked" the password would be typed into a Mac unlocked since.
- * `ask` rejects when no answer came, which changes nothing shown and is never told as "locked": null, or false when a
- * newer question was answered with unlocked.
+ * `ask` rejects when no answer came, which changes nothing shown and is never told as "locked": undefined, or false when a
+ * newer question was answered with unlocked. Null is an answer: it cannot say (its Trace is closed, or too old).
  */
-export function lockChecker(ask: () => Promise<boolean | null>, show: (locked: boolean | null) => void): () => Promise<boolean | null> {
+export function lockChecker(ask: () => Promise<boolean | null>, show: (locked: boolean | null) => void): () => Promise<boolean | null | undefined> {
   let asked = 0; let answered = 0; let newest: boolean | null = null;
   return async () => {
     const turn = ++asked; const now = await ask().catch(() => undefined);
-    if (now === undefined) return turn < answered && newest === false ? false : null;
+    if (now === undefined) return turn < answered && newest === false ? false : undefined;
     if (turn < answered) return newest;
     answered = turn; newest = now; show(now); return now;
   };
@@ -121,17 +121,19 @@ export function lockChecker(ask: () => Promise<boolean | null>, show: (locked: b
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 /**
  * Wakes a locked Mac, waits for its password field, types the password there and presses Return, then looks again: false
- * once it is unlocked, true if it is still locked, null when it cannot say (or the screen was closed meanwhile). The
- * computer's viewer and the phone's Screen both unlock with it. `sure`: type nothing unless it says it is locked (not
- * sure: the computer's viewer, for a Mac whose Trace never could say, closed or too old).
+ * once it is unlocked, true if it is still locked, null when it cannot say (or the screen was closed meanwhile), and
+ * undefined when it typed nothing, as it could not check first. The computer's viewer and the phone's Screen both unlock
+ * with it. No answer types nothing. `sure`: nor does "cannot say" (not sure: the computer's viewer, for a Mac whose Trace
+ * never could say, closed or too old). `anyway`: the person was told it could not check and chose to type; only "unlocked"
+ * stops that.
  */
-export async function unlockScreen(password: string, { send, check, open, sure }: { send: (keys: KeyStroke[]) => void; check: () => Promise<boolean | null>; open: () => boolean; sure?: boolean }): Promise<boolean | null> {
+export async function unlockScreen(password: string, { send, check, open, sure, anyway }: { send: (keys: KeyStroke[]) => void; check: () => Promise<boolean | null | undefined>; open: () => boolean; sure?: boolean; anyway?: boolean }): Promise<boolean | null | undefined> {
   send(WAKE_KEYS); await wait(1000);
   // Unlocked meanwhile (by someone there): the password would go into whatever is open, a chat among them.
-  const before = await check(); if (before === false || (sure && before === null)) return before;
-  if (!open()) return null;
+  const before = await check(); if (before === false) return false;
+  if (!open()) return null; if (!anyway && (before === undefined || (sure && before === null))) return undefined;
   send(unlockKeys(password));
   // The Mac takes a moment to unlock and to say so.
-  for (let tries = 0; tries < 4; tries++) { await wait(1500); if (!open()) return null; const locked = await check(); if (locked !== true) return locked; }
+  for (let tries = 0; tries < 4; tries++) { await wait(1500); if (!open()) return null; const locked = await check(); if (locked !== true) return locked ?? null; }
   return true;
 }

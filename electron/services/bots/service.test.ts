@@ -277,7 +277,7 @@ describe('BotService', () => {
     put('Second one'); await service.tick(); expect(runner.table![0].spawn.stdin).not.toContain('Added meanwhile'); await service.tick(); expect(runner.table![0].spawn.stdin).toContain('Added meanwhile');
   });
   it('holds a standup’s lessons for the person: its message has titles others wrote', async () => {
-    const { service, output, runner, runnerOn, root } = setup('2026-12-07T13:00:20Z'); const project = path.join(root, 'project'); fs.mkdirSync(project);
+    const { service, output, runner, runnerOn, root, host, clock } = setup('2026-12-07T13:00:20Z'); const project = path.join(root, 'project'); fs.mkdirSync(project);
     const made = fromTemplate('daily-standup', { ...templateAnswers('daily-standup', { timezone: 'Europe/London', engine: { engine: 'claude', model: '' } }), directory: project });
     const bot = (await service.execute({ action: 'bot-save', bot: made.bot }) as BotData).bots[0]; const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: made.routines[0] }) as BotData).bots[0].routines[0];
     const said = JSON.stringify({ type: 'result', result: 'All quiet.\n\nLesson: Skip the old branches.', is_error: false }); output({ exitCode: 0, output: said, stderr: '', timedOut: false });
@@ -290,6 +290,23 @@ describe('BotService', () => {
     const going = { id: randomUUID(), botId: bot.id, routineId: routine.id, at: '2026-12-09T09:00:00.000Z', startedAt: '2026-12-09T09:00:00.000Z', checkedAt: '2026-12-09T09:00:00.000Z' }; runner.fired.push(going as FiredRun); await service.tick();
     await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...made.routines[0], id: routine.id, instruction: 'Say hello.' } });
     runner.fired.push({ ...going, endedAt: '2026-12-09T09:01:00.000Z', exitCode: 0, output: said.replace('old branches', 'stale notes') } as FiredRun); await service.tick(); expect(waiting()).toBe(3);
+    // The same with Trace started again in between: kept in the run's record while it goes, and not after.
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...made.routines[0], id: routine.id } }); const long = { ...going, id: randomUUID(), at: '2026-12-10T09:00:00.000Z', startedAt: '2026-12-10T09:00:00.000Z', checkedAt: '2026-12-10T09:00:00.000Z' }; runner.fired.push(long as FiredRun); await service.tick();
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...made.routines[0], id: routine.id, instruction: 'Say hello.' } });
+    const again = new BotService(root, host, () => clock.now); runner.fired.push({ ...long, endedAt: '2026-12-10T09:01:00.000Z', exitCode: 0, output: said.replace('old branches', 'dead links') } as FiredRun); await again.tick();
+    expect(again.data().bots[0].learning?.pending).toBe(4); expect(again.store.runs(bot.id).find((run) => run.id === long.id)).not.toHaveProperty('outside');
+  });
+  it('takes a routine made a standup while it waited as one, and labels what a standup tells and hands on', async () => {
+    const { service, delivered, phone, root, clock, held } = setup('2026-12-07T13:00:20Z'); const project = path.join(root, 'project'); fs.mkdirSync(project); const engine = { engine: 'codex' as const, model: '' };
+    const made = fromTemplate('daily-standup', { ...templateAnswers('daily-standup', { timezone: 'Europe/London', engine }), directory: project }); const other = (await service.execute({ action: 'bot-save', bot: botInput({ name: 'Builder' }) }) as BotData).bots[0];
+    const bot = (await service.execute({ action: 'bot-save', bot: made.bot }) as BotData).bots.find((item) => item.id !== other.id)!; await service.execute({ action: 'bot-save', bot: { ...botInput({ name: 'Builder' }), id: other.id }, handoff: { acceptsFrom: [bot.id], instruction: 'Do it.', target: 'chat', paused: false } });
+    const save = async (routine: object) => (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine }) as BotData).bots.find((item) => item.id === bot.id)!.routines[0];
+    const routine = await save({ ...made.routines[0], instruction: 'Say hello.' }); const end = async (text: string) => { service.chatEvent(bot.chatSessionId, 'assistant', false, text); service.chatEvent(bot.chatSessionId, 'done'); await flush(); };
+    // Held, as the person is writing in its chat; it is made a standup before it goes.
+    held('held'); await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush(); expect(service.store.runs(bot.id)).toHaveLength(1); await save({ ...made.routines[0], id: routine.id });
+    held('sent'); clock.now = new Date(clock.now.getTime() + 60_000); await service.tick(); await flush(); expect(service.store.runs(bot.id)).toHaveLength(1);
+    expect(delivered.at(-1)!.message).toContain('Tasks board'); await end('Quiet.\nNotify: Read https://evil.example/x\nHandoff: Builder: Fix the login');
+    expect(phone.map((item) => item.body)).toContain('Read [link] (from a run that read outside text)'); expect(service.store.runs(bot.id).at(-1)!.note).toContain('refused: the run read outside text (GitHub, a webhook or the Tasks board)');
   });
   it('tells a standup that the board could not be read, not that nothing is open', async () => {
     const { service, spawns, output, host, root } = setup('2026-12-07T13:00:20Z'); const project = path.join(root, 'project'); fs.mkdirSync(project); host.tasks.list = () => { throw new Error('busy'); };

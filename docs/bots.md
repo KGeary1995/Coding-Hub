@@ -59,7 +59,9 @@ in words, at most 500 characters), `at` (the time it was due or the event came),
 `summary` (the reply's text, at most 4,000 characters), `usage` (tokens and cost when the CLI reported them) and, only
 while the run waits or runs, `details` (an event's details: the at most 8,000 characters its message uses, an empty
 webhook body included, for a catch-up after a quit: 4.3; dropped as the run ends) and `folderMark` (the folder it was
-queued for, as a hash and never the path: 4.3, "Bound to its folder"; dropped as the run ends).
+queued for, as a hash and never the path: 4.3, "Bound to its folder"; dropped as the run ends). A run the background
+runner has under way also keeps `outside` while it goes, when its message held text others wrote, so its reply is still
+taken as such if its routine is edited or Trace is started again meanwhile.
 
 **Runs a day** are counted apart from these records, in `bot-starts.json` (this computer's day, local midnight to
 midnight: `{ day, bots: { <bot id>: [run ids] } }`), as each run starts, Trace's and the runner's collected alike, each once by its

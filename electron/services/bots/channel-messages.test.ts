@@ -19,7 +19,7 @@ async function setup(change: Partial<BotInput> = {}, channels: boolean | null = 
     deliver: async (request, turn) => { delivered.push(request); turns.push(turn); return 'sent'; },
     prepare: async (_bot, args, stdin) => ({ file: 'claude', args: args({ engine: 'claude', available: true } as EngineInfo), cwd: root, env: {}, stdin }),
     run: () => ({ done: new Promise(() => {}), stop: () => {} }), runner: () => null, memoryTitles: () => [], writeMemory: () => {}, notify: () => {}, notice: () => {}, changed: () => {},
-    tasks: { channelsFull: () => false, channelRunning: () => false, task: () => undefined, add: async () => { throw new Error('no task'); }, note: () => {}, open: async () => {}, changed: () => {} },
+    tasks: { channelsFull: () => false, channelRunning: () => false, task: () => undefined, list: () => [], add: async () => { throw new Error('no task'); }, note: () => {}, open: async () => {}, changed: () => {} },
   };
   const start = () => new BotService(root, host, () => clock.now); const service = start();
   const make = async (name: string, more: Partial<BotInput> = {}, on = channels) => (await service.execute({ action: 'bot-save', bot: { name, title: '', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: '' } as BotEngine, folder: { kind: 'project', directory: project }, instructions: '', facts: [], skills: [], apps: [], permissions: 'edits', routineLevel: 'edits', budgets: { minutesPerRun: 15, runsPerDay: 4 }, ...change, ...more }, ...(on === null ? {} : { channels: on }) }) as BotData).bots.find((bot) => bot.name === name)!;

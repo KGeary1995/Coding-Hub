@@ -77,14 +77,17 @@ const until = async (check, what) => { for (let i = 0; i < 200; i++) { if (await
 
     // Someone unlocks it while Unlock's own question is slow: the next regular check says so, then the old "locked" arrives. No password.
     other.state.locked = true; await panel.getByText('Test-Mac is locked').waitFor({ timeout: 10000 }); const seen = other.state.asked; await until(() => other.state.asked > seen, 'a regular check'); await new Promise((resolve) => setTimeout(resolve, 2000));
-    let answer; let held; other.state.hold = (response) => { held = response; return new Promise((resolve) => { answer = resolve; }); }; vnc.keys.length = 0; await panel.getByLabel('Password for Test-Mac').fill('no');
+    let answer; let held; let typed; other.state.hold = (response) => { held = response; typed = vnc.keys.length; return new Promise((resolve) => { answer = resolve; }); }; vnc.keys.length = 0; await panel.getByLabel('Password for Test-Mac').fill('no');
     await panel.getByRole('button', { name: 'Wake and unlock', exact: true }).click(); await until(() => held, 'the question Unlock asks'); other.state.locked = false; await panel.locator('.linked-screen-unlock').waitFor({ state: 'detached', timeout: 10000 });
-    assert.equal(held.destroyed, false, 'Unlock still waits for its own answer'); answer(); await new Promise((resolve) => setTimeout(resolve, 1500)); assert.deepEqual(vnc.keys.filter((key) => key.down).map((key) => key.key), [0xffe1], 'no password on an answer older than one that says unlocked');
+    assert.equal(typed, 2, 'the held question is Unlock’s, asked after its Shift'); assert.equal(held.destroyed, false, 'Unlock still waits for its own answer'); answer(); await new Promise((resolve) => setTimeout(resolve, 1500)); assert.deepEqual(vnc.keys.filter((key) => key.down).map((key) => key.key), [0xffe1], 'no password on an answer older than one that says unlocked');
 
     // Unlock's own question gets no answer in time: only the Shift, and it says so. What was shown stays: still locked, not "cannot say".
     other.state.locked = true; await panel.getByText('Test-Mac is locked').waitFor({ timeout: 10000 }); let release; const forever = new Promise((resolve) => { release = resolve; }); const stall = () => { other.state.hold = () => { stall(); return forever; }; }; stall(); vnc.keys.length = 0;
-    await panel.getByLabel('Password for Test-Mac').fill('no'); await panel.getByRole('button', { name: 'Wake and unlock', exact: true }).click(); await panel.getByText('could not check whether Test-Mac is locked').waitFor({ timeout: 15000 }); other.state.hold = null; release();
+    await panel.getByLabel('Password for Test-Mac').fill('no'); await panel.getByRole('button', { name: 'Wake and unlock', exact: true }).click(); await panel.getByText('could not check whether Test-Mac is locked').waitFor({ timeout: 15000 });
     assert.deepEqual(vnc.keys.filter((key) => key.down).map((key) => key.key), [0xffe1], 'no password without an answer'); assert.equal(await panel.getByText('Test-Mac is locked', { exact: true }).isVisible(), true, 'still shown as locked'); assert.equal(await panel.getByRole('button', { name: 'Unlock', exact: true }).count(), 0);
+    // The person knows it is locked: the password is asked for again (none was kept), and typed on their word. The next answer ends the offer.
+    const anyway = panel.getByRole('button', { name: 'Type it anyway', exact: true }); assert.equal(await panel.getByLabel('Password for Test-Mac').inputValue(), ''); assert.equal(await anyway.isDisabled(), true); await panel.getByLabel('Password for Test-Mac').fill('ok'); vnc.keys.length = 0; await anyway.click();
+    await until(() => vnc.keys.some((key) => key.key === 0xff0d && !key.down), 'Return after the password typed anyway'); assert.deepEqual(vnc.keys.filter((key) => key.down).map((key) => key.key), [0xffe1, 0x6f, 0x6b, 0xff0d]); other.state.hold = null; release();
     other.state.locked = false; await panel.locator('.linked-screen-unlock').waitFor({ state: 'detached', timeout: 10000 });
 
     // Unknown (Trace there too old to say): Unlock in the bar opens the same form, and it closes once the keys are sent.
@@ -96,7 +99,10 @@ const until = async (check, what) => { for (let i = 0; i < 200; i++) { if (await
     await panel.getByRole('button', { name: 'Wake and unlock', exact: true }).click();
     await until(() => vnc.keys.some((key) => key.key === 0xff0d && !key.down), 'Return after the password, lock state unknown');
     await panel.locator('.linked-screen-unlock').waitFor({ state: 'detached', timeout: 10000 });
-    other.state.old = false;
+    // Still unknown, and this time no answer comes at all: nothing is typed, and typing anyway is offered. An answer takes the offer back.
+    await unlockButton.waitFor(); await new Promise((resolve) => setTimeout(resolve, 2000)); let end; const never = new Promise((resolve) => { end = resolve; }); const quiet = () => { other.state.hold = () => { quiet(); return never; }; }; other.state.old = false; quiet(); vnc.keys.length = 0;
+    if (!await panel.getByLabel('Password for Test-Mac').count()) await unlockButton.click(); await panel.getByLabel('Password for Test-Mac').fill('no'); await panel.getByRole('button', { name: 'Wake and unlock', exact: true }).click();
+    await panel.getByRole('button', { name: 'Type it anyway', exact: true }).waitFor({ timeout: 15000 }); assert.deepEqual(vnc.keys.filter((key) => key.down).map((key) => key.key), [0xffe1], 'no password without an answer, unknown before'); other.state.hold = null; end();
     await unlockButton.waitFor({ state: 'detached', timeout: 10000 });
 
     // Keys: Ctrl goes as ⌘ (Super_L), down and up, and letters as themselves.
