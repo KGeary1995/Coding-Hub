@@ -73,7 +73,12 @@ export async function snapshotRoot(folder: string): Promise<string | null> {
 async function withIndex<T>(repo: Repo, copy: boolean, work: (index: string) => Promise<T>): Promise<T> {
   const folder = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'trace-undo-')); const index = path.join(folder, 'index');
   try {
-    if (copy) { const real = path.resolve(repo.root, (await run(repo, ['rev-parse', '--git-path', 'index'])).trim()); await fs.promises.copyFile(real, index).catch(() => { /* No commits or files yet: an empty index. */ }); }
+    if (copy) {
+      const real = path.resolve(repo.root, (await run(repo, ['rev-parse', '--git-path', 'index'])).trim());
+      // The copy keeps the index's own time (read first: an older one only makes Git read more). Git rereads a file as new as
+      // its index; under a newer time, an edit of the same size made in the second the index was written would be missed.
+      try { const { atime, mtime } = await fs.promises.stat(real); await fs.promises.copyFile(real, index); await fs.promises.utimes(index, atime, mtime); } catch { await fs.promises.rm(index, { force: true }); /* No commits or files yet: an empty index. */ }
+    }
     return await work(index);
   } finally { await fs.promises.rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => {}); }
 }

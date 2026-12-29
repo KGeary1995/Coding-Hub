@@ -66,6 +66,19 @@ describe('Undo last turn', () => {
     expect(git('show', 'refs/trace/snapshots/ch-1/1:src/edit.txt')).toBe('staged then edited\n');
   });
 
+  it('sees an edit of the same size made in the second Git wrote its index, however much later it looks', async () => {
+    const { repo, git, write, read, snapshots } = fixture(); const file = path.join(repo, 'keep.txt'); const second = () => Math.floor(fs.statSync(file).mtimeMs / 1000);
+    // Git tells such an edit from the index file's own time, so the copy a snapshot reads with has to keep it. Early in a second, so both writes fit in it.
+    for (let tries = 0, staged = -1; staged !== second(); tries++) {
+      expect(tries).toBeLessThan(10); await new Promise((resolve) => setTimeout(resolve, 1010 - Date.now() % 1000));
+      write('keep.txt', 'six\n'); git('add', 'keep.txt'); staged = second(); write('keep.txt', 'two\n');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1010 - Date.now() % 1000));
+    await snapshots.started(agent, repo); expect(git('show', 'refs/trace/snapshots/ch-1/1:keep.txt')).toBe('two\n');
+    // So Undo puts back what was there before the turn, not what Git had staged.
+    write('keep.txt', 'agent edit\n'); await snapshots.turnEnded(agent, repo); await snapshots.restore(agent, repo); expect(read('keep.txt')).toBe('two\n');
+  });
+
   it('puts back modified and deleted files, removes added ones, leaves ignored files, and Redo takes it back', async () => {
     const { repo, write, read, snapshots, published } = fixture();
     write('node_modules/lib/index.js', 'ignored\n'); write('debug.log', 'ignored log\n');
