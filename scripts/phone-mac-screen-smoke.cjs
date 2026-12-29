@@ -65,8 +65,12 @@ const until = async (check, what) => { for (let i = 0; i < 200; i++) { if (await
     // A question that gets no answer (out of signal) does not make it look unlocked.
     losing = true; await until(() => lost >= 1, 'a lost question'); await new Promise((resolve) => setTimeout(resolve, 200)); losing = false;
     assert.equal(await phone.locator('.screen-lock').isVisible(), true, 'still shown as locked'); assert.equal(await field.isDisabled(), true);
+    // Out of signal as it unlocks: nothing but the waking Shift is typed, and it can be tried again.
+    const button = phone.locator('.screen-lock button'); vnc.keys.length = 0; losing = true;
+    await phone.getByLabel('Password to unlock').fill('no'); await button.click(); await phone.getByText('could not check whether the Mac is locked').waitFor(); losing = false;
+    assert.deepEqual(down(), [0xffe1], 'no password without an answer'); assert.equal(await button.innerText(), 'Unlock'); assert.equal(await phone.locator('.screen-lock').isVisible(), true);
     // A wrong password: it says so, keeps nothing, and can be tried again.
-    const button = phone.locator('.screen-lock button'); await phone.getByLabel('Password to unlock').fill('no'); await button.click(); await phone.getByText('It is still locked').waitFor();
+    await phone.getByLabel('Password to unlock').fill('no'); await button.click(); await phone.getByText('It is still locked').waitFor();
     assert.equal(await button.innerText(), 'Unlock'); assert.equal(await phone.getByLabel('Password to unlock').inputValue(), ''); vnc.keys.length = 0;
     await phone.getByLabel('Password to unlock').fill('Pw1!'); await phone.getByRole('button', { name: 'Unlock', exact: true }).click();
     await until(() => vnc.keys.some((key) => key.key === 0xff0d && !key.down), 'Return after the password'); locked = false;
@@ -75,6 +79,8 @@ const until = async (check, what) => { for (let i = 0; i < 200; i++) { if (await
     assert.equal(await field.isEnabled(), true); await field.pressSequentially('go'); await sent(text('go'), 'typing after it is unlocked');
     assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'the Screen fits the phone');
 
+    // The computer ends it: the field no longer takes words that go nowhere.
+    vnc.sockets.at(-1).end(); await phone.getByRole('button', { name: 'Reconnect', exact: true }).waitFor(); assert.equal(await field.isDisabled(), true); assert.match(await field.getAttribute('placeholder'), /Not connected/);
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await until(() => vnc.sockets.every((socket) => socket.destroyed || socket.readableEnded), 'the phone to leave the screen');
     console.log('PASS: a phone’s Screen on a Mac sends what its keyboard puts in once, says when it is View only or locked, and unlocks it');
   } finally {

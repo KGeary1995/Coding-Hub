@@ -668,6 +668,8 @@ async function showScreen() {
   const fit = () => { if (!viewer) return; viewer.scaleViewport = !screenActual; viewer.clipViewport = screenActual; viewer.dragViewport = screenActual; };
   const tools = h('div', { className: 'screen-tools' }, display, zoom, only);
   const typing = h('input', { className: 'screen-typing', autocomplete: 'off', autocapitalize: 'none', placeholder: 'Type here to send keys', aria: { label: 'Keys to send' } });
+  // Commands and file names are typed here too: the keyboard is asked not to correct them.
+  typing.setAttribute('autocorrect', 'off'); typing.spellcheck = false;
   const send = (keys: KeyStroke[]) => { for (const key of keys) viewer?.sendKey(key.keysym, key.code, key.down); };
   // What the phone's keyboard changes in the field goes over as key presses. The field keeps the words: emptied at every
   // letter, a keyboard that builds a word up (Android's) sent it again and again, and Backspace had nothing to take away.
@@ -677,8 +679,8 @@ async function showScreen() {
   // A tap in the picture or a key below moves the other computer's cursor: what was typed before is no longer beside it.
   view.addEventListener('pointerdown', forget);
   // Typing that would go nowhere says why instead of taking the words.
-  let locked = false; let mac = false;
-  const usable = () => { typing.disabled = screenViewOnly || locked; if (typing.disabled) forget(); typing.placeholder = locked ? 'Locked: keys go nowhere' : screenViewOnly ? 'View only: keys go nowhere' : 'Type here to send keys'; };
+  let connected = false; let locked = false; let mac = false;
+  const usable = () => { typing.disabled = !connected || screenViewOnly || locked; if (typing.disabled) forget(); typing.placeholder = !connected ? 'Not connected: keys go nowhere' : locked ? 'Locked: keys go nowhere' : screenViewOnly ? 'View only: keys go nowhere' : 'Type here to send keys'; };
   const setViewOnly = (value: boolean) => { screenViewOnly = value; only.setAttribute('aria-pressed', String(value)); if (viewer) viewer.viewOnly = value; usable(); };
   const lockWords = h('p', { className: 'banner warning', aria: { role: 'status' } });
   const secret = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Mac password', aria: { label: 'Password to unlock' } });
@@ -706,12 +708,12 @@ async function showScreen() {
       event.preventDefault(); const word = secret.value; if (!word || unlockButton.disabled) return;
       // Keys reach the other computer only while controlling it.
       secret.value = ''; setViewOnly(false); unlockButton.disabled = true; unlockButton.textContent = 'Unlocking…'; status.textContent = '';
-      const now = await unlockScreen(word, { send, check: checkLock, open: () => viewer === client });
+      const now = await unlockScreen(word, { send, check: checkLock, open: () => viewer === client, sure: true });
       unlockButton.disabled = false; unlockButton.textContent = 'Unlock';
-      if (viewer === client && now !== false) status.textContent = now ? 'It is still locked. Check the password and try again; if it is right, unlock it at the Mac.' : 'The password was typed, but Trace could not check whether the Mac unlocked.';
+      if (viewer === client && now !== false) status.textContent = now ? 'It is still locked. Check the password and try again; if it is right, unlock it at the Mac.' : 'Trace could not check whether the Mac is locked. Try again in a moment.';
     };
     client.addEventListener('connect', () => {
-      shown = true; status.textContent = ''; signin.hidden = true;
+      shown = true; connected = true; usable(); status.textContent = ''; signin.hidden = true;
       void checkLock(); const timer = setInterval(() => { if (viewer === client) void checkLock(); else clearInterval(timer); }, 5000);
       // A Windows computer's displays, when it has more than one (a Mac's screen sharing, or an older Trace, answers 1).
       void api('/api/phone-screen-displays').then((response) => response.json()).then((value: { displays?: number; display?: number }) => {
@@ -724,7 +726,7 @@ async function showScreen() {
     signin.onsubmit = (event) => { event.preventDefault(); client.sendCredentials({ username: user.value, password: password.value }); password.value = ''; status.textContent = 'Signing in…'; };
     client.addEventListener('securityfailure', () => { status.textContent = 'That user name and password were not accepted.'; });
     client.addEventListener('disconnect', () => {
-      if (viewer !== client) return; viewer = null; signin.hidden = true; showLock(false);
+      if (viewer !== client) return; viewer = null; signin.hidden = true; connected = false; showLock(false);
       const again = h('button', { className: 'quiet', type: 'button', onclick: () => void showScreen() }, 'Reconnect');
       status.replaceChildren('The screen connection closed. ', again);
       // Never connected: the computer says why (its screen service refused, or could not capture the screen). An older Trace has no answer.

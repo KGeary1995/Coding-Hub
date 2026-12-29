@@ -1,8 +1,5 @@
 import { execFile } from 'node:child_process';
 
-/** How long one answer is reused: a linked computer showing the screen asks every few seconds. */
-const CACHE_MS = 1500;
-
 /**
  * Whether the console session's screen is locked, from `ioreg`'s IOConsoleUsers (the dictionary the login window keeps):
  * null when it does not say. Electron's idle state cannot be used on a Mac: it learns of locking only from the lock
@@ -16,14 +13,13 @@ export function parseConsoleLock(output: string): boolean | null {
   return /"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(session);
 }
 
-/** This Mac's lock state, read from the system at most every CACHE_MS; null when it cannot be read. */
+/**
+ * This Mac's lock state; null when it cannot be read. One question to the system serves everyone who asks while it runs,
+ * but no answer is kept: unlocking asks right before it types the password, and an old "locked" would let it into a chat.
+ */
 export function macScreenLock(run: (callback: (output: string | null) => void) => void = ioreg) {
-  let cached: { at: number; value: Promise<boolean | null> } | null = null;
-  return (): Promise<boolean | null> => {
-    if (cached && Date.now() - cached.at < CACHE_MS) return cached.value;
-    const value = new Promise<boolean | null>((resolve) => run((output) => resolve(output === null ? null : parseConsoleLock(output))));
-    cached = { at: Date.now(), value }; return value;
-  };
+  let asking: Promise<boolean | null> | null = null;
+  return (): Promise<boolean | null> => asking ??= new Promise<boolean | null>((resolve) => run((output) => resolve(output === null ? null : parseConsoleLock(output)))).finally(() => { asking = null; });
 }
 
 function ioreg(callback: (output: string | null) => void) {

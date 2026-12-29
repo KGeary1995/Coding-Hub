@@ -22,9 +22,11 @@ describe('parseConsoleLock', () => {
 });
 
 describe('macScreenLock', () => {
-  it('asks the system once for calls close together, and says null when it cannot', async () => {
-    let runs = 0; const locked = macScreenLock((done) => { runs++; done(users(LOCKED)); });
-    expect(await locked()).toBe(true); expect(await locked()).toBe(true); expect(runs).toBe(1);
+  it('asks the system once for calls made together, keeps no answer, and says null when it cannot', async () => {
+    let runs = 0; let now = LOCKED; const locked = macScreenLock((done) => { runs++; setTimeout(() => done(users(now)), 1); });
+    expect(await Promise.all([locked(), locked()])).toEqual([true, true]); expect(runs).toBe(1);
+    // Unlocked a moment later: the next question is answered as it is now, so no password is typed into an open chat.
+    now = UNLOCKED; expect(await locked()).toBe(false); expect(runs).toBe(2);
     expect(await macScreenLock((done) => done(null))()).toBeNull();
   });
 });

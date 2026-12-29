@@ -66,13 +66,15 @@ describe('typing a password at a locked Mac', async () => {
   it('unlocks by waking, typing the password and asking again, and stops once the screen is closed', async () => {
     const { unlockScreen } = await import('./screen-channel'); vi.useFakeTimers();
     try {
-      const run = async (answers: (boolean | null)[], openFor = 99) => { const sent: number[] = []; let asked = 0; let looks = 0;
-        const done = unlockScreen('a', { send: (keys) => sent.push(...keys.filter((key) => key.down).map((key) => key.keysym)), check: async () => answers[asked++] ?? null, open: () => looks++ < openFor });
+      const run = async (answers: (boolean | null)[], openFor = 99, sure = false) => { const sent: number[] = []; let asked = 0; let looks = 0;
+        const done = unlockScreen('a', { send: (keys) => sent.push(...keys.filter((key) => key.down).map((key) => key.keysym)), check: async () => answers[asked++] ?? null, open: () => looks++ < openFor, sure });
         await vi.runAllTimersAsync(); return { result: await done, sent, asked }; };
       const typed = [0xffe1, 0x61, 0xff0d];
       expect(await run([true, true, false])).toEqual({ result: false, sent: typed, asked: 3 });
       expect(await run([true, true, true, true, true])).toMatchObject({ result: true, asked: 5 });
       expect(await run([null, null])).toEqual({ result: null, sent: typed, asked: 2 });
+      // The phone types it only at a Mac that says it is locked.
+      expect(await run([null], 99, true)).toEqual({ result: null, sent: [0xffe1], asked: 1 });
       // Unlocked by someone there while it woke: the password goes into no chat or document.
       expect(await run([false])).toEqual({ result: false, sent: [0xffe1], asked: 1 });
       // Closed while it woke: the password is typed nowhere. Closed after: nothing more is asked.

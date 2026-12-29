@@ -65,8 +65,10 @@ const until = async (check, what) => { for (let i = 0; i < 200; i++) { if (await
     await panel.getByText('Test-Mac is locked').waitFor({ timeout: 10000 });
     vnc.keys.length = 0; await panel.getByLabel('Password for Test-Mac').fill('Pw1!');
     await panel.getByRole('button', { name: 'Wake and unlock', exact: true }).click();
+    // Emptied before a key of it is sent: a connection that drops while the Mac wakes leaves no password in the form.
+    await until(() => vnc.keys.length >= 2, 'the Shift tap'); const left = await panel.getByLabel('Password for Test-Mac').inputValue();
+    assert.equal(vnc.keys.length, 2, 'looked before the password was typed'); assert.equal(left, '', 'the password does not stay in the form');
     await until(() => vnc.keys.some((key) => key.key === 0xff0d && !key.down), 'Return after the password');
-    assert.equal(await panel.getByLabel('Password for Test-Mac').inputValue(), '', 'The password leaves the form as it is typed there, whatever happens to the connection');
     other.state.locked = false;
     assert.deepEqual(vnc.keys.map((key) => `${key.down ? '+' : '-'}${key.key.toString(16)}`).join(' '), '+ffe1 -ffe1 +ffe1 +50 -50 -ffe1 +77 -77 +31 -31 +ffe1 +21 -21 -ffe1 +ff0d -ff0d', 'Shift to wake, then the password with Shift where it needs it, then Return');
     await panel.locator('.linked-screen-unlock').waitFor({ state: 'detached', timeout: 10000 });

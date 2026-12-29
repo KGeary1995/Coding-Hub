@@ -106,12 +106,13 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 /**
  * Wakes a locked Mac, waits for its password field, types the password there and presses Return, then looks again: false
  * once it is unlocked, true if it is still locked, null when it cannot say (or the screen was closed meanwhile). The
- * computer's viewer and the phone's Screen both unlock with it.
+ * computer's viewer and the phone's Screen both unlock with it. `sure`: type nothing unless it says it is locked (the
+ * computer's viewer also unlocks a Mac whose Trace is closed, which says nothing).
  */
-export async function unlockScreen(password: string, { send, check, open }: { send: (keys: KeyStroke[]) => void; check: () => Promise<boolean | null>; open: () => boolean }): Promise<boolean | null> {
+export async function unlockScreen(password: string, { send, check, open, sure }: { send: (keys: KeyStroke[]) => void; check: () => Promise<boolean | null>; open: () => boolean; sure?: boolean }): Promise<boolean | null> {
   send(WAKE_KEYS); await wait(1000);
   // Unlocked meanwhile (by someone there): the password would go into whatever is open, a chat among them.
-  if (await check() === false) return false;
+  const before = await check(); if (before === false || (sure && before === null)) return before;
   if (!open()) return null;
   send(unlockKeys(password));
   // The Mac takes a moment to unlock and to say so.
