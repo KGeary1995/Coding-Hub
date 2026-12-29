@@ -50,6 +50,8 @@ const healthy = () => fetch(`http://127.0.0.1:${SERVICE_PORT}/health`).then((res
     const allow = card.getByRole('switch', { name: 'Can start and stop agents' }); await allow.click();
     await until(() => allow.isChecked(), 'the phone to be allowed');
 
+    // Whether this computer is locked is answered here, so the typing below does not depend on it.
+    let locked = false; await phone.route('**/api/screen-state', (route) => route.fulfill({ json: { locked } }));
     // With it, the real screen arrives: the picture is not one flat colour.
     await phone.getByRole('button', { name: 'Screen', exact: true }).click();
     const canvas = phone.locator('.screen-view canvas');
@@ -76,6 +78,8 @@ const healthy = () => fetch(`http://127.0.0.1:${SERVICE_PORT}/health`).then((res
     await canvas.click({ position: { x: 60, y: 50 } }); await phone.waitForTimeout(500); assert.equal(await clicks(), before, 'no click in View only');
     await phone.getByRole('button', { name: 'View only', exact: true }).click();
     assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'the Screen controls fit the phone');
+    // Locked: Windows takes no keys there, so the field says so, and no unlocking is offered.
+    locked = true; await phone.getByText('This computer is locked').waitFor(); assert.equal(await phone.locator('.screen-typing').isDisabled(), true); assert.equal(await phone.getByLabel('Password to unlock').isVisible(), false);
     // Leaving the screen lets go of it.
     await phone.getByRole('button', { name: 'Back to channels' }).click();
     await until(async () => (await fs.readFile(log, 'utf8')).includes('close'), 'the phone to leave the screen');

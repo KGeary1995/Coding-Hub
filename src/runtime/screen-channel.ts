@@ -109,7 +109,10 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
  * computer's viewer and the phone's Screen both unlock with it.
  */
 export async function unlockScreen(password: string, { send, check, open }: { send: (keys: KeyStroke[]) => void; check: () => Promise<boolean | null>; open: () => boolean }): Promise<boolean | null> {
-  send(WAKE_KEYS); await wait(1000); if (!open()) return null;
+  send(WAKE_KEYS); await wait(1000);
+  // Unlocked meanwhile (by someone there): the password would go into whatever is open, a chat among them.
+  if (await check() === false) return false;
+  if (!open()) return null;
   send(unlockKeys(password));
   // The Mac takes a moment to unlock and to say so.
   for (let tries = 0; tries < 4; tries++) { await wait(1500); if (!open()) return null; const locked = await check(); if (locked !== true) return locked; }

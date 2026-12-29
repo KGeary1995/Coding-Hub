@@ -700,15 +700,15 @@ async function showScreen() {
     const client = new Viewer(view, `${origin.replace(/^http/, 'ws')}/api/phone-screen?ticket=${encodeURIComponent(ticket)}${screenDisplay ? `&display=${screenDisplay}` : ''}`, { shared: true }); viewer = client;
     fit(); client.viewOnly = screenViewOnly; client.showDotCursor = true; client.background = 'transparent';
     let shown = false;
-    /** Whether it is locked; null when it cannot say (an older Trace there refuses the question), which shows nothing. */
-    const checkLock = async () => { const value = await api('/api/screen-state').then((response) => response.json() as Promise<{ locked?: unknown }>).catch(() => null); const now = typeof value?.locked === 'boolean' ? value.locked : null; if (viewer === client && (now === true) !== locked) showLock(now === true); return now; };
+    /** Whether it is locked; null when it cannot say (an older Trace there refuses the question, or the phone lost its signal), which changes nothing shown. */
+    const checkLock = async () => { const value = await api('/api/screen-state').then((response) => response.json() as Promise<{ locked?: unknown }>).catch(() => null); const now = typeof value?.locked === 'boolean' ? value.locked : null; if (viewer === client && now !== null && now !== locked) showLock(now); return now; };
     unlock.onsubmit = async (event) => {
       event.preventDefault(); const word = secret.value; if (!word || unlockButton.disabled) return;
       // Keys reach the other computer only while controlling it.
       secret.value = ''; setViewOnly(false); unlockButton.disabled = true; unlockButton.textContent = 'Unlocking…'; status.textContent = '';
       const now = await unlockScreen(word, { send, check: checkLock, open: () => viewer === client });
       unlockButton.disabled = false; unlockButton.textContent = 'Unlock';
-      if (viewer === client && now) status.textContent = 'It is still locked. Check the password and try again; if it is right, unlock it at the Mac.';
+      if (viewer === client && now !== false) status.textContent = now ? 'It is still locked. Check the password and try again; if it is right, unlock it at the Mac.' : 'The password was typed, but Trace could not check whether the Mac unlocked.';
     };
     client.addEventListener('connect', () => {
       shown = true; status.textContent = ''; signin.hidden = true;

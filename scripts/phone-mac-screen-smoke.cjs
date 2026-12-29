@@ -31,7 +31,7 @@ const until = async (check, what) => { for (let i = 0; i < 200; i++) { if (await
     await openPhoneWindow(app, `http://127.0.0.1:${PORT}/#pair=${code}`);
     let phone; await until(() => (phone = app.windows().find((item) => item.url().startsWith(`http://127.0.0.1:${PORT}`))), 'the phone');
     phone.setDefaultTimeout(30000); await phone.waitForLoadState();
-    let locked = false; await phone.route('**/api/screen-state', (route) => route.fulfill({ json: { locked } }));
+    let locked = false; let lost = 0; let losing = false; await phone.route('**/api/screen-state', (route) => { if (losing) { lost++; return route.abort(); } return route.fulfill({ json: { locked } }); });
     await phone.getByRole('button', { name: 'Pair', exact: true }).click(); await phone.getByRole('heading', { name: 'Channels', exact: true }).waitFor();
     const allow = card.getByRole('switch', { name: 'Can start and stop agents' }); await allow.click(); await until(() => allow.isChecked(), 'the phone to be allowed');
 
@@ -53,15 +53,25 @@ const until = async (check, what) => { for (let i = 0; i < 200; i++) { if (await
     await field.press('Enter'); await sent([0xff0d], 'Return'); assert.equal(await field.inputValue(), '', 'Return empties the field');
     await field.press('Backspace'); await sent([0xff08], 'Backspace with nothing in the field');
     await field.pressSequentially('ok'); await phone.locator('.screen-keys').getByRole('button', { name: 'Backspace', exact: true }).click(); await sent([...text('ok'), 0xff08], 'the Backspace button'); assert.equal(await field.inputValue(), '');
+    // Return and a tap in the picture empty the field, also in the middle of a word the keyboard is building: what follows is sent alone.
+    await field.focus(); for (const word of ['h', 'hi']) await grow(word); await field.press('Enter'); await grow('y'); await sent([...text('hi'), 0xff0d, ...text('y')], 'a new word after Return');
+    await canvas.click(); assert.equal(await field.inputValue(), '', 'a tap in the picture empties the field');
+    await field.press('Backspace'); await sent([0xff08], 'one Backspace after the tap');
 
     // View only: the field says so instead of taking words that go nowhere.
     await phone.getByRole('button', { name: 'View only', exact: true }).click(); assert.equal(await field.isDisabled(), true); assert.match(await field.getAttribute('placeholder'), /View only/);
     // Locked (asked every five seconds): it says so, and the password goes to its lock screen, which ends View only.
-    locked = true; await phone.getByText('This Mac is locked').waitFor(); assert.match(await field.getAttribute('placeholder'), /Locked/); vnc.keys.length = 0;
+    locked = true; await phone.getByText('This Mac is locked').waitFor(); assert.match(await field.getAttribute('placeholder'), /Locked/);
+    // A question that gets no answer (out of signal) does not make it look unlocked.
+    losing = true; await until(() => lost >= 1, 'a lost question'); await new Promise((resolve) => setTimeout(resolve, 200)); losing = false;
+    assert.equal(await phone.locator('.screen-lock').isVisible(), true, 'still shown as locked'); assert.equal(await field.isDisabled(), true);
+    // A wrong password: it says so, keeps nothing, and can be tried again.
+    const button = phone.locator('.screen-lock button'); await phone.getByLabel('Password to unlock').fill('no'); await button.click(); await phone.getByText('It is still locked').waitFor();
+    assert.equal(await button.innerText(), 'Unlock'); assert.equal(await phone.getByLabel('Password to unlock').inputValue(), ''); vnc.keys.length = 0;
     await phone.getByLabel('Password to unlock').fill('Pw1!'); await phone.getByRole('button', { name: 'Unlock', exact: true }).click();
     await until(() => vnc.keys.some((key) => key.key === 0xff0d && !key.down), 'Return after the password'); locked = false;
     await sent([0xffe1, 0xffe1, 0x50, 0x77, 0x31, 0xffe1, 0x21, 0xff0d], 'Shift to wake it, then the password and Return');
-    await phone.locator('.screen-lock').waitFor({ state: 'hidden' }); assert.equal(await phone.getByLabel('Password to unlock').inputValue(), '', 'the password is not kept');
+    await phone.locator('.screen-lock').waitFor({ state: 'hidden' }); await until(async () => await button.textContent() === 'Unlock', 'the unlock to finish'); assert.equal(await phone.getByLabel('Password to unlock').inputValue(), '', 'the password is not kept');
     assert.equal(await field.isEnabled(), true); await field.pressSequentially('go'); await sent(text('go'), 'typing after it is unlocked');
     assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'the Screen fits the phone');
 

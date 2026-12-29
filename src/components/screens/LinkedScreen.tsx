@@ -173,11 +173,11 @@ export function LinkedScreen({ computer, onClose }: { computer: LinkedComputer; 
   const unlock = async (password: string) => {
     const client = rfb.current; if (!client || !password || unlocking) return;
     // Keys reach the other computer only while controlling it.
-    setControl(true); client.viewOnly = false; setUnlocking(true); setMessage('');
+    setControl(true); client.viewOnly = false; setUnlocking(true); setMessage(''); setUnlockPassword('');
     const send = (keys: KeyStroke[]) => { for (const key of keys) client.sendKey(key.keysym, key.code, key.down); };
     try {
       const now = await unlockScreen(password, { send, check: checkLock, open: () => rfb.current === client });
-      if (rfb.current !== client) return; setUnlockPassword(''); if (now === null) setUnlockOpen(false);
+      if (rfb.current !== client) return; if (now === null) setUnlockOpen(false);
       if (now) setMessage(`${computer.name} is still locked. Check the password and try again; if it is right, unlock it there once and reconnect.`);
     } finally { setUnlocking(false); client.focus(); }
   };
