@@ -591,7 +591,7 @@ describe('linked computers', () => {
     (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 });
     expect(await mac.screenClipboard(PC)).toBeNull();
   });
-  it('asks whether the other computer is locked, from linked computers only', async () => {
+  it('asks whether the other computer is locked, from linked computers and phones that may open its screen', async () => {
     const screen = { locked: true as boolean | null };
     const pc = await computer(PC, 'MacBook-Air', 'pc-1', undefined, screen);
     const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'Obsidian-Halo' }), () => [{ id: PC, name: 'MacBook-Air', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });
@@ -599,9 +599,11 @@ describe('linked computers', () => {
     expect(await mac.screenState(PC)).toEqual({ locked: true });
     screen.locked = false; expect(await mac.screenState(PC)).toEqual({ locked: false });
     screen.locked = null; expect(await mac.screenState(PC)).toEqual({ locked: null });
-    // A phone's key cannot ask.
-    const phone = await phoneToken(pc.server);
-    expect((await fetch(`${pc.url}api/screen-state`, { headers: { Authorization: `Bearer ${phone}` } })).status).toBe(403);
+    // A phone that may only watch cannot ask; one that may open the screen can (its Screen said nothing of a lock before).
+    const phone = await phoneToken(pc.server); const ask = () => fetch(`${pc.url}api/screen-state`, { headers: { Authorization: `Bearer ${phone}` } });
+    expect((await ask()).status).toBe(403);
+    pc.server.setCanRun(pc.server.status().devices.find((device) => device.kind === 'phone')!.id, true); screen.locked = true;
+    expect(await (await ask()).json()).toEqual({ locked: true });
     // A Trace there that cannot say (older, or closed) is not an error: the screen just shows as it is.
     (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 });
     expect(await mac.screenState(PC)).toEqual({ locked: null });

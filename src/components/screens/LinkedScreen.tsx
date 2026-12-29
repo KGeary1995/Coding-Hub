@@ -4,7 +4,7 @@ import { CircleAlert, LockKeyhole, MousePointer2, RotateCcw, TriangleAlert, X } 
 import type RFB from '@novnc/novnc';
 import type { LinkedComputer, LinkedScreenState } from '../../../shared/remote';
 import { fitPaste, type ScreenKind } from '../../../shared/screen';
-import { savedCredentials, screen, ScreenChannel, unlockKeys, WAKE_KEYS, type KeyStroke } from '../../runtime/screen-channel';
+import { savedCredentials, screen, ScreenChannel, unlockScreen, type KeyStroke } from '../../runtime/screen-channel';
 import { workbench } from '../../runtime/workbench';
 import { MAC } from '../platform';
 
@@ -22,7 +22,6 @@ const RETRY_RESET_MS = 30000;
 const LOCK_CHECK_MS = 5000;
 /** How often a Mac's clipboard is asked for while its screen shows here (Trace's own Windows screen checks as often). */
 export const CLIPBOARD_CHECK_MS = 1000;
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
  * The modifier each side copies and pastes with differs, so one local key stands in for the other's: on Windows (whose
  * Windows key cannot be sent) viewing a Mac, Ctrl sends ⌘; on a Mac viewing Windows, ⌘ sends Ctrl (noVNC would send Alt).
@@ -177,11 +176,9 @@ export function LinkedScreen({ computer, onClose }: { computer: LinkedComputer; 
     setControl(true); client.viewOnly = false; setUnlocking(true); setMessage('');
     const send = (keys: KeyStroke[]) => { for (const key of keys) client.sendKey(key.keysym, key.code, key.down); };
     try {
-      send(WAKE_KEYS); await wait(1000); if (rfb.current !== client) return;
-      send(unlockKeys(password)); setUnlockPassword('');
-      // The Mac takes a moment to unlock and to say so.
-      for (let tries = 0; tries < 4; tries++) { await wait(1500); const now = await checkLock(); if (now === false) return; if (now === null) { setUnlockOpen(false); return; } }
-      setMessage(`${computer.name} is still locked. Check the password and try again; if it is right, unlock it there once and reconnect.`);
+      const now = await unlockScreen(password, { send, check: checkLock, open: () => rfb.current === client });
+      if (rfb.current !== client) return; setUnlockPassword(''); if (now === null) setUnlockOpen(false);
+      if (now) setMessage(`${computer.name} is still locked. Check the password and try again; if it is right, unlock it there once and reconnect.`);
     } finally { setUnlocking(false); client.focus(); }
   };
   const retry = () => { cancelRetry(); retries.current = 0; setMessage(''); setStatus('connecting'); setAttempt((value) => value + 1); };

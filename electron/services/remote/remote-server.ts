@@ -116,7 +116,7 @@ export interface RemoteHost {
   /** Resizes a running CLI for a phone showing it (the desktop window resizes through its own route). */
   resize?(reference: RunReference, cols: number, rows: number): void;
   /** Seconds since the person last used this computer's keyboard or mouse; without it the computer counts as away. */
-  /** Whether this computer's screen is locked (null when the system cannot say), for a linked computer showing it. */
+  /** Whether this computer's screen is locked (null when the system cannot say), for a linked computer or a phone showing it. */
   screenLocked?(): boolean | null | Promise<boolean | null>;
   /** A channel's conversation from its CLI's transcript, across restarts. */
   transcript?(sessionId: string): ChannelTranscript;
@@ -1377,8 +1377,9 @@ export class RemoteServer {
       return this.send(response, 200, { text: fresh ? text : null });
     }
     if (request.method === 'GET' && url.pathname === '/api/screen-state') {
-      // A locked Mac sends its screen to viewers other than Apple's as black: the linked computer says so instead.
-      if (kind !== 'computer') return this.send(response, 403, { error: 'Only a linked computer can ask about this screen.' });
+      // A locked Mac sends its screen to viewers other than Apple's as black: the linked computer says so instead, and so
+      // does the Screen of a phone that may open it (the same phones as /api/phone-screen-ticket).
+      if (kind !== 'computer' && !this.me(device).canRun) return this.send(response, 403, { error: SCREEN_REFUSED });
       return this.send(response, 200, { locked: (await this.host.screenLocked?.()) ?? null });
     }
     if (request.method === 'POST' && url.pathname === '/api/active') {

@@ -133,6 +133,9 @@ jobs:
         if: matrix.part == 'units-2'
       - run: node scripts/phone-screen-smoke.cjs
         if: matrix.part == 'units-2'
+      # The same Screen as a Mac serves it, with a stand-in for its screen sharing.
+      - run: node scripts/phone-mac-screen-smoke.cjs
+        if: matrix.part == 'units-2'
       - run: node scripts/runner-smoke.cjs
         if: matrix.part == 'units-1'
         timeout-minutes: 10

@@ -15,7 +15,8 @@ import type { Terminal } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 import { measureLikeTheCLIs } from '../shared/terminal-width';
 import { ENGINE_CURSOR, TERMINAL_FONT, TERMINAL_THEME } from '../src/runtime/terminal-theme';
-import { unlockKeys, type KeyStroke } from '../src/runtime/screen-channel';
+import { unlockScreen, type KeyStroke } from '../src/runtime/screen-channel';
+import { typedKeys } from './typing';
 import type RFB from '@novnc/novnc';
 import type { ChannelEngine, SeatEngine } from '../shared/types';
 import { BOT_CHAT_LIMIT, type RemoteBotChat } from '../shared/bot-chat';
@@ -649,8 +650,9 @@ function leaveScreen() { viewer?.disconnect(); viewer = null; }
  * The computer's own screen, carried over this remote: a Mac's through its screen-sharing server (macOS Screen Sharing),
  * which asks for its user name and password (they go to it, not to Trace); a Windows computer's through Trace's screen
  * service, when Share this screen is on there, which the phone's pairing lets in. Tap to click, drag to move, and type
- * with the phone's keyboard. A locked Mac shows black here and takes no keys: macOS shows its lock screen only to Apple's
- * viewer. (These paths are not /api/screen, which a Windows computer that shares its screen passes to that service.)
+ * with the phone's keyboard. A locked Mac shows black here (macOS shows its lock screen only to Apple's viewer) and a
+ * locked Windows computer takes no keys, so the phone says that it is locked, and can unlock a Mac. (These paths are not
+ * /api/screen, which a Windows computer that shares its screen passes to that service.)
  */
 async function showScreen() {
   enterInner(); closeSheets(); closeChat(); closeScreen();
@@ -662,17 +664,35 @@ async function showScreen() {
   const view = h('div', { className: 'screen-view', aria: { role: 'application', label: 'Computer screen' } });
   const display = h('select', { className: 'screen-display', hidden: true, aria: { label: 'Display' }, onchange: () => { screenDisplay = Number(display.value); void showScreen(); } });
   const zoom = h('button', { type: 'button', aria: { pressed: String(screenActual) }, onclick: () => { screenActual = !screenActual; zoom.setAttribute('aria-pressed', String(screenActual)); fit(); } }, 'Actual size');
-  const only = h('button', { type: 'button', aria: { pressed: String(screenViewOnly) }, onclick: () => { screenViewOnly = !screenViewOnly; only.setAttribute('aria-pressed', String(screenViewOnly)); if (viewer) viewer.viewOnly = screenViewOnly; } }, 'View only');
+  const only = h('button', { type: 'button', aria: { pressed: String(screenViewOnly) }, onclick: () => setViewOnly(!screenViewOnly) }, 'View only');
   const fit = () => { if (!viewer) return; viewer.scaleViewport = !screenActual; viewer.clipViewport = screenActual; viewer.dragViewport = screenActual; };
   const tools = h('div', { className: 'screen-tools' }, display, zoom, only);
   const typing = h('input', { className: 'screen-typing', autocomplete: 'off', autocapitalize: 'none', placeholder: 'Type here to send keys', aria: { label: 'Keys to send' } });
   const send = (keys: KeyStroke[]) => { for (const key of keys) viewer?.sendKey(key.keysym, key.code, key.down); };
-  // What the phone's keyboard inserts goes over as key presses; the field itself stays empty.
-  typing.addEventListener('input', () => { if (typing.value) { send(unlockKeys(typing.value).filter((key) => key.keysym !== 0xff0d)); typing.value = ''; } });
-  typing.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === 'Backspace') { event.preventDefault(); send([{ keysym: event.key === 'Enter' ? 0xff0d : 0xff08, code: event.key, down: true }, { keysym: event.key === 'Enter' ? 0xff0d : 0xff08, code: event.key, down: false }]); } });
-  const keys = h('div', { className: 'keys screen-keys', aria: { role: 'group', label: 'Keys' } }, ...SCREEN_KEYS.map((row) => h('div', {}, ...row.map(([label, keysym, code, name]) => h('button', { type: 'button', onclick: () => send([{ keysym, code, down: true }, { keysym, code, down: false }]), ...(name ? { aria: { label: name } } : {}) }, label)))));
+  // What the phone's keyboard changes in the field goes over as key presses. The field keeps the words: emptied at every
+  // letter, a keyboard that builds a word up (Android's) sent it again and again, and Backspace had nothing to take away.
+  let typed = ''; const forget = () => { typed = ''; typing.value = ''; };
+  typing.addEventListener('input', () => { send(typedKeys(typed, typing.value)); typed = typing.value; });
+  typing.addEventListener('keydown', (event) => { if (event.key === 'Backspace' && typing.value) return; if (event.key === 'Enter' || event.key === 'Backspace') { event.preventDefault(); send([{ keysym: event.key === 'Enter' ? 0xff0d : 0xff08, code: event.key, down: true }, { keysym: event.key === 'Enter' ? 0xff0d : 0xff08, code: event.key, down: false }]); forget(); } });
+  // A tap in the picture or a key below moves the other computer's cursor: what was typed before is no longer beside it.
+  view.addEventListener('pointerdown', forget);
+  // Typing that would go nowhere says why instead of taking the words.
+  let locked = false; let mac = false;
+  const usable = () => { typing.disabled = screenViewOnly || locked; if (typing.disabled) forget(); typing.placeholder = locked ? 'Locked: keys go nowhere' : screenViewOnly ? 'View only: keys go nowhere' : 'Type here to send keys'; };
+  const setViewOnly = (value: boolean) => { screenViewOnly = value; only.setAttribute('aria-pressed', String(value)); if (viewer) viewer.viewOnly = value; usable(); };
+  const lockWords = h('p', { className: 'banner warning', aria: { role: 'status' } });
+  const secret = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Mac password', aria: { label: 'Password to unlock' } });
+  const unlockButton = h('button', { className: 'primary', type: 'submit' }, 'Unlock');
+  const unlock = h('form', { className: 'compose screen-signin' }, secret, unlockButton);
+  const lock = h('div', { className: 'screen-lock', hidden: true }, lockWords, unlock);
+  const showLock = (value: boolean) => {
+    locked = value; lock.hidden = !value; unlock.hidden = !mac; usable();
+    lockWords.textContent = mac ? 'This Mac is locked, so its screen shows black here. Type its password to unlock it. That needs Remote Management on there, with Control allowed; with only Screen Sharing on, unlock it at the Mac.'
+      : 'This computer is locked. Windows takes no keys or taps from Trace at its lock screen, so unlock it there.';
+  };
+  const keys = h('div', { className: 'keys screen-keys', aria: { role: 'group', label: 'Keys' } }, ...SCREEN_KEYS.map((row) => h('div', {}, ...row.map(([label, keysym, code, name]) => h('button', { type: 'button', onclick: () => { forget(); send([{ keysym, code, down: true }, { keysym, code, down: false }]); }, ...(name ? { aria: { label: name } } : {}) }, label)))));
   const back = () => { leaveScreen(); showList(); };
-  app.replaceChildren(header(back, h('h1', { className: 'title' }, `Screen${activeTarget().name ? ` · ${activeTarget().name}` : ''}`)), h('main', { className: 'screen' }, status, signin, tools, view, typing, keys));
+  app.replaceChildren(header(back, h('h1', { className: 'title' }, `Screen${activeTarget().name ? ` · ${activeTarget().name}` : ''}`)), h('main', { className: 'screen' }, status, signin, lock, tools, view, typing, keys)); usable();
   try {
     const { ticket } = await (await api('/api/phone-screen-ticket', { method: 'POST' })).json() as { ticket: string };
     const { default: Viewer } = await import('@novnc/novnc');
@@ -680,19 +700,31 @@ async function showScreen() {
     const client = new Viewer(view, `${origin.replace(/^http/, 'ws')}/api/phone-screen?ticket=${encodeURIComponent(ticket)}${screenDisplay ? `&display=${screenDisplay}` : ''}`, { shared: true }); viewer = client;
     fit(); client.viewOnly = screenViewOnly; client.showDotCursor = true; client.background = 'transparent';
     let shown = false;
+    /** Whether it is locked; null when it cannot say (an older Trace there refuses the question), which shows nothing. */
+    const checkLock = async () => { const value = await api('/api/screen-state').then((response) => response.json() as Promise<{ locked?: unknown }>).catch(() => null); const now = typeof value?.locked === 'boolean' ? value.locked : null; if (viewer === client && (now === true) !== locked) showLock(now === true); return now; };
+    unlock.onsubmit = async (event) => {
+      event.preventDefault(); const word = secret.value; if (!word || unlockButton.disabled) return;
+      // Keys reach the other computer only while controlling it.
+      secret.value = ''; setViewOnly(false); unlockButton.disabled = true; unlockButton.textContent = 'Unlocking…'; status.textContent = '';
+      const now = await unlockScreen(word, { send, check: checkLock, open: () => viewer === client });
+      unlockButton.disabled = false; unlockButton.textContent = 'Unlock';
+      if (viewer === client && now) status.textContent = 'It is still locked. Check the password and try again; if it is right, unlock it at the Mac.';
+    };
     client.addEventListener('connect', () => {
       shown = true; status.textContent = ''; signin.hidden = true;
+      void checkLock(); const timer = setInterval(() => { if (viewer === client) void checkLock(); else clearInterval(timer); }, 5000);
       // A Windows computer's displays, when it has more than one (a Mac's screen sharing, or an older Trace, answers 1).
       void api('/api/phone-screen-displays').then((response) => response.json()).then((value: { displays?: number; display?: number }) => {
         const count = Number(value.displays) || 1; if (count < 2 || viewer !== client) return; screenDisplay = Number(value.display) || 0;
         display.replaceChildren(...Array.from({ length: count + 1 }, (_, i) => h('option', { value: String(i), selected: i === screenDisplay }, i ? `Display ${i}` : 'All displays'))); display.hidden = false;
       }).catch(() => { /* No picker. */ });
     });
-    client.addEventListener('credentialsrequired', () => { status.textContent = 'Sign in with this computer\'s user name and password.'; signin.hidden = false; user.focus(); });
+    // Only a Mac's own screen sharing asks for a sign-in; Windows' screen service lets the phone in by its pairing.
+    client.addEventListener('credentialsrequired', () => { mac = true; status.textContent = 'Sign in with this computer\'s user name and password.'; signin.hidden = false; user.focus(); });
     signin.onsubmit = (event) => { event.preventDefault(); client.sendCredentials({ username: user.value, password: password.value }); password.value = ''; status.textContent = 'Signing in…'; };
     client.addEventListener('securityfailure', () => { status.textContent = 'That user name and password were not accepted.'; });
     client.addEventListener('disconnect', () => {
-      if (viewer !== client) return; viewer = null; signin.hidden = true;
+      if (viewer !== client) return; viewer = null; signin.hidden = true; showLock(false);
       const again = h('button', { className: 'quiet', type: 'button', onclick: () => void showScreen() }, 'Reconnect');
       status.replaceChildren('The screen connection closed. ', again);
       // Never connected: the computer says why (its screen service refused, or could not capture the screen). An older Trace has no answer.

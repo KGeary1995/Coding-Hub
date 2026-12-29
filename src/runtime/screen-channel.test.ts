@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ScreenEvent, ScreenRequest } from '../../shared/screen';
 
 // The renderer has CloseEvent; Node 22 does not.
@@ -62,6 +62,19 @@ describe('typing a password at a locked Mac', async () => {
   });
   it('sends Latin-1 as itself and other characters as Unicode keysyms', () => {
     expect(typed('é€')).toBe('+e9 -e9 +10020ac -10020ac +ff0d -ff0d');
+  });
+  it('unlocks by waking, typing the password and asking again, and stops once the screen is closed', async () => {
+    const { unlockScreen } = await import('./screen-channel'); vi.useFakeTimers();
+    try {
+      const run = async (answers: (boolean | null)[], openFor = 99) => { const sent: number[] = []; let asked = 0; let looks = 0;
+        const done = unlockScreen('a', { send: (keys) => sent.push(...keys.filter((key) => key.down).map((key) => key.keysym)), check: async () => answers[asked++] ?? null, open: () => looks++ < openFor });
+        await vi.runAllTimersAsync(); return { result: await done, sent, asked }; };
+      expect(await run([true, false])).toEqual({ result: false, sent: [0xffe1, 0x61, 0xff0d], asked: 2 });
+      expect(await run([true, true, true, true])).toMatchObject({ result: true, asked: 4 });
+      expect(await run([null])).toMatchObject({ result: null, asked: 1 });
+      // Closed while it woke: the password is typed nowhere.
+      expect(await run([], 0)).toEqual({ result: null, sent: [0xffe1], asked: 0 });
+    } finally { vi.useRealTimers(); }
   });
   it('wakes with a Shift tap that types nothing', () => {
     expect(WAKE_KEYS.map((key) => key.keysym)).toEqual([0xffe1, 0xffe1]);

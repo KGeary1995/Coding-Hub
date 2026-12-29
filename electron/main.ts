@@ -158,6 +158,8 @@ import { CustomAgents } from './services/agents/agents';
 import { buildAcpLaunch, buildCustomLaunch, serversInArguments, takesTools, type McpServer } from './services/agents/launch';
 import { AGENT_ID } from '../shared/agent-definition';
 import { isBuiltInRun, type BuiltInRunningSession } from '../shared/ipc';
+/** The screen smoke tests serve a stand-in screen on loopback (source runs only): a linked computer's, and this one's for a phone. */
+const testScreen = !app.isPackaged && process.env.CODING_HUB_TEST_SCREEN_PORT ? Number(process.env.CODING_HUB_TEST_SCREEN_PORT) : null;
 
 const storageBase = process.env.CODING_HUB_STORAGE_DIR ? path.resolve(process.env.CODING_HUB_STORAGE_DIR) : path.join(homedir(), '.coding-hub');
 // The app installed as "AI Coding Hub" before it was renamed Trace; its Electron profile (window and display settings,
@@ -2304,7 +2306,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     runContext: (runId) => { const usage = hub?.telemetry?.runUsage(runId); return usage?.context && usage.lastReply ? { used: usage.context.used, lastReply: usage.lastReply } : null; },
     // A phone's Screen reaches this Mac's own Screen Sharing on loopback, or, on Windows, Trace's screen service (when
     // Share this screen is on), signed in with Trace's own key and named as the phone.
-    ...(process.platform === 'darwin' ? { screenTarget: () => ({ host: '127.0.0.1', port: 5900 }), screenClipboard: () => clipboard.readText() } : {}),
+    ...(testScreen ? { screenTarget: () => ({ host: '127.0.0.1', port: testScreen }) } : process.platform === 'darwin' ? { screenTarget: () => ({ host: '127.0.0.1', port: SCREEN_PORT }), screenClipboard: () => clipboard.readText() } : {}),
     ...(process.platform === 'win32' ? {
       screenService: () => shareEnabled(storageRoot),
       openScreenService: (viewer: string, display = 0) => { const token = localScreenToken(storageRoot); if (!token) throw new HubError('SCREEN_SERVICE', 'The screen service has not started yet.'); return openTraceScreen('This computer', `http://127.0.0.1:${testServicePort ?? SCREEN_SERVICE_PORT}/`, token, undefined, display, { 'X-Trace-Viewer': viewer }); },
@@ -2431,8 +2433,6 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       }
     }
     // Only a linked computer's Tailscale name is ever connected to; the window names the computer, never the address.
-    // The screen smoke test serves a stand-in screen on loopback (source runs only).
-    const testScreen = !app.isPackaged && process.env.CODING_HUB_TEST_SCREEN_PORT ? Number(process.env.CODING_HUB_TEST_SCREEN_PORT) : null;
     // A Windows computer's Trace screen service is tried first, with the link key; then a Mac's own Screen Sharing.
     screens = new ScreenSharing(storageRoot, (id) => {
       const access = linked?.access(id); if (!access) return null; const host = testScreen ? '127.0.0.1' : screenHost(access.url);

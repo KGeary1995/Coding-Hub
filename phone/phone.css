@@ -350,6 +350,8 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 .screen-signin[hidden] { display: none; }
 .screen-signin input { flex: 1; min-width: 0; }
 .screen-typing { width: 100%; }
+.screen-lock { display: grid; gap: 8px; }
+.screen-lock[hidden] { display: none; }
 /* Display, Actual size and View only (1.31.7): one row that wraps on a narrow phone, each at least 44 px tall. */
 .screen-tools { display: flex; flex-wrap: wrap; gap: 8px; }
 .screen-tools > * { min-height: 44px; }

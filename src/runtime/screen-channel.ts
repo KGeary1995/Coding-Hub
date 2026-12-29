@@ -81,21 +81,37 @@ export interface KeyStroke { keysym: number; code: string | null; down: boolean 
 const XK_SHIFT_L = 0xffe1; const XK_RETURN = 0xff0d;
 /** Characters typed with Shift on a US keyboard, which is how a VNC server expects them: Shift held, then the shifted symbol. */
 const SHIFTED = /[A-Z~!@#$%^&*()_+{}|:"<>?]/;
-/**
- * The keys that type a password at a locked Mac's login window and press Return. macOS Screen Sharing shows that window
- * only to Apple's viewer (others get black), but takes keys there all the same. Latin-1 characters are their own
- * keysyms; anything else is sent as Unicode (0x01000000 + its code point).
- */
-export function unlockKeys(password: string): KeyStroke[] {
+/** The keys that type a text. Latin-1 characters are their own keysyms; anything else is sent as Unicode (0x01000000 + its code point). */
+export function textKeys(text: string): KeyStroke[] {
   const keys: KeyStroke[] = [];
-  for (const char of password) {
+  for (const char of text) {
     const point = char.codePointAt(0)!; const keysym = (point >= 0x20 && point <= 0x7e) || (point >= 0xa0 && point <= 0xff) ? point : 0x01000000 + point;
     const shift = SHIFTED.test(char);
     if (shift) keys.push({ keysym: XK_SHIFT_L, code: 'ShiftLeft', down: true });
     keys.push({ keysym, code: null, down: true }, { keysym, code: null, down: false });
     if (shift) keys.push({ keysym: XK_SHIFT_L, code: 'ShiftLeft', down: false });
   }
-  return [...keys, { keysym: XK_RETURN, code: 'Enter', down: true }, { keysym: XK_RETURN, code: 'Enter', down: false }];
+  return keys;
+}
+/**
+ * The keys that type a password at a locked Mac's login window and press Return. macOS Screen Sharing shows that window
+ * only to Apple's viewer (others get black), but takes keys there all the same.
+ */
+export function unlockKeys(password: string): KeyStroke[] {
+  return [...textKeys(password), { keysym: XK_RETURN, code: 'Enter', down: true }, { keysym: XK_RETURN, code: 'Enter', down: false }];
 }
 /** A tap of Shift: wakes the Mac's displays and brings up its password field without typing anything into it. */
 export const WAKE_KEYS: KeyStroke[] = [{ keysym: XK_SHIFT_L, code: 'ShiftLeft', down: true }, { keysym: XK_SHIFT_L, code: 'ShiftLeft', down: false }];
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/**
+ * Wakes a locked Mac, waits for its password field, types the password there and presses Return, then looks again: false
+ * once it is unlocked, true if it is still locked, null when it cannot say (or the screen was closed meanwhile). The
+ * computer's viewer and the phone's Screen both unlock with it.
+ */
+export async function unlockScreen(password: string, { send, check, open }: { send: (keys: KeyStroke[]) => void; check: () => Promise<boolean | null>; open: () => boolean }): Promise<boolean | null> {
+  send(WAKE_KEYS); await wait(1000); if (!open()) return null;
+  send(unlockKeys(password));
+  // The Mac takes a moment to unlock and to say so.
+  for (let tries = 0; tries < 4; tries++) { await wait(1500); if (!open()) return null; const locked = await check(); if (locked !== true) return locked; }
+  return true;
+}
