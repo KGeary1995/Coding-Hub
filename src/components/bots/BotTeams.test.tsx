@@ -125,7 +125,7 @@ describe('the Bots page’s teams', () => {
   it('says a bot’s three facts', () => {
     const facts = botFacts(scout, undefined, 'UTC');
     expect(facts.map((fact) => [fact.tab, fact.value])).toEqual([['routines', '2 routines'], ['work', 'Morning check'], ['memory', '1 skill']]);
-    expect(facts[0].detail).toMatch(/^Next: Morning check\. /); expect(facts[1].detail).toMatch(/^Done\. /); expect(facts[2].detail).toBe('Lessons that came from GitHub or another program wait for your approval.');
+    expect(facts[0].detail).toMatch(/^Next: Morning check\. /); expect(facts[1].detail).toMatch(/^Done\. /); expect(facts[2].detail).toBe('Lessons that came from GitHub, another program or a Daily standup wait for your approval.');
     expect(botFacts(view('e', 'E', { learning: { on: true, pending: 0, offers: [{ routineId: 'r', routine: 'Check', skill: { name: 'Check', description: '', instructions: 'Do.' } }] } }), undefined, 'UTC')[2].detail).toBe('A skill is offered for you to review.');
     expect(botFacts(vera, undefined, 'UTC')[2].detail).toBe('2 lessons are waiting for your approval.'); expect(botFacts(view('e', 'E', { learning: { on: true, pending: 1, offers: [] } }), undefined, 'UTC')[2].detail).toBe('One lesson is waiting for your approval.');
     const none = botFacts(view('e', 'E', { learning: { on: false, pending: 0, offers: [] } }), { on: false, items: [] }, 'UTC');
@@ -218,7 +218,7 @@ describe('the details beside a bot', () => {
     expect(memory).toContain('<h4>Skills from its runs</h4>'); expect(memory).toContain('<strong>Save how Scout does “Morning check” as a skill?</strong>'); expect(memory).toContain('aria-label="Review skill from Morning check">Review skill</button>'); expect(memory).toContain('aria-label="Dismiss the skill from Morning check">Dismiss</button>');
     expect(memory).toContain('<strong>Read check results</strong>'); expect(memory).toContain('aria-label="Undo the skill Read check results">Undo</button>');
     expect(panel(desk('memory', { learned: undefined }), 'memory')).toContain('Reading what Scout learned…');
-    expect(panel(desk('memory', { learned: { on: true, items: [] } }), 'memory')).toContain('No lessons yet. A run may end with up to 3 lessons. Those that came from GitHub or another program wait here for you first.');
+    expect(panel(desk('memory', { learned: { on: true, items: [] } }), 'memory')).toContain('No lessons yet. A run may end with up to 3 lessons. Those that came from GitHub, another program or a Daily standup wait here for you first.');
     expect(panel(desk('memory', { learned: { on: false, items: [] } }), 'memory')).toContain('Learning from runs is off. Turn it on in All settings, under What Scout learned.');
     // One line: said as one lesson.
     expect(panel(desk('memory', { learned: { on: true, items: [lesson('p2')] } }), 'memory')).toContain('<strong>Scout wants to keep this lesson</strong></p><p class="bot-item-body">Wait for CI.</p>');
@@ -252,7 +252,7 @@ describe('the details beside a team', () => {
     expect(html).toContain('<strong>Draft notes</strong><span class="ui-badge neutral">Paused</span></span><span class="bot-item-sub">Quill. Weekdays at 08:00</span>'); expect(html).toContain('<span class="bot-item-sub">Scout. When another program asks (webhook)</span>');
     expect(html).toContain('<strong>Review new pull requests</strong><span class="ui-badge danger">Failed</span></span><span class="bot-item-sub">The bot’s reply ended with an error.</span><span class="bot-item-sub">Vera. ');
     const empty = renderToStaticMarkup(<TeamSections team={botTeams([solo])[0]} pausedAll={false} learned={{}} busy={false} local="UTC" actions={actions} />);
-    expect(empty).toContain('Nothing is waiting for you. A bot asks here before it keeps a lesson that came from GitHub or another program, or saves a skill.'); expect(empty).toContain('No routines yet. A routine is a job a bot does without being asked.'); expect(empty).toContain('No work yet. Each bot’s last run is listed here.');
+    expect(empty).toContain('Nothing is waiting for you. A bot asks here before it keeps a lesson that came from GitHub, another program or a Daily standup, or saves a skill.'); expect(empty).toContain('No routines yet. A routine is a job a bot does without being asked.'); expect(empty).toContain('No work yet. Each bot’s last run is listed here.');
   });
 });
 

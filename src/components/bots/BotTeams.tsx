@@ -43,7 +43,7 @@ export function botFacts(bot: BotView, learned: BotStore['learned'][string] | un
       detail: next ? `Next: ${next.name}. ${bot.routineNext[next.id] ? when(bot.routineNext[next.id]!) : triggerWords(next, local)}` : bot.routines.length ? 'Every routine is switched off.' : 'Routines are jobs it does without being asked.' },
     { tab: 'work', label: 'Work', value: last ? runName(bot, last) : 'Nothing yet', detail: last ? `${RESULT[last.result]}. ${when(last.endedAt ?? last.startedAt ?? last.at)}` : 'Each run of a routine is listed under Work.' },
     { tab: 'memory', label: 'Memory', value: sentence([lessons === undefined ? '' : countWords(lessons, 'lesson'), countWords(bot.skills.length, 'skill')].filter(Boolean).join(', ')),
-      detail: waiting ? `${waiting === 1 ? 'One lesson is' : `${waiting} lessons are`} waiting for your approval.` : offers ? `${offers === 1 ? 'A skill is' : `${offers} skills are`} offered for you to review.` : bot.learning?.on === false ? 'Learning from runs is off.' : 'Lessons that came from GitHub or another program wait for your approval.' },
+      detail: waiting ? `${waiting === 1 ? 'One lesson is' : `${waiting} lessons are`} waiting for your approval.` : offers ? `${offers === 1 ? 'A skill is' : `${offers} skills are`} offered for you to review.` : bot.learning?.on === false ? 'Learning from runs is off.' : 'Lessons that came from GitHub, another program or a Daily standup wait for your approval.' },
   ];
 }
 

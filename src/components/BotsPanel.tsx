@@ -232,7 +232,7 @@ export function LearnedList({ name, view, busy, onSwitch, onApprove, onDismiss, 
   return <section className="bot-section bot-learned" aria-label={`What ${name} learned`}>
     <h3>What {name} learned</h3>
     <label className="ui-check"><input type="checkbox" checked={view.on} disabled={busy} onChange={(e) => onSwitch(e.target.checked)} />Learn from runs</label>
-    <p className="ui-hint">Each routine run may end with up to 3 lessons, saved as notes in {name}’s memory. Lessons from GitHub or a webhook wait here for you first. After 3 clean runs of a routine, {name} offers to keep how it does it as a skill. Learning never changes its permissions, folder, apps or routines.</p>
+    <p className="ui-hint">Each routine run may end with up to 3 lessons, saved as notes in {name}’s memory. Lessons from GitHub, a webhook or a Daily standup wait here for you first. After 3 clean runs of a routine, {name} offers to keep how it does it as a skill. Learning never changes its permissions, folder, apps or routines.</p>
     {!view.items.length ? <p className="ui-hint">Nothing learned yet.</p> : <ul className="ui-list">{view.items.map((item) => { const [status, tone] = LEARNED_STATUS[item.status]; return <li key={item.id} className="ui-row">
       <span className="ui-row-main"><strong>{LEARNED_KIND[item.kind]} · {item.routine} <span className={`ui-badge ${tone}`}>{status}</span></strong>
         <small>{when(item.at)}{item.run ? ` · from the run of ${when(item.run.at)}` : ''}</small>

@@ -58,7 +58,7 @@ function setup(start = '2026-12-15T12:00:00Z') {
     interruptChat: (sessionId, by) => { interrupted.push(sessionId); stoppedBy.push(by ?? 'discord'); }, stopChat: (sessionId) => { stopped.push(sessionId); },
     knownProject: (directory) => projects.has(directory),
     // The Tasks board and the window, for task routines: a channel opened runs until the test stops it; `saving` and `opening` run while a task is saved or its channel opens.
-    tasks: { channelsFull: () => false, channelRunning: (id) => board.running.has(id), task: (id) => board.tasks.find((task) => task.id === id),
+    tasks: { channelsFull: () => false, channelRunning: (id) => board.running.has(id), task: (id) => board.tasks.find((task) => task.id === id), list: () => board.tasks,
       add: async (fields) => { await board.saving?.(); const task: Task = { id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: clock.now.toISOString() }; board.tasks.push(task); return task; },
       note: (id, note) => { board.notes.push({ id, note }); }, open: async (request) => { await board.opening?.(); board.opened.push(request.sessionId); board.running.add(request.sessionId); }, changed: () => {} },
   };

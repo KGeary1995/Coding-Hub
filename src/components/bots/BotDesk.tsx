@@ -76,7 +76,7 @@ export function TeamSections({ team, pausedAll, learned, busy, local, actions }:
   const waiting = team.bots.filter((bot) => bot.learning?.pending); const offering = team.bots.filter((bot) => bot.learning?.offers.length); const wrong = team.bots.filter((bot) => botProblem(bot));
   const next = comingUp(team.bots); const work = latestWork(team.bots);
   return <div className="bot-team-secs">
-    <Sec title="Needs you">{!waiting.length && !offering.length && !wrong.length && <p className="bot-none">Nothing is waiting for you. A bot asks here before it keeps a lesson that came from GitHub or another program, or saves a skill.</p>}
+    <Sec title="Needs you">{!waiting.length && !offering.length && !wrong.length && <p className="bot-none">Nothing is waiting for you. A bot asks here before it keeps a lesson that came from GitHub, another program or a Daily standup, or saves a skill.</p>}
       {/* What Trace could not do for a bot: said here in a few words, whichever tab is open; the whole note is in the bot's details. */}
       {wrong.length > 0 && <ul className="bot-list">{wrong.map((bot) => <li key={bot.id}><button type="button" className="bot-item" onClick={() => actions.go(bot.id, bot.discord?.note && !bot.secretLost?.length && !Object.keys(bot.runnerProblem ?? {}).length ? 'about' : 'routines')}>
         <span className="bot-item-head"><BotFace bot={bot} size={20} /><strong>{bot.name} needs you</strong></span><span className="bot-item-sub">{botProblem(bot)}.</span></button></li>)}</ul>}
@@ -209,7 +209,7 @@ function MemoryPanel({ bot, learned, busy, actions }: BotDeskProps) {
       {pending.map((item) => <LessonCard key={item.id} bot={bot} item={item} busy={busy} actions={actions} />)}
       {lessons.length > 0 && <ul className="bot-list">{lessons.map((item) => <li key={item.id} className="bot-item"><Lines lines={lessonLines(item)} /><span className="bot-item-sub">{lessonFrom(item)}</span>
         <span className="bot-item-acts"><button type="button" className="quiet-button small" aria-label={`Undo the lesson from ${item.routine}`} {...whileBusy(busy)} onClick={() => actions.undo(bot, item)}>Undo</button></span></li>)}</ul>}
-      {learned.on && !pending.length && !lessons.length && <p className="bot-none">No lessons yet. A run may end with up to 3 lessons. Those that came from GitHub or another program wait here for you first.</p>}
+      {learned.on && !pending.length && !lessons.length && <p className="bot-none">No lessons yet. A run may end with up to 3 lessons. Those that came from GitHub, another program or a Daily standup wait here for you first.</p>}
     </Sec>
     {(offers.length > 0 || skills.length > 0) && <Sec title="Skills from its runs"><ul className="bot-list">
       {offers.map((item) => <li key={item.id} className="bot-item"><span className="bot-item-head"><strong>Save how {bot.name} does “{item.routine}” as a skill?</strong></span>

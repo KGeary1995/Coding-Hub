@@ -75,6 +75,11 @@ describe('typing a password at a locked Mac', async () => {
       // No answer changes nothing shown, and is not taken for the one before it.
       const none = check(); answers[2](new Error('no signal')); expect(await none).toBeNull(); expect(shown).toEqual([false]);
       const next = check(); answers[3](true); expect(await next).toBe(true); expect(shown).toEqual([false, true]);
+      // Unlock's own question gets no answer while a newer one said "locked": someone may have unlocked it since, so no password.
+      sent.length = 0; const again = unlockScreen('a', { send: (keys) => sent.push(...keys.filter((key) => key.down).map((key) => key.keysym)), check, open: () => true, sure: true });
+      await vi.advanceTimersByTimeAsync(1000); const locked = check(); answers[5](true); expect(await locked).toBe(true); answers[4](new Error('no signal')); expect(await again).toBeNull(); expect(sent).toEqual([0xffe1]);
+      // The same while a newer one said "unlocked": it is unlocked, also for the computer's viewer, which types on "cannot say".
+      const lost = check(); const open = check(); answers[7](false); await open; answers[6](new Error('no signal')); expect(await lost).toBe(false);
     } finally { vi.useRealTimers(); }
   });
   it('unlocks by waking, typing the password and asking again, and stops once the screen is closed', async () => {

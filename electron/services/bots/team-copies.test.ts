@@ -39,7 +39,7 @@ function setup() {
     prepare: async (_bot, args, stdin) => ({ file: 'claude', args: args(info), cwd: '/bots/home', env: {}, stdin }), run: () => ({ done: new Promise(() => {}), stop: () => {} }),
     runner: () => ({ setRoutines: async (value: RunnerRoutine[]) => { table.value = value; return true; }, firedRoutines: async () => ({ runs: [], forget: () => {} }) }), memoryTitles: () => [], writeMemory: () => randomUUID(),
     notify: () => {}, notice: () => {}, changed: () => {}, interruptChat: (sessionId) => { interrupted.push(sessionId); return undefined; }, stopChat: () => {}, knownProject: () => true,
-    tasks: { channelsFull: () => false, channelRunning: () => false, task: () => undefined, add: async (fields) => ({ id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: clock.now.toISOString() }) as Task, note: () => {}, open: async () => {}, changed: () => {} },
+    tasks: { channelsFull: () => false, channelRunning: () => false, task: () => undefined, list: () => [], add: async (fields) => ({ id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: clock.now.toISOString() }) as Task, note: () => {}, open: async () => {}, changed: () => {} },
     objectives: { accounts: () => [], confirm: async () => true, occupied: () => 8, owns: () => false, tree: async () => { throw new Error('Not here.'); }, diagnostics: async () => ({ resources: [], stalls: [], holds: [] }) },
   };
   const env = { service: new BotService(storage, host, () => clock.now) };

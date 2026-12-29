@@ -718,7 +718,8 @@ async function showScreen() {
       secret.value = ''; setViewOnly(false); unlockButton.disabled = true; unlockButton.textContent = 'Unlocking…'; status.textContent = '';
       const now = await unlockScreen(word, { send, check: checkLock, open: () => viewer === client, sure: true });
       unlockButton.disabled = false; unlockButton.textContent = 'Unlock';
-      if (viewer === client && now !== false) status.textContent = refused = now ? 'It is still locked. Check the password and try again; if it is right, unlock it at the Mac.' : 'Trace could not check whether the Mac is locked. Try again in a moment.';
+      // Unlocked by what was shown since: nothing to say, whatever its last question got.
+      if (viewer === client && now !== false && locked !== false) status.textContent = refused = now ? 'It is still locked. Check the password and try again; if it is right, unlock it at the Mac.' : 'Trace could not check whether the Mac is locked. Try again in a moment.';
     };
     client.addEventListener('connect', () => {
       shown = true; connected = true; usable(); status.textContent = ''; signin.hidden = true;

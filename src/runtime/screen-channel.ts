@@ -106,14 +106,15 @@ export const WAKE_KEYS: KeyStroke[] = [{ keysym: XK_SHIFT_L, code: 'ShiftLeft', 
  * Asks whether a computer is locked, one checker for each screen shown: both the check every few seconds and Unlock use
  * it, so their questions can overlap. An answer that comes after a newer question's is dropped for that newer one, in
  * what is shown and in what Unlock is told: on an old "locked" the password would be typed into a Mac unlocked since.
- * `ask` rejects when no answer came, which changes nothing shown.
+ * `ask` rejects when no answer came, which changes nothing shown and is never told as "locked": null, or false when a
+ * newer question was answered with unlocked.
  */
 export function lockChecker(ask: () => Promise<boolean | null>, show: (locked: boolean | null) => void): () => Promise<boolean | null> {
   let asked = 0; let answered = 0; let newest: boolean | null = null;
   return async () => {
     const turn = ++asked; const now = await ask().catch(() => undefined);
+    if (now === undefined) return turn < answered && newest === false ? false : null;
     if (turn < answered) return newest;
-    if (now === undefined) return null;
     answered = turn; newest = now; show(now); return now;
   };
 }

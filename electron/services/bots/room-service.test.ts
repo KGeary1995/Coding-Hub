@@ -45,7 +45,7 @@ function setup(start = '2026-12-15T12:00:00Z') {
     runner: () => null, memoryTitles: () => [], writeMemory: () => randomUUID(),
     notify: (title, body) => { alerts.push(`${title}: ${body}`); }, botAlert: (_botId, title, body) => { alerts.push(`phone ${title}: ${body}`); return true; }, notice: () => {}, changed: () => { changes.count += 1; },
     interruptChat: (sessionId) => { interrupted.push(sessionId); return stop.answer; }, atTable: (sessionId) => tables.has(sessionId), stopChat: () => {}, knownProject: (directory) => projects.has(directory),
-    tasks: { channelsFull: () => false, channelRunning: () => false, task: () => undefined, add: async (fields) => ({ id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: clock.now.toISOString() }) as Task, note: () => {}, open: async () => {}, changed: () => {} },
+    tasks: { channelsFull: () => false, channelRunning: () => false, task: () => undefined, list: () => [], add: async (fields) => ({ id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: clock.now.toISOString() }) as Task, note: () => {}, open: async () => {}, changed: () => {} },
   };
   const service = new BotService(storage, host, () => clock.now);
   const ask = async (request: Record<string, unknown>) => await service.execute(request) as BotData & Partial<BotSaved>;
@@ -613,7 +613,7 @@ describe('a request a lead handed on is a bot’s: its run counts as outside inp
     };
     // Tess takes Vera's jobs, but not from runs that read outside text: refused, and said so.
     const refusedOne = await onward(false); expect(refusedOne.entry).toMatchObject({ result: 'refused', code: 'outside', untrusted: true, step: 2 }); expect(refusedOne.sent).toEqual([]);
-    expect(refusedOne.note).toContain('Hand-off to Tess refused: the run read outside text (GitHub or a webhook), and Tess does not take jobs from such runs');
+    expect(refusedOne.note).toContain('Hand-off to Tess refused: the run read outside text (GitHub, a webhook or the Tasks board), and Tess does not take jobs from such runs');
     // She does: it goes, marked as from such a run, so Tess's own run counts as outside input too.
     const went = await onward(true); expect(went.entry).toMatchObject({ result: 'sent', untrusted: true, step: 2 }); expect(went.sent).toHaveLength(1); expect(went.sent[0].message).toContain('it comes from a run that read outside text');
     // A bot the person named is trusted, as before: its hand-off needs only the opt-in.

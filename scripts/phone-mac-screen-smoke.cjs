@@ -86,9 +86,9 @@ const until = async (check, what) => { for (let i = 0; i < 200; i++) { if (await
     await until(() => held === 1, 'a question that is slow'); locked = false; await phone.getByLabel('Password to unlock').fill('no'); await button.click();
     await phone.locator('.screen-lock').waitFor({ state: 'hidden' }); answer(); await new Promise((resolve) => setTimeout(resolve, 300)); assert.equal(await phone.locator('.screen-lock').isVisible(), false, 'an older answer does not lock it again');
     // Unlock's own question is the slow one: someone unlocks the Mac, the next regular check says so, then the old "locked" arrives. No password.
-    locked = true; await phone.getByText('This Mac is locked').waitFor(); vnc.keys.length = 0; const before = asked; await until(() => asked > before, 'a regular check');
+    locked = true; await phone.getByText('This Mac is locked').waitFor(); vnc.keys.length = 0; const before = asked; await until(() => asked > before, 'a regular check'); await new Promise((resolve) => setTimeout(resolve, 2000)); // The next one comes well within Unlock's 5 seconds.
     await phone.getByLabel('Password to unlock').fill('no'); await button.click(); let old; const stale = new Promise((resolve) => { old = resolve; }); let own = 0; hold = () => { hold = null; own++; return stale; };
-    await until(() => own === 1, 'the question Unlock asks'); locked = false; await phone.locator('.screen-lock').waitFor({ state: 'hidden' }); old(); await until(async () => await button.textContent() === 'Unlock', 'the unlock to end');
+    await until(() => own === 1, 'the question Unlock asks'); locked = false; await phone.locator('.screen-lock').waitFor({ state: 'hidden' }); assert.equal(await button.textContent(), 'Unlocking…', 'Unlock still waits for its own answer'); old(); await until(async () => await button.textContent() === 'Unlock', 'the unlock to end');
     assert.deepEqual(down(), [0xffe1], 'no password on an answer older than one that says unlocked'); assert.equal(await phone.getByText('It is still locked').count(), 0);
     locked = true; await phone.getByText('This Mac is locked').waitFor(); vnc.keys.length = 0;
     await phone.getByLabel('Password to unlock').fill('Pw1!'); await phone.getByRole('button', { name: 'Unlock', exact: true }).click();

@@ -33,7 +33,7 @@ import { BotLearning } from './learning';
 import type { BotLearningView } from '../../../shared/bot-learning';
 import { taskSignal } from '../../../shared/task-signal';
 import { readsBoard, routineAllowance } from '../../../shared/bot-templates';
-import { boardText } from '../../../shared/bot-board';
+import { BOARD_UNREAD, boardText } from '../../../shared/bot-board';
 import { inProject } from '../cli/task-tools';
 import { directory as realFolder, load, save } from '../workbench/local-store';
 import type { WatchedRoutine } from './github';
@@ -150,7 +150,7 @@ export interface TaskHost {
   channelRunning(sessionId: string): boolean;
   task(id: string): Task | undefined;
   /** The whole board, for a routine that is given its project's open tasks (shared/bot-board.ts). */
-  list?(): Task[];
+  list(): Task[];
   add(fields: { title: string; details: string; directory: string; sessionId: string | null; notes: string }): Promise<Task>;
   /** Adds a line to a task's notes. */
   note(id: string, note: string): void;
@@ -286,7 +286,7 @@ const REFUSED: Record<HandoffRefusal, (sender: string, to: string) => string> = 
   ambiguous: () => 'more than one bot has that name.', unknown: () => 'no bot has that name.', self: () => 'a bot cannot hand work to itself.',
   'not-accepted': (sender, to) => `${to} does not take jobs from ${sender} (Jobs from other bots, in ${to}’s settings).`, paused: (_sender, to) => `${to} is paused, or its jobs from other bots are.`,
   log: () => 'Trace could not write its hand-off log (bots/handoffs.json), so it cannot keep the limits on hand-offs. Check that Trace’s storage folder can be written.',
-  outside: (_sender, to) => `the run read outside text (GitHub or a webhook), and ${to} does not take jobs from such runs (Take jobs from runs that read outside text, in ${to}’s settings).`,
+  outside: (_sender, to) => `the run read outside text (GitHub, a webhook or the Tasks board), and ${to} does not take jobs from such runs (Take jobs from runs that read outside text, in ${to}’s settings).`,
   chain: () => `the chain already had ${MAX_CHAIN_STEPS} steps.`, loop: () => 'the same job went to that bot earlier in this chain (a loop).',
   rate: (sender) => `${sender} handed off 20 jobs in 5 minutes, so it waits 10 minutes before it hands off more.`, cooldown: (sender) => `${sender} is waiting 10 minutes after handing off 20 jobs in 5 minutes.`,
   table: (_sender, to) => `${to} is at a Round Table, where requests from the team room are not sent.`,
@@ -611,9 +611,9 @@ export class BotService {
    * undefined: the same tasks an agent's `list_tasks` shows in that folder, but those its own runs put there (a Gemini CLI bot's standup is a task too). `at` null: without the time, to compare.
    */
   private boardFor(bot: Bot, routine: Routine, limit?: number, at: string | null = this.now().toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })): string | undefined {
-    if (bot.folder.kind !== 'project' || !readsBoard(routine) || !this.host.tasks.list) return undefined; const folder = this.store.folderOf(bot);
+    if (bot.folder.kind !== 'project' || !readsBoard(routine)) return undefined; const folder = this.store.folderOf(bot);
     try { const own = new Set(this.store.runs(bot.id).flatMap((run) => run.routineId === routine.id && run.taskId ? [run.taskId] : []));
-      return boardText(this.host.tasks.list().filter((task) => !own.has(task.id) && inProject(folder, task.directory)), at ?? '', limit) ?? undefined; } catch { return undefined; }
+      return boardText(this.host.tasks.list().filter((task) => !own.has(task.id) && inProject(folder, task.directory)), at ?? '', limit) ?? undefined; } catch { return BOARD_UNREAD; }
   }
   /** The boards the sealed runs hold, so the runner is given a new message soon after one changes (sendTable), not at the next 10 minutes. */
   private boards(): string { try { return JSON.stringify((this.store.data().bots as Bot[]).flatMap((bot) => bot.routines.filter((routine) => runnerEligible(bot, routine) && readsBoard(routine)).map((routine) => [routine.id, this.boardFor(bot, routine, undefined, null)]))); } catch { return this.sealedBoards; } }
@@ -2732,6 +2732,8 @@ export class BotService {
       return notice ? { notice: { ...notice, quiet: this.extra.quiet() } } : {};
     } catch { return {}; }
   }
+  /** The runner's runs still going that started with outside text: their routine may be edited before they are collected. */
+  private runnerUntrusted = new Set<string>();
   /** Saves runs the runner made; the ids saved, for it to forget. */
   collect(runs: FiredRun[]): string[] {
     const saved: string[] = [];
@@ -2743,7 +2745,8 @@ export class BotService {
       // One closed as interrupted (closeLost) that the runner reports after all is saved as it really went.
       const known = this.store.runs(bot.id).find((run) => run.id === fired.id); if (known?.endedAt && known.where === 'runner' && known.result !== 'running' && known.note !== RUNNER_LOST_NOTE) { saved.push(fired.id); continue; }
       this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, checkedAt: Date.parse(fired.checkedAt) > Date.parse(current.checkedAt) ? fired.checkedAt : current.checkedAt, ...(fired.pausedUntil ? { pausedUntil: fired.pausedUntil } : {}) }));
-      const item = { id: fired.id, botId: bot.id, routineId: routine.id, at: new Date(fired.at), fired: 'schedule, while Trace was closed', details: null, manual: false, untrusted: untrustedRun(routine, null) };
+      const item = { id: fired.id, botId: bot.id, routineId: routine.id, at: new Date(fired.at), fired: 'schedule, while Trace was closed', details: null, manual: false, untrusted: untrustedRun(routine, null) || this.runnerUntrusted.has(fired.id) };
+      if (item.untrusted && !fired.endedAt) this.runnerUntrusted.add(fired.id); else this.runnerUntrusted.delete(fired.id);
       // Only from a runner of a Trace before missed runs always caught up.
       if (fired.missed) { this.record(item, { result: 'missed', where: 'runner', note: 'Missed while Trace was closed: it was more than 12 hours late.', endedAt: fired.at }); saved.push(fired.id); continue; }
       if (!fired.endedAt) { this.record(item, { result: 'running', where: 'runner', startedAt: fired.startedAt, note: 'Running in the background runner.' }); continue; }

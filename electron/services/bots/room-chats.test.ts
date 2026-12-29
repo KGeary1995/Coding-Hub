@@ -55,7 +55,7 @@ function setup() {
     // PtyManager.interruptTurn: only an open turn is stopped, and its reply then ends as stopped.
     interruptChat: (sessionId, by) => { interrupted.push({ sessionId, by }); const run = runs.get(sessionId); if (!run?.turnOpen) return false; run.turnOpen = false; chats.chatEvent({ sessionId, runId: run.runId, event: { type: 'done', isError: true, error: 'STOPPED', ...(by ? { stopped: by } : {}) } }); service.chatEvent(sessionId, 'done', true); return true; },
     atTable: (sessionId) => tables.has(sessionId), stopChat: () => {}, knownProject: (directory) => directory === app,
-    tasks: { channelsFull: () => false, channelRunning: () => false, task: () => undefined, add: async (fields) => ({ id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: clock.now.toISOString() }) as Task, note: () => {}, open: async () => {}, changed: () => {} },
+    tasks: { channelsFull: () => false, channelRunning: () => false, task: () => undefined, list: () => [], add: async (fields) => ({ id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: clock.now.toISOString() }) as Task, note: () => {}, open: async () => {}, changed: () => {} },
   };
   service = new BotService(storage, host, () => clock.now);
   const chatsHost: BotChatsHost = {

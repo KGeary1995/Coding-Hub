@@ -11,6 +11,8 @@ const COLUMN: Record<Exclude<Task['status'], 'done'>, string> = { review: 'Ready
 const OUTCOME: Partial<Record<NonNullable<Task['outcome']>, string>> = { blocked: 'blocked', failed: 'failed', stopped: 'stopped' };
 type BoardTask = Pick<Task, 'title' | 'status' | 'outcome' | 'outcomeNote' | 'createdAt'>;
 export const BOARD_LIMIT = 4000;
+/** Said instead when Trace cannot read the board, so the run does not report that nothing is open. */
+export const BOARD_UNREAD = "Trace could not read this project's Tasks board just now: say so, and report nothing about its tasks.";
 /** What needs the person first: blocked or failed, then Ready for review, Working, To do; the newest first in each. */
 const rank = (task: BoardTask) => task.outcome && OUTCOME[task.outcome] ? 0 : task.status === 'review' ? 1 : task.status === 'active' ? 2 : 3;
 /** `at`: when the board was read, in words. At most `limit` characters; null when not even the first line fits. */
