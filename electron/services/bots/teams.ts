@@ -168,10 +168,12 @@ const takenBot = z.object({ bot: z.looseObject({ id: z.uuid(), chatSessionId: z.
 const takenRoutine = z.object({ botId: z.uuid(), routine: z.looseObject({ id: z.uuid() }), index: z.number().int().min(0) }).strict();
 const removalSchema = z.object({ id: z.uuid(), at: z.iso.datetime(), kind: z.enum(['bot', 'team', 'routine']), bots: z.array(takenBot).max(MAX_BOTS).default([]), routine: takenRoutine.optional(),
   /** As they were before the removal: the team's record (null: it had none), members' entries and bots' titles it changed (a lead handed on). */
-  team: teamSchema.nullable().optional(), directory: z.string().max(4096).optional(), members: z.record(z.uuid(), memberSchema.nullable()).optional(), titles: z.record(z.uuid(), z.string().max(120)).optional() }).strip();
+  team: teamSchema.nullable().optional(), directory: z.string().max(4096).optional(), members: z.record(z.uuid(), memberSchema.nullable()).optional(), titles: z.record(z.uuid(), z.string().max(120)).optional(),
+  /** How many times a team had been paused since Trace started (`BotService.pauses`): a pause with a higher number was pressed after this removal. */
+  pauses: z.number().int().min(0).optional() }).strip();
 const trashSchema = z.object({ removals: z.array(removalSchema).max(MAX_BOTS + MAX_ROUTINES) }).strip();
 export interface Removal { id: string; at: string; kind: 'bot' | 'team' | 'routine'; bots: { bot: Bot; index: number }[]; routine?: { botId: string; routine: Routine; index: number };
-  team?: BotTeamRecord | null; directory?: string; members?: Record<string, TeamMember | null>; titles?: Record<string, string> }
+  team?: BotTeamRecord | null; directory?: string; members?: Record<string, TeamMember | null>; titles?: Record<string, string>; pauses?: number }
 
 export class BotTrash {
   constructor(private root: string) {}

@@ -103,6 +103,8 @@ export class BotStore {
   bot(id: string): Bot { const found = this.bots().find((item) => item.id === id); if (!found) throw new HubError('BOT_MISSING', 'This bot is no longer here.'); return found; }
   /** Changes one bot as it is saved now; nothing when it was deleted meanwhile. */
   change(id: string, edit: (item: Bot) => Bot) { const data = this.data(); if (!data.bots.some((item) => item.id === id)) return; this.write({ ...data, bots: data.bots.map((item) => item.id === id ? dataSchema.shape.bots.element.parse(edit(item as Bot)) : item) }); }
+  /** Gives bots their titles in one write, so all of them change or none does. */
+  retitle(titles: ReadonlyMap<string, string>) { if (!titles.size) return; const data = this.data(); this.write({ ...data, bots: data.bots.map((item) => titles.has(item.id) ? dataSchema.shape.bots.element.parse({ ...item, title: titles.get(item.id) }) : item) }); }
   /** The bot's own folder, made on first use. */
   home(id: string) { const folder = path.join(this.root, 'bots', id, 'home'); fs.mkdirSync(folder, { recursive: true, mode: 0o700 }); return folder; }
   folderOf(item: Pick<Bot, 'id' | 'folder'>) { return item.folder.kind === 'own' ? this.home(item.id) : item.folder.directory; }

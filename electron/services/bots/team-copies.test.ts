@@ -393,24 +393,88 @@ describe('after any Undo a bot Trace titled Team lead leads its team, or has its
     const lead = await t.remove(t.scout.id, t.vera.id); await t.lead(t.app, null); typed(t.vera.id); await t.undo(lead); expect(t.view(t.vera.id).title).toBe('Team lead'); expect(t.view(t.scout.id).title).toBe('Planner');
     const team = await t.removeTeam(t.app); await t.undo(team); expect(t.view(t.vera.id).title).toBe('Team lead'); expect(t.view(t.vera.id).lead).toBeUndefined();
   });
-  it('holds after each Undo in many orders of removing bots and teams, changing leads and undoing', async () => {
+  it('a pause of the main team from before the removal is not the copy’s: undone, its team or its lead’s runs as it did', async () => {
+    for (const what of ['team', 'lead'] as const) for (const again of [false, true]) {
+      const t = await make(); await t.lead(t.app, t.scout.id); await t.pause(t.app, true); const id = what === 'team' ? await t.removeTeam(t.copy) : await t.remove(t.bram.id);
+      // Resumed and paused again since: that pause is one pressed after the removal.
+      if (again) { await t.pause(t.app, false); await t.pause(t.app, true); }
+      await t.undo(id); expect(t.teams().map((team) => [team.bots.length, team.paused]), `${what}, ${again}`).toEqual([[2, true], [2, again]]);
+    }
+    // The main team removed and brought back in between, its pause from before with it.
+    const t = await make(); await t.lead(t.app, t.scout.id); await t.pause(t.app, true); const main = await t.removeTeam(t.app); const copy = await t.removeTeam(t.copy); await t.undo(main); await t.undo(copy); expect(t.teams().map((team) => team.paused)).toEqual([true, false]);
+  });
+  it('a pause pressed since is kept while the main checkout is away', async () => {
+    const main = await make(); await main.lead(main.app, main.scout.id); await scheduled(main, main.vera.id); const team = await main.removeTeam(main.app); await main.bot(main.app, 'Mia'); await main.pause(main.app, true); main.away(); await main.undo(team); await flush();
+    expect(held(main, main.vera.id)).toBe(true); main.back(); expect(main.teams().map((item) => item.paused)).toEqual([true, false]);
+    for (const what of ['team', 'lead'] as const) {
+      const t = await make(); await t.lead(t.app, t.scout.id); await scheduled(t, t.tess.id); const id = what === 'team' ? await t.removeTeam(t.copy) : await t.remove(t.bram.id); if (what === 'team') await t.bot(t.copy, 'Mia');
+      await t.pause(t.app, true); t.away(); await t.undo(id); await flush(); expect(held(t, t.tess.id), what).toBe(true); t.back(); expect(t.teams().map((item) => item.paused), what).toEqual([true, true]);
+    }
+  });
+  it('a lead chosen while bots.json cannot be saved: choosing it again puts the titles right', async () => {
+    for (const made of [false, true]) {
+      const t = await make(); await t.lead(t.app, t.scout.id); const store = t.env.service.store as unknown as { write(data: unknown): void };
+      // `made`: a lead that was made as one has no title kept.
+      if (made) { t.env.service.teams.setMember(t.scout.id, { role: 'planner' as never, was: null }); }
+      const spy = vi.spyOn(store, 'write').mockImplementation(() => { throw new HubError('LOCAL_DATA', 'bots.json could not be written.'); }); expect(await refused(t.lead(t.app, t.vera.id))).toMatchObject({ code: 'LOCAL_DATA' }); expect(spy).toHaveBeenCalled(); spy.mockRestore();
+      await t.lead(t.app, t.vera.id); expect(t.leads()).toEqual(['Bram', 'Vera']); expect(t.view(t.vera.id).title).toBe('Team lead'); expect(t.view(t.scout.id).title).toBe(made ? 'Teammate' : 'Planner');
+      await t.lead(t.app, null); expect(t.view(t.vera.id).title).toBe('Reviewer');
+      // A title the person gives the lead is theirs: nothing takes it off.
+      await t.lead(t.app, t.vera.id); t.env.service.store.change(t.vera.id, (item) => ({ ...item, title: 'Boss' })); await t.lead(t.app, t.vera.id); expect(t.view(t.vera.id).title).toBe('Boss');
+    }
+  });
+  it('another lead chosen, or nobody, while the main checkout is away: the bot in the copy that led has its own title back', async () => {
+    for (const next of ['scout', null] as const) { const t = await joined(); t.away(); await t.lead(t.app, next && t[next].id); expect(t.view(t.bram.id).title).toBe('Builder'); home(t, next ? ['Scout'] : []); }
+    // Nothing is taken from it by a change in its own folder's team that leaves it the main team's lead.
+    const t = await joined(); t.away(); await t.lead(t.copy, null); expect(t.view(t.bram.id).title).toBe('Team lead'); home(t, ['Bram']);
+  });
+  it('several Undos wait for bot-teams.json, in their order, also one whose bot is removed again and brought back later', async () => {
+    const t = await make(); await t.lead(t.app, t.scout.id); await t.pause(t.app, true); const scout = await t.remove(t.scout.id); const team = await t.removeTeam(t.app); const bram = await t.remove(t.bram.id);
+    const file = path.join(t.storage, 'bot-teams.json'); const good = fs.readFileSync(file, 'utf8'); fs.writeFileSync(file, '{');
+    await t.undo(scout); await t.undo(team); await t.undo(bram); const again = await t.remove(t.bram.id); fs.writeFileSync(file, good); await t.ask({ action: 'bot-list' });
+    expect(t.leads()).toEqual(['Scout']); expect(t.wrong()).toEqual([]); expect(t.env.service.teams.record(t.app)).toMatchObject({ lead: t.scout.id, paused: true });
+    await t.undo(again); expect(t.wrong()).toEqual([]); expect(t.leads()).toEqual(['Bram', 'Scout']);
+  });
+  it('the records started again while an Undo waits: what it brings back is there at once, the rest is lost', async () => {
+    const t = await make(); await t.lead(t.app, t.scout.id); await t.pause(t.app, true); const team = await t.removeTeam(t.app); const file = path.join(t.storage, 'bot-teams.json'); fs.writeFileSync(file, '{'); await t.undo(team); expect(t.leads()).toEqual([]);
+    const answer = await t.ask({ action: 'bot-records-reset', file: 'teams' }); expect(answer.bots.filter((bot) => bot.lead).map((bot) => [bot.name, bot.title])).toEqual([['Scout', 'Team lead']]); expect(t.env.service.teams.record(t.app)).toMatchObject({ lead: t.scout.id, paused: true }); expect(t.env.service.teams.record(t.copy)?.lead ?? null).toBeNull();
+  });
+  it('holds after each Undo in many orders of removing bots and teams, pausing, changing leads and undoing', async () => {
     // Trace's own clocks stand still, so no removal is for good on a slow computer.
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); let undone = 0; let whileAway = 0;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); let undone = 0; let whileAway = 0; let pausedBack = 0;
     for (let seed = 1; seed <= 12; seed++) {
       const t = await make(); await t.bot(t.app, 'Tilly', { title: 'Team lead' }); let state = seed * 7919; const pick = (count: number) => { state = (state * 48271) % 2147483647; return state % count; };
-      const pending: string[] = []; const log: string[] = []; const folder = () => pick(2) ? t.app : t.copy;
+      const log: string[] = []; const folder = () => pick(2) ? t.app : t.copy;
+      // What the person did, by the rules of docs/bots.md 21.6, kept apart from the service: each folder's lead and pause (with when it was pressed), and who is there.
+      type Side = 'app' | 'copy'; const at: Record<string, Side> = { Scout: 'app', Vera: 'app', Bram: 'copy', Tess: 'copy' }; const here = new Set(Object.keys(at)); let now = 0;
+      const lead: Record<Side, string | null> = { app: null, copy: 'Bram' }; const pause: Record<Side, number> = { app: 0, copy: 0 }; const side = (directory: string): Side => directory === t.app ? 'app' : 'copy';
+      const apart = () => Boolean(lead.copy || pause.copy); const teamOf = (name: string): Side => at[name] === 'copy' && apart() ? 'copy' : 'app';
+      type Gone = { id: string; when: number; bots: string[]; team?: Side; lead: string | null; pause: number; handed: string | null; bot: boolean }; const pending: Gone[] = [];
+      const back = (gone: Gone) => {
+        const joinedNow = !apart(); for (const name of gone.bots) here.add(name); const team = gone.team; if (!team) return; const since = team === 'copy' && joinedNow && pause.app > gone.when ? pause.app : 0;
+        if (gone.bot) { const name = gone.bots[0]; if (team === 'copy' && joinedNow) { if (gone.handed || lead.app && at[lead.app] === 'copy') return; lead.copy = name; pause.copy = since; } else if (lead[team] === gone.handed && teamOf(name) === team) lead[team] = name; }
+        else { const leads = lead[team] && here.has(lead[team]!) ? lead[team] : gone.lead; pause[team] ||= gone.pause || since; lead[team] = leads; }
+        for (const each of ['copy', 'app'] as const) if (lead[each] && (!here.has(lead[each]!) || teamOf(lead[each]!) !== each)) lead[each] = null;
+      };
       for (let step = 0; step < 60; step++) {
-        const bots = t.env.service.store.bots().filter((bot) => bot.name !== 'Tilly'); const some = () => bots.length ? bots[pick(bots.length)] : undefined; const kind = pick(10); let undo = false;
+        const bots = t.env.service.store.bots().filter((bot) => bot.name !== 'Tilly'); const some = () => bots.length ? bots[pick(bots.length)] : undefined; const kind = pick(12); let undo = false; now++;
         try {
-          if (kind < 2) { const bot = some(); const next = pick(2) ? some() : undefined; if (bot) { log.push(`remove ${bot.name}, lead to ${next?.name ?? 'nobody'}`); pending.push(await t.remove(bot.id, next?.id)); } }
-          else if (kind < 4) { const directory = folder(); log.push(`remove team ${path.basename(directory)}`); pending.push(await t.removeTeam(directory)); }
-          else if (kind < 7) { const directory = folder(); const bot = pick(4) ? some() : undefined; log.push(`lead of ${path.basename(directory)}: ${bot?.name ?? 'nobody'}`); await t.lead(directory, bot?.id ?? null); }
-          else if (pending.length) { const [id] = pending.splice(pick(pending.length), 1); log.push('undo'); undo = true; const gone = pick(3) === 0; if (gone) { log.push('with the main checkout away'); t.away(); whileAway++; } await t.undo(id); if (gone) t.back(); undone++; }
+          if (kind < 2) {
+            const bot = some(); const next = pick(2) ? some() : undefined;
+            if (bot) { log.push(`remove ${bot.name}, lead to ${next?.name ?? 'nobody'}`); const id = await t.remove(bot.id, next?.id); const team = teamOf(bot.name); const led = lead[team] === bot.name; const handed = led ? next?.name ?? null : null; pending.push({ id, when: now, bots: [bot.name], ...(led ? { team } : {}), lead: null, pause: 0, handed, bot: true }); here.delete(bot.name); if (led) lead[team] = handed; }
+          } else if (kind < 4) {
+            const directory = folder(); log.push(`remove team ${path.basename(directory)}`); const kept = t.env.service.teams.record(directory) !== undefined; const id = await t.removeTeam(directory); const team = side(directory); const names = [...here].filter((name) => teamOf(name) === team);
+            pending.push({ id, when: now, bots: names, ...(kept ? { team } : {}), lead: lead[team], pause: pause[team], handed: null, bot: false }); for (const name of names) here.delete(name); lead[team] = null; pause[team] = 0;
+          } else if (kind < 7) { const directory = folder(); const bot = pick(4) ? some() : undefined; log.push(`lead of ${path.basename(directory)}: ${bot?.name ?? 'nobody'}`); await t.lead(directory, bot?.id ?? null); lead[side(directory)] = bot?.name ?? null; }
+          else if (kind < 9) { const directory = folder(); const on = pick(2) === 0; log.push(`${on ? 'pause' : 'resume'} ${path.basename(directory)}`); await t.pause(directory, on); const team = side(directory); pause[team] = on ? pause[team] || now : 0; }
+          else if (pending.length) { const [gone] = pending.splice(pick(pending.length), 1); log.push(`undo ${gone.bot ? gone.bots[0] : gone.team ?? 'a team'}`); undo = true; const far = pick(3) === 0; if (far) { log.push('with the main checkout away'); t.away(); whileAway++; } await t.undo(gone.id); if (far) t.back(); undone++; back(gone); }
         } catch (error) { if (!(error instanceof HubError) || undo) throw error; log[log.length - 1] += ` (${error.code})`; }
-        if (undo) { const tilly = t.env.service.data().bots.find((bot) => bot.name === 'Tilly'); expect([t.wrong(), tilly?.title ?? 'Team lead'], `seed ${seed}: ${log.join('; ')}`).toEqual([[], 'Team lead']); }
+        if (!undo) continue; const label = `seed ${seed}: ${log.join('; ')}`; const tilly = t.env.service.data().bots.find((bot) => bot.name === 'Tilly'); expect([t.wrong(), tilly?.title ?? 'Team lead'], label).toEqual([[], 'Team lead']);
+        expect(t.leads(), label).toEqual([lead.app, lead.copy].filter(Boolean).sort()); const shown = Object.fromEntries(t.teams().map((team) => [side(team.directory!), team.paused])); if (pause.app || pause.copy) pausedBack++;
+        expect(shown, label).toEqual(Object.fromEntries(Object.keys(shown).map((team) => [team, pause[team as Side] > 0])));
       }
     }
-    expect(undone).toBeGreaterThan(100); expect(whileAway).toBeGreaterThan(20);
+    expect(undone).toBeGreaterThan(80); expect(whileAway).toBeGreaterThan(20); expect(pausedBack).toBeGreaterThan(20);
   }, 60_000);
 });
 describe('a Team room job whose bot is in another team by now stays in the room it was asked in', () => {
@@ -475,5 +539,24 @@ describe('a Team room job whose bot is in another team by now stays in the room 
     const t = await make(); await t.job(); await t.leave('split'); const read = BotRooms.prototype.read; const main = t.env.service.teams.record(t.app)!.id; let refuse = true;
     vi.spyOn(BotRooms.prototype, 'read').mockImplementation(function (this: BotRooms, id: string) { return refuse && id === main ? { messages: [], unreadable: true } : read.call(this, id); });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); t.restart(); refuse = false; expect(t.works()[0].state).toBe('working'); await vi.advanceTimersByTimeAsync(60_000); expect(t.works()[0]).toMatchObject({ state: 'failed' });
+  });
+  it('Stop on its card in that room stops that job only, working or waiting, and nothing of its other work', async () => {
+    const stop = (t: Awaited<ReturnType<typeof make>>, work?: string) => t.ask({ action: 'bot-room-stop', directory: t.app, botId: t.tess.id, ...(work ? { work } : {}) }) as unknown as Promise<BotRoomView>;
+    for (const how of ['split', 'moved'] as const) {
+      const t = await make(); await t.job(true); await t.leave(how); const [working, waiting] = t.works(); if (how === 'split') await t.send('@Tess for the copy', t.copy);
+      // Without a job named, or with one that is not of this room, it is refused as before.
+      expect(await refused(stop(t))).toMatchObject({ code: 'BOT_MISSING' }); const other = t.works(t.copy)[0]; if (other) expect(await refused(stop(t, other.id))).toMatchObject({ code: 'BOT_MISSING' });
+      expect((await stop(t, waiting.id)).stopped).toEqual({ running: false, waiting: 1 }); expect(t.works()).toMatchObject([{ state: 'working' }, { state: 'stopped', text: 'Stopped by you.' }]);
+      expect((await stop(t, working.id)).stopped).toEqual({ running: true, waiting: 0 }); expect(t.works()[0]).toMatchObject({ state: 'stopped', text: 'Stopped by you.' }); expect((await stop(t, working.id)).stopped).toEqual({ running: false, waiting: 0 });
+      if (how === 'split') { await flush(); expect(t.works(t.copy)).toMatchObject([{ state: 'working' }]); }
+    }
+  });
+  it('a team removed drops what waits from its room for a bot that is in another team, and nothing else of that bot', async () => {
+    const t = await make(); await t.job(true); await t.leave('split'); await t.send('@Tess for the copy', t.copy); const sent = t.sent(); const room = t.env.service.teams.record(t.app)!.id;
+    const id = (await t.ask({ action: 'bot-team-remove', directory: t.app }) as unknown as { removal: { id: string } }).removal.id; const works = () => t.env.service.rooms.read(room).messages.filter((item): item is RoomWork => item.kind === 'work' && item.botId === t.tess.id);
+    expect(works()[1]).toMatchObject({ state: 'stopped', text: 'Skipped: the team that asked for this was removed.' }); await t.reply(t.tess.chatSessionId, 'Title changed.'); await flush();
+    expect(t.sent()).toBe(sent + 1); expect(t.delivered.at(-1)!.message).toContain('for the copy'); expect(t.works(t.copy)).toMatchObject([{ state: 'working' }]);
+    // Brought back, the team's room says what became of each.
+    await t.ask({ action: 'bot-undo', id }); expect(t.works().map((item) => item.state)).toEqual(['done', 'stopped']);
   });
 });

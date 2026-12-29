@@ -808,7 +808,7 @@ export class BotService {
       // Only a file that cannot be read is started again: one that reads is never emptied on the window's word.
       if (request.file === 'teams') {
         if (!this.teams.unreadable()) throw new HubError('RECORDS_FINE', 'The teams’ records can be read again, so nothing was changed.');
-        this.teams.startAgain();
+        this.teams.startAgain(); this.settleOwed();
         // Nothing catches up in a burst: schedules of bots in projects continue from now, as after a pause.
         this.store.resumeBots(this.store.bots().filter((bot) => bot.folder.kind === 'project').map((bot) => bot.id));
       } else {
@@ -821,7 +821,7 @@ export class BotService {
     if (request.action === 'bot-add') { const made = this.addBot(request); this.staleAll(); this.reseal(made.bot.id); return { ...this.data(), ...(made.warning ? { warning: made.warning } : {}) }; }
     if (request.action === 'bot-team-pause') {
       const team = this.teamAt(request.directory); const was = team.record?.paused === true; const name = folderName(team.directory);
-      this.teams.change(team.directory, (item) => ({ ...item, paused: request.paused }));
+      this.teams.change(team.directory, (item) => ({ ...item, paused: request.paused })); if (request.paused && !was) this.pausedAt.set(teamKey(team.directory), ++this.pauses);
       // Bots whose folder says it is a copy of this project, unconfirmed, are no part of the team, but its pause holds them (section 21.1).
       const claims = this.store.bots().filter((bot) => { const main = this.teams.claimed(bot); return main !== null && sameFolder(main, team.directory); }); const held = [...team.bots, ...claims];
       if (request.paused) for (const bot of held) this.free?.delete(bot.id);
@@ -854,7 +854,7 @@ export class BotService {
     if (request.action === 'bot-team-lead') { this.setLead(this.teamAt(request.directory), request.botId); this.staleAll(); this.reseal(); return this.settled(); }
     if (request.action === 'bot-remove') {
       const bots = this.store.bots(); const index = bots.findIndex((item) => item.id === request.id); if (index < 0) throw new HubError('BOT_MISSING', 'This bot is no longer here.'); const bot = bots[index];
-      const removal: Removal = { id: randomUUID(), at: this.now().toISOString(), kind: 'bot', bots: [{ bot, index }] };
+      const removal: Removal = { id: randomUUID(), at: this.now().toISOString(), kind: 'bot', bots: [{ bot, index }], pauses: this.pauses };
       // It led its team: the team's record and the bot that leads next are kept as they were, for Undo.
       const record = this.teams.recordOf(bot); const led = record?.lead === bot.id ? record : null; let next: Bot | null = null;
       if (led) {
@@ -867,8 +867,11 @@ export class BotService {
     }
     if (request.action === 'bot-team-remove') {
       const team = this.teamAt(request.directory); const ids = new Set(team.bots.map((bot) => bot.id)); const taken = this.store.bots().flatMap((bot, index) => ids.has(bot.id) ? [{ bot, index }] : []);
-      const removal: Removal = { id: randomUUID(), at: this.now().toISOString(), kind: 'team', bots: taken, team: team.record ?? null, directory: team.directory };
-      this.keep(removal); this.stopWork(team.bots, 'its team was removed.'); this.store.takeBots([...ids]);
+      const removal: Removal = { id: randomUUID(), at: this.now().toISOString(), kind: 'team', bots: taken, team: team.record ?? null, directory: team.directory, pauses: this.pauses };
+      this.keep(removal); this.stopWork(team.bots, 'its team was removed.');
+      // What waits from this team's room for a bot that is in another team by now goes too, as at a pause.
+      if (team.record) this.dropQueued((item) => item.room?.teamId === team.record!.id, 'Skipped: the team that asked for this was removed.');
+      this.store.takeBots([...ids]);
       // Its record not taken out (its file could not be written): the removal still stands, with its Undo; the record goes when it is for good.
       if (team.record) { try { this.teams.remove(team.directory); } catch { /* Tried again by purgeRemoved. */ } }
       this.staleAll(); this.reseal(undefined, false); return this.removed(removal, taken.length);
@@ -891,7 +894,7 @@ export class BotService {
         if (removal.routine && error instanceof HubError && error.code === 'BOT_MISSING') { this.trash.take(removal.id); this.purgeRoutine(removal.routine.routine.id); throw new HubError('UNDO_GONE', 'Its bot is no longer here, so this routine cannot be brought back.'); }
         this.arm(removal.id, REMOVE_UNDO_MS); throw error;
       }
-      if (this.teams.unreadable()) this.owedUndos.push(removal); else this.undoLead(removal);
+      if (this.teams.unreadable()) this.owedUndos.push(removal); else { this.settleOwed(); this.undoLead(removal); }
       if (removal.kind === 'bot' && removal.bots[0]) this.roomNote(removal.bots[0].bot, `${removal.bots[0].bot.name} is back in the team.`);
       this.trash.take(removal.id);
       this.staleAll(); this.reseal(); return this.data();
@@ -1057,27 +1060,34 @@ export class BotService {
   /**
    * Who leads a team (null: nobody): the record points at one of its bots, whose title says Team lead. The bot that led
    * before has its own title back (the one it had, kept in its entry, else its role's name), unless the person wrote
-   * another since. The lead takes its team's Team room messages that name no bot (section 23).
+   * another since; so has one whose copy cannot be confirmed just now (`BotTeams.belongs`). The lead takes its team's Team
+   * room messages that name no bot (section 23). The record is written first, then both titles at once: a record that cannot
+   * be written changes no title and loses none (`was`), and titles that cannot be are put right when that lead is chosen
+   * again, by the titles kept: each is there until its bot has its own back.
    */
   private setLead(team: { directory: string; bots: Bot[] }, botId: string | null) {
     const title = botRole(LEAD_ROLE).name; const next = botId ? team.bots.find((bot) => bot.id === botId) : null;
     if (botId && !next) throw new HubError('TEAM_LEAD', 'That bot is not in this team, so it cannot lead it. Choose another.');
-    const record = this.teams.ensure(team.directory); const before = team.bots.find((bot) => bot.id === record.lead) ?? null;
-    // The record first, then the titles: a record that cannot be written changes no title, and loses none (`was`).
-    const titled = next && next.id !== before?.id && next.title !== title; if (titled) this.teams.setMember(next.id, { was: next.title });
-    if (record.lead !== (next?.id ?? null)) this.teams.change(team.directory, (item) => ({ ...item, lead: next?.id ?? null }));
-    if (next && next.id !== before?.id) { if (titled) this.store.change(next.id, (item) => ({ ...item, title })); this.staleBots.add(next.id); }
-    if (before && before.id !== next?.id) { this.demote(before); this.staleBots.add(before.id); }
+    const { lead } = this.teams.ensure(team.directory); const kept = (bot: Bot) => this.teams.member(bot.id)?.was; const own = (bot: Bot) => kept(bot) ?? botRole(this.teams.member(bot.id)?.role).name;
+    const bots = this.store.bots().filter((bot) => bot.id !== next?.id && this.teams.belongs(bot, team.directory)); const before = bots.find((bot) => bot.id === lead); const titles = new Map<string, string>();
+    if (next && next.title !== title && (next.id !== lead || kept(next) === next.title)) { titles.set(next.id, title); if (next.id !== lead) this.teams.setMember(next.id, { was: next.title }); }
+    if (before?.title === title && kept(before) === undefined) this.teams.setMember(before.id, { was: own(before) });
+    if (lead !== (next?.id ?? null)) this.teams.change(team.directory, (item) => ({ ...item, lead: next?.id ?? null }));
+    const former = bots.filter((bot) => (bot.id === before?.id || kept(bot) !== undefined) && !this.teams.keepsLead(bot));
+    for (const bot of former) if (bot.title === title) titles.set(bot.id, own(bot));
+    this.store.retitle(titles); for (const id of [...titles.keys(), ...former.map((bot) => bot.id), ...(next && next.id !== lead ? [next.id] : [])]) this.staleBots.add(id);
+    for (const bot of former) if (kept(bot) !== undefined) this.teams.setMember(bot.id, { was: null });
   }
   /** Undos done while the teams' file could not be read: their bots are back, and who leads is put right once it can be (`settleOwed`). */
   private owedUndos: Removal[] = [];
-  /** The team step of those Undos, in their order, at the first look at the teams with the file readable again. One whose bots are all gone again is dropped. Never throws. */
+  /** The team step of those Undos, in their order, at the first look at the teams with the file readable again. One whose bots are all removed again waits on while they can be brought back, and is dropped once they are gone. Never throws. */
   private settleOwed() {
     if (!this.owedUndos.length || this.host.held() || this.teams.unreadable()) return;
     try {
       const here = new Set(this.store.bots().map((bot) => bot.id));
-      for (const removal of this.owedUndos.splice(0)) if (!removal.bots.length || removal.bots.some(({ bot }) => here.has(bot.id))) this.undoLead(removal);
-      this.staleAll(); this.reseal();
+      const due = (removal: Removal) => !removal.bots.length || removal.bots.some(({ bot }) => here.has(bot.id)); const owed = this.owedUndos; this.owedUndos = owed.filter((removal) => !due(removal) && removal.bots.some(({ bot }) => this.trash.holds(bot.id)));
+      const now = owed.filter(due); for (const removal of now) this.undoLead(removal);
+      if (now.length) { this.staleAll(); this.reseal(); }
     } catch { /* bots.json cannot be read now: tried again at the next look. */ }
   }
   /** An Undo's team step, its bots being back already: who leads, then the titles, whatever the first could not write. */
@@ -1088,10 +1098,10 @@ export class BotService {
       // to it since (its pause, a new lead): only what the removal itself changed is undone, the lead, and only while the bot it was handed to (or
       // nobody) still leads. A copy in the main team has no lead of its own, so one handed to a bot was taken off since. A bot whose copy is a team
       // of its own again by now is not in the team it led. A copy that cannot be confirmed now counts as one in all of it.
-      if (removal.kind === 'team' && removal.team) this.undoTeam(removal.team, led);
+      if (removal.kind === 'team' && removal.team) this.undoTeam(removal.team, led, removal);
       if (removal.kind === 'bot' && removal.team && removal.bots[0]) {
         const back = removal.bots[0].bot; const handed = Object.keys(removal.titles ?? {})[0] ?? null; const main = this.teams.joinedMain(removal.team.directory);
-        if (main !== null) { if (!handed) this.undoCopyLead(removal.team, back, main); }
+        if (main !== null) { if (!handed) this.undoCopyLead(removal.team, back, main, removal); }
         else {
           const { directory } = removal.team; const bots = this.store.bots().filter((bot) => this.teams.belongs(bot, directory)); const leads = bots.find((bot) => bot.id === this.teams.record(directory)?.lead)?.id ?? null;
           if (leads === handed && bots.some((bot) => bot.id === back.id)) this.setLead({ directory, bots }, back.id);
@@ -1104,22 +1114,26 @@ export class BotService {
    * A copy's lead is back, whose removal left nothing set in the copy's own record, so its bots joined the main project's
    * team (section 21.1): the copy is a team of its own again, with that lead, whether its record is still there or was
    * dropped. Only the lead comes back: what else the record had was cleared by the person since. Paused when the main team
-   * is, so nothing its pause held starts. The main team led by a bot of the copy now is the person's later choice: it stays.
+   * was paused since, so nothing that pause held starts. The main team led by a bot of the copy now is the person's later choice: it stays.
    */
-  private undoCopyLead(was: BotTeamRecord, bot: Bot, home: string) {
+  private undoCopyLead(was: BotTeamRecord, bot: Bot, home: string, removal: Removal) {
     const main = this.teams.record(home); const lead = main?.lead ? this.store.bots().find((item) => item.id === main.lead) : undefined;
     if (lead?.folder.kind === 'project' && sameFolder(lead.folder.directory, was.directory)) return;
-    this.teams.restore({ id: was.id, directory: was.directory, paused: main?.paused === true, lead: bot.id, createdAt: was.createdAt });
+    this.teams.restore({ id: was.id, directory: was.directory, paused: this.pausedSince(home, removal), lead: bot.id, createdAt: was.createdAt });
   }
   /**
    * A removed team's record is back, but for its lead when another leads there by now: that one stays, without what was bound
-   * to the lead before (`BotTeams.change` drops the same). Paused when it was, or when the team its folder's bots are in now
-   * is (for a copy that joined, the main project's), so nothing a pause pressed since held starts.
+   * to the lead before (`BotTeams.change` drops the same). Paused when it was, or when the team there now is, or, for a
+   * copy that joined, when the main project's was paused since, so nothing a pause pressed since held starts.
    */
-  private undoTeam(was: BotTeamRecord, led: readonly Bot[]) {
+  private undoTeam(was: BotTeamRecord, led: readonly Bot[], removal: Removal) {
     const now = this.teams.record(was.directory)?.lead; const since = led.find((bot) => bot.id === now && bot.id !== was.lead && this.teams.belongs(bot, was.directory)); const { fileReviewer: _reviewer, projectChecks: _checks, ...rest } = was;
-    const paused = was.paused || this.teams.record(this.teams.joinedMain(was.directory) ?? was.directory)?.paused === true; this.teams.restore({ ...(since ? { ...rest, lead: since.id } : was), paused });
+    const main = this.teams.joinedMain(was.directory); const paused = was.paused || (main === null ? this.teams.record(was.directory)?.paused === true : this.pausedSince(main, removal)); this.teams.restore({ ...(since ? { ...rest, lead: since.id } : was), paused });
   }
+  /** Pauses of teams pressed since Trace started, counted, and each team's last one. In memory is enough: a removal is for good once Trace starts again. */
+  private pauses = 0; private pausedAt = new Map<string, number>();
+  /** Whether a project's team is paused by a pause pressed after a removal: one from before it held nothing of what was removed. */
+  private pausedSince(directory: string, removal: Removal): boolean { return this.teams.record(directory)?.paused === true && (this.pausedAt.get(teamKey(directory)) ?? 0) > (removal.pauses ?? 0); }
   /** The bots that lead a team now, one whose copy cannot be confirmed too (`keepsLead`). */
   private ledNow(): Bot[] { const teams = this.teams.read(); return this.store.bots().filter((bot) => this.teams.keepsLead(bot, teams)); }
   /**
@@ -1949,11 +1963,12 @@ export class BotService {
   /**
    * Stop (the room's, for one bot): its routines are left alone. With `work` (a card's Stop), only that work message's
    * request: the turn under way when it is that one, or that one request taken off the bot's list; whatever else of the
-   * room waits for the bot stays. Without it, all of the bot's room work: the turn under way and every room request
-   * waiting. Each ends "Stopped by you.". `stopped` in the answer says what was (nothing, when it had ended already).
+   * room waits for the bot stays. So it is for a bot in another team by now, whose job stays in the room it was asked in.
+   * Without it, all of the bot's room work: the turn under way and every room request waiting. Each ends "Stopped by you.". `stopped` in the answer says what was (nothing, when it had ended already).
    */
   private roomStop(directory: string, botId: string, work?: string): BotRoomView {
-    const team = this.teamAt(directory); const bot = team.bots.find((item) => item.id === botId); if (!bot) throw new HubError('BOT_MISSING', 'This bot is not in this team any more.');
+    const team = this.teamAt(directory); const asked = () => Boolean(work && team.record && this.rooms.read(team.record.id).messages.some((message) => message.kind === 'work' && message.id === work && message.botId === botId));
+    const bot = team.bots.find((item) => item.id === botId) ?? (asked() ? this.store.bots().find((item) => item.id === botId) : undefined); if (!bot) throw new HubError('BOT_MISSING', 'This bot is not in this team any more.');
     const active = this.active.get(bot.id); const note = 'Stopped by you.'; const running = Boolean(active?.room && (!work || active.room.work === work));
     const waiting = this.queue.filter((item) => item.botId === bot.id && Boolean(item.room) && (!work || item.room!.work === work)).length;
     if (active?.room && running) {

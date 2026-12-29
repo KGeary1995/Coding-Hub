@@ -2184,13 +2184,15 @@ paused bot's chat that sits at a Round Table another channel leads.
   chat takes no message meanwhile ("Vera was removed, so this was not sent…").
 - **Undo** puts it back where it was, its schedules continuing from now. A removed team's record comes back as it was,
   except that a bot leading that team by then (undone before it, or chosen since) stays its lead, and that it is paused if
-  it was, or if the team its folder's bots are in by then is paused (for a copy that joined, the main project's team).
+  it was, or if a team begun again in its folder is paused, or, for a copy whose bots joined the main project's team, if that
+  team was paused after the removal. A pause of the main team from before the removal held nothing of the copy's own team, so
+  it is not carried over (`Removal.pauses`, `pausedSince`).
   When that makes a copy a team of its own again, a bot of the copy that led the main
   team no longer does, and has its own title back.
   A removed bot's team keeps what was done to it meanwhile (its pause, a lead chosen since): only the lead the removal
   handed on is given back, and only while the bot it was handed to (or nobody) still leads; otherwise the bot comes back
   with its own title. When that lead was all that was set in a copy's own team, its bots joined the main project's team as
-  it went (21.1): Undo makes the copy a team of its own again with that lead, paused if the main team is paused then, unless
+  it went (21.1): Undo makes the copy a team of its own again with that lead, paused if the main team was paused after the removal, unless
   a bot of the copy was made the main team's lead meanwhile. A lead handed to another bot of the copy and then taken off
   it is a later choice too: the copy stays in the main team, and the bot comes back with its own title. So does a bot that
   led the main team and whose copy is a team of its own again by the time it is brought back: it is in that team, not in
@@ -2201,7 +2203,10 @@ paused bot's chat that sits at a Round Table another channel leads.
   one gets its lead back, and no older lead is put over it; not while its copy has a team of its own. While
   `bot-teams.json` cannot be read, the bots come back with their titles as they were, and who leads, the team's pause and
   the titles are put right at the first look with the file readable again (`settleOwed`; not after Trace has quit
-  meanwhile). A change of lead writes the record first and the titles after, so one that cannot be written changes no title.
+  meanwhile). One whose bot is removed again by then waits until that bot is back or gone for good, and **Start again with
+  empty records** does the waiting ones at once. A change of lead (`setLead`) writes the record first and then both titles in
+  one write: a record that cannot be written changes no title, and when `bots.json` cannot be, choosing the same lead again
+  puts the titles right. With the main checkout away, a bot in a copy that led has its own title back as another is chosen.
   Everything else of it (runs, lessons, secrets, choices, its Discord channel) was never touched.
 - **An Undo that cannot be done yet** (there is no room for the bot: 50 bots, 20 routines, or the 4 MB of `bots.json`)
   is refused with why, and **the removal's whole time starts again**: it is never made for good because an Undo failed.
@@ -3093,7 +3098,8 @@ routine run's; its result goes to the room only: **no alert, phone, desktop noti
   the request came from (the finished run carries its room), not in its new team's. The same holds for a bot whose copy an
   Undo made a team of its own again (21.6), and after a restart, when that room is found by the run's work message: what was
   under way ends there as interrupted, and what waited is taken up again there, or, for a bot whose folder was changed, is
-  closed there (4.3). The lead's check names the bot as its work message does. What waits starts only while neither the
+  closed there (4.3). Stop on its card in that room stops that one job (the bot's other work is not that team's to stop), and
+  removing the room's team drops what waits ("Skipped: the team that asked for this was removed."). The lead's check names the bot as its work message does. What waits starts only while neither the
   bot's own team nor the room's team is paused: pausing the room's team drops it ("Skipped: the team that asked for this was
   paused."), though a turn already under way in another team's bot goes on.
 - **Pause** (stage 2, unchanged): a paused bot or team stops its room work and drops what waits ("Stopped: the bot was
