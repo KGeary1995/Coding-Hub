@@ -82,6 +82,20 @@ export class BotTeams {
   }
   /** Whether a folder has no team of its own to add: it is a copy, whose bots are in its main checkout's team. */
   inAnother(directory: string, data = this.read()): boolean { return !sameFolder(this.home(directory, data), directory); }
+  /**
+   * As `home`, with a claim that cannot be confirmed just now (the main checkout is away) counted as a copy: the team the
+   * folder's bots are in again once it can. Only for what an Undo puts back or leaves: it lets no folder into a team.
+   */
+  private returning(directory: string, data: TeamsFile): string {
+    const origin = this.origins.of(directory); if (!origin) return directory;
+    const own = this.record(directory, data); return own && this.setIn(own).length ? directory : origin.main;
+  }
+  /** The main project whose team a copy's bots are in, or are in again once its claim is confirmed; null when the folder's team is its own. */
+  joinedMain(directory: string, data = this.read()): string | null { const main = this.returning(directory, data); return sameFolder(main, directory) ? null : main; }
+  /** Whether a bot is in the team of this project folder, or is again once its folder's claim is confirmed. */
+  belongs(bot: Pick<Bot, 'folder'>, directory: string, data = this.read()): boolean { return this.isIn(bot, directory, data) || bot.folder.kind === 'project' && sameFolder(this.returning(bot.folder.directory, data), directory); }
+  /** Whether a record names the bot as its team's lead, also while its copy cannot be confirmed: such a lead is kept (section 21.1), though it reads as none (`leads`). */
+  keepsLead(bot: Pick<Bot, 'id' | 'folder'>, data = this.read()): boolean { return data.teams.some((team) => team.lead === bot.id && this.belongs(bot, team.directory, data)); }
   /** The project folder of a bot's team; null for a bot in a folder of its own. */
   teamFolder(bot: Pick<Bot, 'folder'>, data = this.read()): string | null { return bot.folder.kind === 'project' ? this.home(bot.folder.directory, data) : null; }
   /** Whether a bot is in the team of this project folder. */

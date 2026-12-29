@@ -293,11 +293,11 @@ describe('after any Undo a bot Trace titled Team lead leads its team, or has its
     const leads = () => t.env.service.data().bots.filter((bot) => bot.lead).map((bot) => bot.name).sort();
     return { ...t, scout, vera, bram, tess, remove, removeTeam, undo, wrong, leads };
   };
-  /** The teams' file refuses every write while `work` runs, or from its nth write on. */
-  const unwritable = async (t: Awaited<ReturnType<typeof make>>, work: () => Promise<unknown>, from = 1) => {
-    const teams = t.env.service.teams as unknown as { write(data: unknown): void }; const write = teams.write.bind(teams); let count = 0;
-    const spy = vi.spyOn(teams, 'write').mockImplementation((data) => { if (++count >= from) throw new HubError('LOCAL_DATA', 'bot-teams.json could not be written.'); write(data); });
-    await work(); spy.mockRestore(); return count;
+  /** The teams' file refuses its nth write while `work` runs, and with `rest` every one after it; how many it refused. */
+  const unwritable = async (t: Awaited<ReturnType<typeof make>>, work: () => Promise<unknown>, from = 1, rest = true) => {
+    const teams = t.env.service.teams as unknown as { write(data: unknown): void }; const write = teams.write.bind(teams); let count = 0; let refusals = 0;
+    const spy = vi.spyOn(teams, 'write').mockImplementation((data) => { if (++count === from || rest && count > from) { refusals++; throw new HubError('LOCAL_DATA', 'bot-teams.json could not be written.'); } write(data); });
+    await work(); spy.mockRestore(); return refusals;
   };
   it('the lead removed, then the whole team, undone in that order: it leads again', async () => {
     const t = await make(); await t.lead(t.app, t.scout.id); const lead = await t.remove(t.scout.id); const team = await t.removeTeam(t.app);
@@ -317,11 +317,58 @@ describe('after any Undo a bot Trace titled Team lead leads its team, or has its
     const orders: ((t: Awaited<ReturnType<typeof make>>) => Promise<string>)[] = [
       async (t) => { await t.lead(t.app, t.scout.id); return t.removeTeam(t.app); }, async (t) => { await t.lead(t.app, t.scout.id); return t.remove(t.scout.id); },
       async (t) => { await t.lead(t.app, t.scout.id); return t.remove(t.scout.id, t.vera.id); }, (t) => t.remove(t.bram.id),
-      // The removal could not write the new lead: its title is given back by Undo too.
-      async (t) => { await t.lead(t.app, t.scout.id); let id = ''; await unwritable(t, async () => { id = await t.remove(t.scout.id, t.vera.id); }, 2); return id; },
     ];
-    for (const [index, order] of orders.entries()) for (const from of [1, 2, 3]) { const t = await make(); const id = await order(t); await unwritable(t, () => t.undo(id), from); expect(t.env.service.data().bots).toHaveLength(4); expect(t.wrong(), `order ${index}, write ${from}`).toEqual([]); }
+    const seen: string[] = [];
+    for (const [index, order] of orders.entries()) for (const rest of [true, false]) for (let from = 1; ; from++) {
+      const t = await make(); const id = await order(t); if (!await unwritable(t, () => t.undo(id), from, rest)) break;
+      const label = `order ${index}, write ${from}${rest ? ' on' : ''}`; expect(t.env.service.data().bots, label).toHaveLength(4); expect(t.wrong(), label).toEqual([]); seen.push(`${label}: ${t.leads().join(', ') || 'nobody'}`);
+      // Whoever leads and stops later has its own title back, whichever write had failed.
+      for (const directory of [t.app, t.copy]) if (t.teams().some((team) => team.directory === directory)) await t.lead(directory, null); expect(t.leads(), label).toEqual([]); expect(t.wrong(), label).toEqual([]);
+    }
+    // Refused: who led before the Undo leads still. Handed to Vera, only the last of its two writes (her kept title, taken off) comes after the lead's.
+    const table = [['order 0, write 1', 'Bram'], ['order 1, write 1', 'Bram'], ['order 2, write 1', 'Bram, Vera'], ['order 2, write 2', 'Bram, Scout'], ['order 3, write 1', 'nobody']];
+    expect(seen.sort()).toEqual(table.flatMap(([label, leads]) => [`${label} on: ${leads}`, `${label}: ${leads}`]).sort());
+    // The removal itself could not write the new lead: she was given no title, and Undo has the lead as it was.
+    for (const from of [1, 2]) for (const rest of [true, false]) {
+      const t = await make(); await t.lead(t.app, t.scout.id); let id = ''; expect(await unwritable(t, async () => { id = await t.remove(t.scout.id, t.vera.id); }, from, rest)).toBe(1); expect(t.view(t.vera.id).title).toBe('Reviewer');
+      await t.undo(id); expect(t.leads()).toEqual(['Bram', 'Scout']); expect(t.wrong()).toEqual([]);
+    }
+  }, 60_000);
+  /** Bram, in the copy, leads the main team: the copy is in it, with no lead of its own. */
+  const joined = async () => { const t = await make(); await t.lead(t.copy, null); await t.lead(t.app, t.bram.id); expect(t.leads()).toEqual(['Bram']); return t; };
+  /** The main checkout is back: who leads, with no title wrong. */
+  const home = (t: Awaited<ReturnType<typeof make>>, leads: string[]) => { t.back(); expect(t.leads()).toEqual(leads); expect(t.wrong()).toEqual([]); };
+  for (const when of ['before', 'after'] as const) it(`keeps a lead in a copy whose main checkout went away ${when} the main team was removed`, async () => {
+    const t = await joined(); if (when === 'before') t.away(); const team = await t.removeTeam(t.app); if (when === 'after') t.away();
+    await t.undo(team); expect(t.view(t.bram.id)).toMatchObject({ title: 'Team lead' }); expect(t.env.service.teams.record(t.app)?.lead).toBe(t.bram.id); home(t, ['Bram']);
   });
+  it('gives a lead in a copy its lead back while the main checkout is away', async () => {
+    const t = await joined(); const bram = await t.remove(t.bram.id); t.away(); await t.undo(bram); home(t, ['Bram']);
+  });
+  it('keeps the lead given since to a bot of a copy, whatever is undone while the main checkout is away', async () => {
+    // The lead before it, removed alone.
+    const alone = await make(); await alone.lead(alone.copy, null); await alone.lead(alone.app, alone.scout.id); const scout = await alone.remove(alone.scout.id); await alone.lead(alone.app, alone.bram.id); alone.away(); await alone.undo(scout); home(alone, ['Bram']);
+    // The team it led, removed whole.
+    const whole = await make(); await whole.lead(whole.app, whole.scout.id); const team = await whole.removeTeam(whole.app); await whole.lead(whole.copy, null); await whole.lead(whole.app, whole.bram.id); whole.away(); await whole.undo(team); home(whole, ['Bram']);
+    // The lead of the copy's own team, before the copy joined.
+    const own = await make(); const bram = await own.remove(own.bram.id); await own.lead(own.app, own.tess.id); own.away(); await own.undo(bram); home(own, ['Tess']);
+  });
+  it('keeps no lead for a bot whose copy is a team of its own by now, the main checkout away or not', async () => {
+    const t = await make(); const bram = await t.remove(t.bram.id); await t.lead(t.app, t.tess.id); const team = await t.removeTeam(t.app); await t.undo(bram); t.away(); await t.undo(team);
+    expect(t.view(t.tess.id).title).toBe('Tester'); expect(t.env.service.teams.record(t.app)?.lead).toBeNull(); home(t, ['Bram']);
+  });
+  it('leaves titles while bot-teams.json cannot be read, and puts who leads right once it can be', async () => {
+    const orders: [string[], (t: Awaited<ReturnType<typeof make>>) => Promise<string>][] = [
+      [['Bram', 'Scout'], async (t) => { await t.lead(t.app, t.scout.id); await t.pause(t.app, true); return t.removeTeam(t.app); }], [['Bram', 'Scout'], async (t) => { await t.lead(t.app, t.scout.id); return t.remove(t.scout.id); }],
+      [['Bram', 'Scout'], async (t) => { await t.lead(t.app, t.scout.id); return t.remove(t.scout.id, t.vera.id); }], [['Bram'], (t) => t.remove(t.bram.id)],
+    ];
+    for (const [index, [leads, order]] of orders.entries()) for (const look of ['list', 'tick'] as const) {
+      const t = await make(); const id = await order(t); const titles = () => t.env.service.store.bots().map((bot) => `${bot.name}: ${bot.title}`).sort(); const removed = t.env.service.trash.list()[0].bots.map(({ bot }) => `${bot.name}: ${bot.title}`); const expected = [...titles(), ...removed].sort();
+      const file = path.join(t.storage, 'bot-teams.json'); const good = fs.readFileSync(file, 'utf8'); fs.writeFileSync(file, '{'); await t.undo(id); await t.ask({ action: 'bot-list' }); await t.env.service.tick(); expect(t.env.service.teams.unreadable()).toBe(true); expect(titles(), String(index)).toEqual(expected);
+      fs.writeFileSync(file, good); if (look === 'list') await t.ask({ action: 'bot-list' }); else await t.env.service.tick();
+      expect(t.leads(), `${index}, ${look}`).toEqual(leads); expect(t.wrong(), `${index}, ${look}`).toEqual([]); if (index === 0) expect(t.env.service.teams.record(t.app)).toMatchObject({ paused: true });
+    }
+  }, 60_000);
   /** Whether the runner holds a bot's routine; undefined: it has no entry for it. */
   const held = (t: Awaited<ReturnType<typeof make>>, id: string) => t.table.value.find((item) => item.botId === id)?.paused;
   const scheduled = async (t: Awaited<ReturnType<typeof make>>, ...ids: string[]) => { for (const botId of ids) await t.ask({ action: 'bot-routine-save', botId, routine }); await flush(); };
@@ -348,7 +395,7 @@ describe('after any Undo a bot Trace titled Team lead leads its team, or has its
   });
   it('holds after each Undo in many orders of removing bots and teams, changing leads and undoing', async () => {
     // Trace's own clocks stand still, so no removal is for good on a slow computer.
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); let undone = 0;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); let undone = 0; let whileAway = 0;
     for (let seed = 1; seed <= 12; seed++) {
       const t = await make(); await t.bot(t.app, 'Tilly', { title: 'Team lead' }); let state = seed * 7919; const pick = (count: number) => { state = (state * 48271) % 2147483647; return state % count; };
       const pending: string[] = []; const log: string[] = []; const folder = () => pick(2) ? t.app : t.copy;
@@ -358,13 +405,13 @@ describe('after any Undo a bot Trace titled Team lead leads its team, or has its
           if (kind < 2) { const bot = some(); const next = pick(2) ? some() : undefined; if (bot) { log.push(`remove ${bot.name}, lead to ${next?.name ?? 'nobody'}`); pending.push(await t.remove(bot.id, next?.id)); } }
           else if (kind < 4) { const directory = folder(); log.push(`remove team ${path.basename(directory)}`); pending.push(await t.removeTeam(directory)); }
           else if (kind < 7) { const directory = folder(); const bot = pick(4) ? some() : undefined; log.push(`lead of ${path.basename(directory)}: ${bot?.name ?? 'nobody'}`); await t.lead(directory, bot?.id ?? null); }
-          else if (pending.length) { const [id] = pending.splice(pick(pending.length), 1); log.push('undo'); undo = true; await t.undo(id); undone++; }
+          else if (pending.length) { const [id] = pending.splice(pick(pending.length), 1); log.push('undo'); undo = true; const gone = pick(3) === 0; if (gone) { log.push('with the main checkout away'); t.away(); whileAway++; } await t.undo(id); if (gone) t.back(); undone++; }
         } catch (error) { if (!(error instanceof HubError) || undo) throw error; log[log.length - 1] += ` (${error.code})`; }
         if (undo) { const tilly = t.env.service.data().bots.find((bot) => bot.name === 'Tilly'); expect([t.wrong(), tilly?.title ?? 'Team lead'], `seed ${seed}: ${log.join('; ')}`).toEqual([[], 'Team lead']); }
       }
     }
-    expect(undone).toBeGreaterThan(100);
-  });
+    expect(undone).toBeGreaterThan(100); expect(whileAway).toBeGreaterThan(20);
+  }, 60_000);
 });
 describe('a Team room job whose bot is in another team by now stays in the room it was asked in', () => {
   /** Scout leads the main team, with Vera in it; Tess is in the copy, whose own team Bram led until it was removed: the copy joined. */

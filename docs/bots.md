@@ -2005,7 +2005,7 @@ and a bot whose folder is changed in All settings changes team. `bot-teams.json`
   has none until something must be kept of it (`ensure`). Folders are compared as teams are (`sameFolder`: case, slashes
   and a trailing slash aside), so one folder in two spellings is one record. At most 100 records.
 - **`lead`** points at one of the team's bots. A lead that is no longer in the folder reads as none (`botTeams`), and
-  `bot-save` takes the pointer off when a lead's folder is changed.
+  `bot-save` takes the pointer off when a lead's folder is changed. One whose copy cannot be confirmed reads as none too, but keeps the pointer.
 - **`bots.<id>.role`** is the bot's role (21.2), never `lead`: who leads is the record's pointer. **`was`** is the title
   the bot had before it led, given back when it no longer leads.
 - Not in `bots.json`, whose schema is strict (a Trace before this one still reads its bots), and not in
@@ -2196,7 +2196,12 @@ paused bot's chat that sits at a Round Table another channel leads.
   led the main team and whose copy is a team of its own again by the time it is brought back: it is in that team, not in
   the one it led. **After every Undo** one pass (`settleTitles`) checks the titles, also when the team's record could not be
   written: a bot Trace titled Team lead really leads its team, or has its own title back. A title the person typed on a bot
-  that did not lead is left alone. While `bot-teams.json` cannot be read, titles stay as they are.
+  that did not lead is left alone. **A lead whose copy cannot be confirmed** just then (the main checkout is away: 21.1)
+  counts as in the main team in all of this (`BotTeams.belongs`, `keepsLead`): it keeps its lead and its title, a removed
+  one gets its lead back, and no older lead is put over it; not while its copy has a team of its own. While
+  `bot-teams.json` cannot be read, the bots come back with their titles as they were, and who leads, the team's pause and
+  the titles are put right at the first look with the file readable again (`settleOwed`; not after Trace has quit
+  meanwhile). A change of lead writes the record first and the titles after, so one that cannot be written changes no title.
   Everything else of it (runs, lessons, secrets, choices, its Discord channel) was never touched.
 - **An Undo that cannot be done yet** (there is no room for the bot: 50 bots, 20 routines, or the 4 MB of `bots.json`)
   is refused with why, and **the removal's whole time starts again**: it is never made for good because an Undo failed.
