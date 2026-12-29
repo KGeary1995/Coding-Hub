@@ -1,5 +1,21 @@
 ## What's new
 
+1.124.3 fixes a rare miss in Undo last turn, and five small gaps on the Bots page and in the Team room.
+
+**Undo last turn**
+
+- **No edit is missed.** If a file was changed in the same second Git last updated its records, and its size stayed the same, Trace could take it for unchanged. Undo then left that edit out, or refused and said files had changed. It now sees every such edit.
+
+**Bots**
+
+- **Undo keeps only a pause meant for that team.** When Undo gives a copy of the project its own team back, that team is paused only if you paused the main team after the removal, not because it was paused before.
+- **Choosing a lead again puts the titles right.** If Trace could not save the bots while you chose a lead, choosing the same one again now fixes both titles.
+- **A former lead gets its own title back,** also while the main project folder is away.
+- **Stop works for a bot from another team.** Stop on a Team room job now stops that job when its bot has changed teams, and leaves the bot's other work alone.
+- **Removing a team drops its waiting jobs,** also those waiting for a bot that is now in another team.
+
+This is the same for Claude Code, Codex and Gemini. Gemini bots take no Team room jobs, as before.
+
 1.124.2 keeps a pause and a team lead you set before pressing Undo on the Bots page, and keeps Team room jobs from getting stuck.
 
 **Bots**
