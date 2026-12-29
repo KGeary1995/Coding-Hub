@@ -687,7 +687,10 @@ async function showScreen() {
   const unlockButton = h('button', { className: 'primary', type: 'submit' }, 'Unlock');
   const unlock = h('form', { className: 'compose screen-signin' }, secret, unlockButton);
   const lock = h('div', { className: 'screen-lock', hidden: true }, lockWords, unlock);
+  // What an unlock said while it stayed locked: gone once it is unlocked, however that came about.
+  let refused = '';
   const showLock = (value: boolean) => {
+    if (!value && refused && status.textContent === refused) status.textContent = '';
     locked = value; lock.hidden = !value; unlock.hidden = !mac; usable();
     lockWords.textContent = mac ? 'This Mac is locked, so its screen shows black here. Type its password to unlock it. That needs Remote Management on there, with Control allowed; with only Screen Sharing on, unlock it at the Mac.'
       : 'This computer is locked. Windows takes no keys or taps from Trace at its lock screen, so unlock it there.';
@@ -702,15 +705,20 @@ async function showScreen() {
     const client = new Viewer(view, `${origin.replace(/^http/, 'ws')}/api/phone-screen?ticket=${encodeURIComponent(ticket)}${screenDisplay ? `&display=${screenDisplay}` : ''}`, { shared: true }); viewer = client;
     fit(); client.viewOnly = screenViewOnly; client.showDotCursor = true; client.background = 'transparent';
     let shown = false;
-    /** Whether it is locked; null when it cannot say (an older Trace there refuses the question, or the phone lost its signal), which changes nothing shown. */
-    const checkLock = async () => { const value = await api('/api/screen-state').then((response) => response.json() as Promise<{ locked?: unknown }>).catch(() => null); const now = typeof value?.locked === 'boolean' ? value.locked : null; if (viewer === client && now !== null && now !== locked) showLock(now); return now; };
+    /**
+     * Whether it is locked; null when it cannot say (an older Trace there refuses the question, or the phone lost its
+     * signal), which changes nothing shown. An answer later than 5 seconds is none, as in the computer's viewer: Unlock
+     * types the password on a "locked", and by then someone may have unlocked the Mac. Nor is one shown after a newer one's.
+     */
+    let asked = 0; let shownFor = 0;
+    const checkLock = async () => { const turn = ++asked; const value = await api('/api/screen-state', { signal: AbortSignal.timeout(5000) }).then((response) => response.json() as Promise<{ locked?: unknown }>).catch(() => null); const now = typeof value?.locked === 'boolean' ? value.locked : null; if (viewer === client && now !== null && turn > shownFor) { shownFor = turn; if (now !== locked) showLock(now); } return now; };
     unlock.onsubmit = async (event) => {
       event.preventDefault(); const word = secret.value; if (!word || unlockButton.disabled) return;
       // Keys reach the other computer only while controlling it.
       secret.value = ''; setViewOnly(false); unlockButton.disabled = true; unlockButton.textContent = 'Unlocking…'; status.textContent = '';
       const now = await unlockScreen(word, { send, check: checkLock, open: () => viewer === client, sure: true });
       unlockButton.disabled = false; unlockButton.textContent = 'Unlock';
-      if (viewer === client && now !== false) status.textContent = now ? 'It is still locked. Check the password and try again; if it is right, unlock it at the Mac.' : 'Trace could not check whether the Mac is locked. Try again in a moment.';
+      if (viewer === client && now !== false) status.textContent = refused = now ? 'It is still locked. Check the password and try again; if it is right, unlock it at the Mac.' : 'Trace could not check whether the Mac is locked. Try again in a moment.';
     };
     client.addEventListener('connect', () => {
       shown = true; connected = true; usable(); status.textContent = ''; signin.hidden = true;
