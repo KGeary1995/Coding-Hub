@@ -806,7 +806,7 @@ The instructions are concrete (`gh pr diff`, `gh issue list --search`, `gh run v
 comment unless the person asks in its chat. A routine whose place the agent lacks runs where it can
 (`templateTarget`): in the chat for a custom agent, as a task for Gemini CLI.
 
-**What the Daily standup reads** (after 1.125.1). Commits, pull requests, checks, releases, the shared memory's notes and
+**What the Daily standup reads** (from 1.125.2). Commits, pull requests, checks, releases, the shared memory's notes and
 open items, and the project's open tasks. Trace writes the tasks into its message (`board` in the template, `readsBoard`,
 `shared/bot-board.ts`): those `list_tasks` shows for that folder, less Done, blocked and failed ones first, at most 4,000
 characters, fenced as data. No agent needs a tool or a permission for them, so it is the same for all three. The runner's

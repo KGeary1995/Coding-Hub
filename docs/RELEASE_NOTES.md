@@ -1,5 +1,20 @@
 ## What's new
 
+1.125.2 gives the Daily standup more to read, and makes unlocking a Mac from your phone safer on a weak signal.
+
+**Daily standup**
+
+- **It reads more, and changes nothing.** It can now use releases, the project's shared memory and its open items. Trace also gives it the project's open tasks from the Tasks board, with blocked ones first. A standup you already have gets this without being set up again.
+- **Ready-made bots know what they may run.** With Claude Code, a routine that runs on its own could join commands in a way that was refused, and then report nothing. It is now told which commands it may use, one at a time, and says so if one is refused.
+- **What differs by agent.** All three get the tasks. Claude Code reads GitHub without asking. Codex asks you in the bot's chat, and Gemini in the channel it opens. A team lead whose standup is asked in the Team room does not get the tasks.
+
+**The phone's Screen**
+
+- **No password on an old answer.** Unlock asks the Mac whether it is still locked. On a weak signal that answer could come so late that someone had already unlocked the Mac, and the password was typed into whatever was open. After 5 seconds the phone now gives up, types nothing and lets you try again.
+- **"It is still locked" goes away** once the Mac is unlocked.
+
+Install it on the computer that runs your bots and on the one your phone is paired with.
+
 1.125.1 fixes typing on your phone's Screen, and lets you unlock a locked Mac from it.
 
 - **What you type arrives once.** With a phone keyboard that builds words up as you type, letters could reach the computer again and again, so a correct password was refused. Backspace could also do nothing. The typing field now keeps your words and sends only what changed.
