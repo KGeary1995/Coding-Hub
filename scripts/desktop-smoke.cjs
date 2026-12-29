@@ -405,6 +405,9 @@ const WATCHDOG_MS = 8 * 60000;
     assert.equal(existsSync(path.join(agentsFolder, 'alpha-agent.json')), false); await rm(path.join(agentsFolder, 'stuck-agent.json'), { recursive: true });
     await openSettings(page, 'Phone and computers', false); const folderField = page.getByLabel('Local Drive folder', { exact: true }); await folderField.fill(driveFolder); await folderField.press('Enter');
     await waitForPage(page, async (folder) => (await window.codingHub.hub({ action: 'preferences' })).value.driveDirectory === folder, driveFolder, 'The Local Drive folder was not saved on Enter.');
+    // The projects with notes here wait for a yes or no from now on, and the notice asks each minute: closed unanswered, so it cannot
+    // come up over a button (it lay on Save and apply on Windows, 2026-12-28). The Memory page still asks, and the notice has its own part below.
+    await page.evaluate(async () => { const waiting = (await window.codingHub.hub({ action: 'memory-undecided' })).value.map((item) => item.project); if (!waiting.includes('other-key')) throw Error('other-key is not asked about: ' + waiting); localStorage.setItem('trace-sync-ask-closed', JSON.stringify(waiting)); });
     await page.getByRole('switch', { name: 'Sync settings, rules, templates and usage between computers', exact: true }).click();
     await page.locator('.tr-setting').filter({ hasText: 'Sync settings, rules, templates and usage between computers' }).getByText('Saved', { exact: true }).waitFor();
     // Sync between computers publishes this computer's settings to the Drive folder and shows the card as on.
