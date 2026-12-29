@@ -1,5 +1,30 @@
 ## What's new
 
+1.125.0 asks you before anything starts in the cloud, and fixes seven older bugs that a test of Trace's own review bots found.
+
+**Cloud sessions**
+
+- **Trace asks before a start.** A Claude Code or Codex session started from the sidebar now shows a system window first, with the account, the folder and the job. Cancel sends nothing. Gemini and Cloud terminal already asked.
+- **Codex's changes are not lost to a bad connection.** If Trace could not read a finished task's changes, it said there were none. It now says what went wrong, keeps the changes it read before, and lets you try again.
+- **Continue on this computer keeps working.** After another new channel failed to start, it could be refused again and again. It now always uses a clean copy of the project.
+- **Restoring a backup keeps your list of cloud sessions.** It came back empty before.
+
+**Pull requests**
+
+- **No empty branches.** If a project's main branch was renamed on GitHub and had newer commits, a finished task with nothing to send could still push an empty branch. Trace now reads the new main branch first, and says so if it cannot.
+- **Ship from a fork** no longer suggests a main branch the original project no longer has.
+
+**Phone and costs**
+
+- **The warning that your phone can't reach this computer is right again.** A linked computer that changed networks could hide it, or set it off wrongly. Its advice now says to pair your phone again when you move Trace to another network.
+- **November keeps its prices.** Use of Gemini 4 Argon, Gemini 4 Carbon and GPT-5.6 Sol before December 1 was shown at December's higher prices.
+
+**Bots**
+
+- **Project checks are offered only where they work.** A bot in a copy of the project could be offered a check that never ran, and its request was then kept as its finished work.
+
+Cloud starts ask first for Claude Code, Codex and Gemini alike. Project checks are for Claude Code and Codex bots: Gemini bots take no Team room jobs, as before.
+
 1.124.3 fixes a rare miss in Undo last turn, and five small gaps on the Bots page and in the Team room.
 
 **Undo last turn**
