@@ -136,6 +136,6 @@ export async function continueHere(from: CloudSession): Promise<boolean> {
     const sessions = [...state.sessions, made]; useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, state.layoutMode) });
     await startSession(made.id, { teleport: from.remote }); const started = useWorkspaceStore.getState().sessions.find((item) => item.id === made.id);
     if (started?.status !== 'running') { removeChannel(made.id); return say(started?.error ?? 'Claude Code could not be started.'); }
-    useCloudStore.setState((now) => ({ here: [...now.here, made.id] })); useNewChannel.setState({ step: '', tree: null }); openChannel(made.id); return true;
+    useCloudStore.setState((now) => ({ here: [...now.here, made.id] })); useNewChannel.setState({ step: '', bare: null }); openChannel(made.id); return true;
   } catch (error) { return say(error instanceof Error ? error.message : 'It could not be continued here.'); }
 }

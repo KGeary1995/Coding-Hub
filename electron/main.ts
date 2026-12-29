@@ -73,7 +73,7 @@ import { AgentUpdates } from './services/cli/agent-updates';
 import { geminiConversations, geminiConversationSince, geminiHome, geminiPermissions, geminiSubagents } from './services/cli/gemini-conversations';
 import { HubError } from './services/cli/engine-adapter';
 import { agentSandbox, sandboxBusy } from './services/cli/agent-sandbox';
-import { cloudDestination } from '../shared/cloud-terminal';
+import { cloudDestination, type CloudTerminal } from '../shared/cloud-terminal';
 import { CloudSessionService } from './services/cloud/service';
 import { conptyOptions, nodePty } from './services/cli/native-pty';
 import { LaunchError, LaunchRules } from './services/hub/launch-rules';
@@ -244,6 +244,16 @@ async function confirmSandbox(owner: number, detail: string) {
   const choice = await dialog.showMessageBox(parent, { type: 'question', title: 'Docker sandbox', message: 'Run in this local Docker sandbox?',
     detail, buttons: ['Cancel', 'Run in Docker'], defaultId: 0, cancelId: 0 });
   return choice.response === 1 && !parent.isDestroyed() && !updateRestart && !backups?.busy;
+}
+/** Asked before anything starts in the cloud, from the sidebar or as a terminal, for each agent: what is sent leaves this computer. `goes`: where to, and the task. */
+async function confirmCloudStart({ engine, directory, profileId, goes, uploads, note, terminal }: { engine: CloudTerminal['engine']; directory: string; profileId?: string; goes: string; uploads: boolean; note?: string; terminal?: true }): Promise<boolean> {
+  const parent = window; if (!parent || parent.isDestroyed() || updateRestart) return false;
+  const provider = engine === 'claude' ? 'Claude Code' : engine === 'codex' ? 'Codex' : 'Antigravity'; const account = channelAccount({ engine, accountProfileId: profileId })?.name ?? (profileId || 'Default account');
+  const detail = [`${provider} · ${account}\nLocal folder: ${directory}`, goes, ...(note ? [note] : []),
+    ...(uploads ? ['Claude may upload this repository, including uncommitted tracked changes. The task is passed on the command line.'] : []),
+    `The provider controls remote access, billing and permissions. ${terminal ? 'Stopping the terminal may leave the cloud task running.' : 'It goes on there with this computer off.'}`].join('\n\n');
+  const { response } = await dialog.showMessageBox(parent, { type: 'question', title: terminal ? 'Cloud terminal' : 'Cloud session', message: terminal ? `Open ${provider} in the cloud?` : `Start ${provider} in the cloud?`, detail, buttons: ['Cancel', terminal ? 'Open cloud terminal' : 'Start in the cloud'], defaultId: 0, cancelId: 0 });
+  return response === 1 && !parent.isDestroyed() && !updateRestart;
 }
 let busyJobs = () => manager.hasSessions;
 /**
@@ -608,16 +618,9 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   pluginTile: (plugin) => { if (!plugins) throw new HubError('PLUGIN_TILE', 'Plugins are unavailable: Trace\'s storage could not be opened.'); return plugins.tile(plugin.id, plugin.tile); },
   sandbox: (owner, request) => agentSandbox(request, detail => confirmSandbox(owner, detail)),
   confirmCloud: async (owner, cwd, cloud, profile) => {
-    const parent = window;
-    if (!parent || parent.isDestroyed() || parent.webContents.id !== owner) return false;
-    const provider = cloud.engine === 'claude' ? 'Claude Code' : cloud.engine === 'codex' ? 'Codex' : 'Antigravity';
-    const account = channelAccount({ engine: cloud.engine, accountProfileId: profile })?.name ?? (profile || 'Default account');
-    const detail = [`${provider} · ${account}\nLocal folder: ${cwd}`, cloudDestination(cloud),
-      ...('job' in cloud && cloud.job === 'exec' ? ['The task is passed on the command line and sent to Codex Cloud.'] : []),
-      ...(cloud.engine === 'claude' && cloud.action === 'create' ? ['Claude may upload this repository, including uncommitted tracked changes. The task is passed on the command line.'] : []),
-      'The provider controls remote access, billing and permissions. Stopping the terminal may leave the cloud task running.'].join('\n\n');
-    const { response } = await dialog.showMessageBox(parent, { type: 'question', title: 'Cloud terminal', message: `Open ${provider} in the cloud?`, detail, buttons: ['Cancel', 'Open cloud terminal'], defaultId: 0, cancelId: 0 });
-    return response === 1 && !parent.isDestroyed() && !updateRestart;
+    if (!window || window.isDestroyed() || window.webContents.id !== owner) return false;
+    return confirmCloudStart({ engine: cloud.engine, directory: cwd, profileId: profile, goes: cloudDestination(cloud), uploads: cloud.engine === 'claude' && cloud.action === 'create', terminal: true,
+      ...('job' in cloud && cloud.job === 'exec' ? { note: 'The task is passed on the command line and sent to Codex Cloud.' } : {}) });
   },
   defaultEffort: async (session, model) => {
     if ((session.engine !== 'claude' && session.engine !== 'codex') || !storage?.load()?.sessions.some(s => s.id === session.sessionId)) return '';
@@ -2621,6 +2624,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // Cloud sessions (docs/cloud-sessions.md): each CLI on the account the session was started with.
   cloudSessions = new CloudSessionService({
     root: storageRoot, open: (url) => shell.openExternal(url), terminal: (file, args, options) => nodePty().spawn(file, args, { ...options, ...conptyOptions() }),
+    confirm: ({ engine, task, directory, environment, profileId }) => confirmCloudStart({ engine, directory, profileId, uploads: engine === 'claude', goes: `${environment ? `Environment ${environment}` : 'New task'}\n${task.length > 600 ? `${task.slice(0, 600)}…` : task}` }),
     engine: async (engine, profileId) => { const env = claudeProfiles.forProvider(engine).environment(await freshHostEnvironment(), profileId); return { found: await discoverEngine(engine, env, { authentication: false }), env }; },
   });
   // The Trace connector (docs/plans/trace-connector.md): not shown or started without its preview file.

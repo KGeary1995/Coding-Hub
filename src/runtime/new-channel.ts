@@ -36,7 +36,7 @@ const stored = () => { try { return localStorage.getItem(KEY); } catch { return 
 /** The files chosen on the start screen, by path: another computer needs what is in them. */
 export const chosenFiles = new Map<string, Blob>();
 /** The message being written on the start screen, what it is for, and where a start stands: kept while the person looks elsewhere. */
-export const useNewChannel = create<{ text: string; images: ChatImage[]; choice: NewChannelChoice; /** What is being done, while it starts. */ step: string; error: string; /** Its copy's setup, which can be skipped. */ settingUp: string | null; /** A copy made for a start that then failed: the next one uses it. */ tree: ManagedWorktree | null; /** It is to work in the cloud (cloud-sessions.ts): chosen each time, like Full access. */ cloud: boolean }>(() => ({ text: '', images: [], choice: readChoice(stored()), step: '', error: '', settingUp: null, tree: null, cloud: false }));
+export const useNewChannel = create<{ text: string; images: ChatImage[]; choice: NewChannelChoice; /** What is being done, while it starts. */ step: string; error: string; /** Its copy's setup, which can be skipped. */ settingUp: string | null; /** A copy made for a start that then failed: the next one uses it. */ tree: ManagedWorktree | null; /** The same for a session from the cloud that goes on here, apart: Claude Code refuses a copy with the shared rules in it. */ bare: ManagedWorktree | null; /** It is to work in the cloud (cloud-sessions.ts): chosen each time, like Full access. */ cloud: boolean }>(() => ({ text: '', images: [], choice: readChoice(stored()), step: '', error: '', settingUp: null, tree: null, bare: null, cloud: false }));
 export function choose(patch: Partial<NewChannelChoice>) {
   const choice = { ...useNewChannel.getState().choice, ...patch }; if (!levelsFor(choice.engine).includes(choice.level)) choice.level = 'edits';
   useNewChannel.setState({ choice }); try { localStorage.setItem(KEY, JSON.stringify(choice)); } catch { /* It lasts for this window. */ }
@@ -54,12 +54,12 @@ const statusOf = (id: string) => useWorkspaceStore.getState().sessions.find((ses
 
 /** A copy of the project (a worktree) for one channel, its rules applied and its dependencies installed; what the agent is told of a setup that failed. `rules`: not for a chat that goes on from the cloud (cloud-sessions.ts). */
 export async function ownCopy(directory: string, rules = true): Promise<{ tree: ManagedWorktree; note: string }> {
-  const say = (step: string) => useNewChannel.setState({ step }); const kept = useNewChannel.getState().tree;
+  const say = (step: string) => useNewChannel.setState({ step }); const slot = rules ? 'tree' : 'bare'; const kept = useNewChannel.getState()[slot];
   let tree = kept && isRoot(kept.repository, directory) ? kept : null;
   if (!tree) {
     say('Making a copy of the project…'); const made = await window.codingHub!.projectTools({ action: 'worktree-create', directory });
     if (!made.ok) throw new Error(`The copy could not be made: ${made.error.message}`);
-    tree = made.value as ManagedWorktree; useNewChannel.setState({ tree });
+    tree = made.value as ManagedWorktree; useNewChannel.setState({ [slot]: tree });
   }
   if (rules) await setUpWorktree(tree.directory);
   say('Installing what the copy needs…'); useNewChannel.setState({ settingUp: tree.id });

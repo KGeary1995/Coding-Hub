@@ -560,3 +560,15 @@ describe('a Team room job whose bot is in another team by now stays in the room 
     await t.ask({ action: 'bot-undo', id }); expect(t.works().map((item) => item.state)).toEqual(['done', 'stopped']);
   });
 });
+
+describe('project checks a lead reviews', () => {
+  const offers = async (leadIn: 'app' | 'copy', mateIn: 'app' | 'copy', engine: BotEngine = { engine: 'claude', model: '' }) => {
+    const t = setup(); const edits = { permissions: 'edits', routineLevel: 'edits' } as const; const scout = await t.bot(t[leadIn], 'Scout', edits); const vera = await t.bot(t[mateIn], 'Vera', { ...edits, engine }); await t.lead(t.app, scout.id);
+    t.env.service.teams.change(t.app, (record) => ({ ...record, fileReviewer: scout.id, projectChecks: true }));
+    await t.send('Fix a heading'); await t.reply(scout.chatSessionId, 'Handoff: Vera: fix that heading'); expect(t.delivered.at(-1)).toMatchObject({ sessionId: vera.chatSessionId, message: expect.stringContaining('fix that heading') }); return t.delivered.at(-1)!.message.includes('Project check: status');
+  };
+  it('are offered only while both work in the main checkout: from a copy, the request would be kept as the bot’s answer', async () => {
+    // Claude Code and Codex: a Gemini bot takes no handed job in the Team room.
+    for (const engine of ENGINES.slice(0, 2)) { expect(await offers('app', 'app', engine)).toBe(true); expect(await offers('app', 'copy', engine)).toBe(false); expect(await offers('copy', 'app', engine)).toBe(false); }
+  });
+});

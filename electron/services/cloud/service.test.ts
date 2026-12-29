@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EngineInfo } from '../../../shared/ipc';
 import { readCloudLink, titleLine } from '../../../shared/cloud-sessions';
 import type { ChatProcess } from '../chat/chat-process';
-import { CloudSessionService, LIST_EVENTS, MAX_CLOUD, type CloudDependencies } from './service';
+import { CloudSessionService, LIST_EVENTS, MAX_CLOUD, type CloudDependencies, type CloudStart } from './service';
 
 const SESSION = 'session_01ExampleExample23456789'; const TASK = 'task_e_68a1b2c3d4';
 const PAGE = '[message to Claude 2026-12-28 00:41 UTC]\n  Look\n[Claude 2026-12-28 00:41 UTC]\n  Looked.\n[turn ended 2026-12-28 00:41 UTC]\n[no more pages · first aaaa-1 · last bbbb-2]';
@@ -26,16 +26,17 @@ const reads = (text: string, failed = false) => (run: Run) => {
 };
 const sends = (run: Run) => { run.out(line({ ok: true, session_id: SESSION })); run.exit(); };
 
-let root: string; let answers: ((run: Run) => void)[]; let runs: Run[]; let shown: string; let terminals: { file: string; args: string[]; options: { cwd?: string } }[]; let opened: string[]; let stops: number;
+let root: string; let answers: ((run: Run) => void)[]; let runs: Run[]; let shown: string; let terminals: { file: string; args: string[]; options: { cwd?: string } }[]; let opened: string[]; let stops: number; let confirmed: CloudStart[]; let agrees: boolean;
 const info = (engine: 'claude' | 'codex', more: Partial<EngineInfo> = {}): EngineInfo => ({ engine, available: true, executable: '/cli', version: '1', supportsModel: true, supportsConfig: true, supportsNoDaemon: false, supportsCloud: true, supportsCloudTasks: true, error: null, ...more });
 function service(more: Partial<CloudDependencies> = {}, cli: Partial<EngineInfo> = {}) {
   return new CloudSessionService({ root, open: async (url) => { opened.push(url); }, stop: (async () => { stops++; }) as never, timeoutMs: 1000, now: () => new Date('2026-12-28T00:40:00.000Z'),
     engine: async (engine) => ({ found: { info: info(engine, cli), executable: { file: engine, prefixArgs: [], extraEnv: {}, displayPath: engine } }, env: {} }),
+    confirm: async (start) => { confirmed.push(start); return agrees; },
     spawn: ((file: string, args: string[], options: object) => { const answer = answers.shift(); if (!answer) throw new Error(`Unexpected run: ${args.join(' ')}`); const run = new Run(file, args, options, answer); runs.push(run); return run as unknown as ChatProcess; }) as never,
     terminal: ((file: string, args: string[], options: object) => { terminals.push({ file, args, options }); const run = new Run(file, args, options, () => {}); setImmediate(() => { run.out(shown); run.exit(); }); return run; }) as never, ...more });
 }
 const start = { action: 'cloud-start', engine: 'claude', task: '- look at the tests\nand say what fails', level: 'edits', model: 'sonnet', effort: 'high' } as const;
-beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-')); answers = []; runs = []; terminals = []; opened = []; stops = 0; shown = `\x1b[1mCreated cloud session: Failing tests\x1b[0m\r\nView: https://claude.ai/code/${SESSION}\r\nResume with: claude --teleport ${SESSION}\r\n`; });
+beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-')); answers = []; runs = []; terminals = []; opened = []; stops = 0; confirmed = []; agrees = true; shown = `\x1b[1mCreated cloud session: Failing tests\x1b[0m\r\nView: https://claude.ai/code/${SESSION}\r\nResume with: claude --teleport ${SESSION}\r\n`; });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 describe('a Claude Code cloud session', () => {
@@ -44,6 +45,14 @@ describe('a Claude Code cloud session', () => {
     expect(terminals[0].args).toEqual(['--model', 'sonnet', '--effort', 'high', '--permission-mode', 'acceptEdits', `--cloud=${start.task}`]);
     expect(answer.cloud[0]).toMatchObject({ id: answer.id, remote: SESSION, url: `https://claude.ai/code/${SESSION}`, title: 'Failing tests', state: 'working', model: 'sonnet', effort: 'high', level: 'edits', unread: false });
     expect((await service().request({ action: 'cloud-list' })).cloud).toEqual(answer.cloud);
+  });
+  it('starts, also a Codex task, only once the person agreed to it in the system’s own window', async () => {
+    agrees = false; await expect(service().request({ ...start, directory: root })).rejects.toMatchObject({ code: 'START_CANCELLED' }); await expect(service().request({ action: 'cloud-start-codex', task: 'Tidy the page', environment: 'website', directory: root })).rejects.toMatchObject({ code: 'START_CANCELLED' });
+    expect(terminals).toEqual([]); expect(runs).toEqual([]); expect((await service().request({ action: 'cloud-list' })).cloud).toEqual([]); const cwd = fs.realpathSync(root);
+    expect(confirmed).toEqual([{ engine: 'claude', task: start.task, directory: cwd }, { engine: 'codex', task: 'Tidy the page', environment: 'website', directory: cwd }]);
+    // Nothing is asked for what cannot start anyway, and Trace closed while the question stood starts nothing.
+    confirmed = []; await expect(service().request({ ...start, task: SESSION, directory: root })).rejects.toMatchObject({ code: 'CLOUD_LINK' }); expect(confirmed).toEqual([]);
+    const closing: CloudSessionService = service({ confirm: async () => { closing.dispose(); return true; } }); await expect(closing.request({ ...start, directory: root })).rejects.toMatchObject({ code: 'HOST_CLOSING' }); expect(terminals).toEqual([]);
   });
   it('says why it did not start, and leaves a question of trust to the person', async () => {
     shown = 'Error: You must be signed in with claude.ai\r\n'; await expect(service().request({ ...start, directory: root })).rejects.toThrow(/must be signed in/);
@@ -130,6 +139,14 @@ describe('a Codex cloud task', () => {
     answers = [(run) => { run.out(JSON.stringify({ tasks: [{ id: TASK, title: 'Tidy', status: 'ready', environment_label: 'website' }] })); run.exit(); }, (run) => { run.out('diff --git a/x b/x\n'); run.exit(); }];
     expect((await cloud.request({ action: 'cloud-check', id: id! })).cloud[0]).toMatchObject({ state: 'done', title: 'Tidy', environment: 'website', diff: 'diff --git a/x b/x\n', diffCut: false });
     answers = [(run) => { run.out('Applied task locally\n'); run.exit(); }]; expect((await cloud.request({ action: 'cloud-apply', id: id! })).said).toBe('Applied task locally'); expect(runs[2].options.cwd).toBe(fs.realpathSync(root));
+  });
+  it('says when its changes could not be read, keeps those it has, and knows a task without any', async () => {
+    const cloud = service(); const { id } = await cloud.request({ action: 'cloud-add', link: TASK, directory: root }); const ready = (run: Run) => { run.out(JSON.stringify({ tasks: [{ id: TASK, title: 'Tidy', status: 'ready' }] })); run.exit(); }; const check = () => cloud.request({ action: 'cloud-check', id: id! }); const kept = async () => (await cloud.request({ action: 'cloud-list' })).cloud[0];
+    const offline = (run: Run) => { run.err('Error: error sending request\n'); run.exit(1); };
+    // Not read yet: it does not count as finished, so it is read again.
+    answers = [ready, offline]; await expect(check()).rejects.toMatchObject({ code: 'CLOUD_READ', message: expect.stringContaining('error sending request') }); expect(await kept()).toMatchObject({ state: 'unknown', checkedAt: null });
+    answers = [ready, (run) => { run.out('diff --git a/x b/x\n'); run.exit(); }]; await check(); answers = [ready, offline]; await expect(check()).rejects.toMatchObject({ code: 'CLOUD_READ' }); expect(await kept()).toMatchObject({ state: 'done', diff: 'diff --git a/x b/x\n' });
+    answers = [ready, (run) => { run.err(`Error: No diff available for task ${TASK}; it may still be running.\n`); run.exit(1); }]; await check(); expect(await kept()).toMatchObject({ state: 'done' }); expect((await kept()).diff).toBeUndefined();
   });
   it('an older task says its status itself, and takes no further message', async () => {
     const cloud = service(); const { id } = await cloud.request({ action: 'cloud-add', link: TASK, directory: root });

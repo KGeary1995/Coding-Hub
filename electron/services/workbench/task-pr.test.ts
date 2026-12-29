@@ -65,6 +65,22 @@ describe('a repository whose main branch is not the one Git recorded here', () =
     expect(remoteBranch(remote, branch)).toBeNull(); expect(git(work, 'branch', '--show-current')).toBe('main'); expect(opened).toEqual([]);
     expect(task().notes).toContain('Trace: No pull request: there are no changes in this project to send. Move the task to Ready for review again once there are.');
   });
+  /** Renamed on GitHub, where someone has committed since; nothing of it was fetched here. */
+  const movedOn = (remote: string) => { git(remote, 'branch', '-m', 'main', 'trunk'); point(remote, 'trunk'); const other = folder(); git(other, 'clone', remote, '.'); fs.writeFileSync(path.join(other, 'theirs.ts'), 't\n'); git(other, 'add', '.'); git(other, 'commit', '-m', 'Theirs'); git(other, 'push', 'origin', 'trunk'); };
+  it('renamed and gone on since, and nothing to send: no empty branch is pushed', async () => {
+    const { work, remote, service, opened, task, id } = await setup(); movedOn(remote); await service.ready(id);
+    expect(remoteBranch(remote, branch)).toBeNull(); expect(git(work, 'branch', '--show-current')).toBe('main'); expect(opened).toEqual([]); expect(task().notes).toContain('there are no changes in this project to send.');
+  });
+  it('renamed and gone on since: what the agent committed itself is sent, and named in the pull request', async () => {
+    const { work, remote, service, opened, task, id } = await setup(); movedOn(remote); fs.writeFileSync(path.join(work, 'switch.ts'), 'x\n'); git(work, 'add', '.'); git(work, 'commit', '-m', 'Switch'); await service.ready(id);
+    expect(opened, task().notes).toHaveLength(1); expect(opened[0]).toMatchObject({ base: 'trunk', head: branch }); expect(opened[0].body).toContain('## Files changed\n- `switch.ts`\n\n');
+  });
+  it('a main branch that cannot be compared with, and no changed files: nothing is pushed, and the note says why', async () => {
+    const { work, remote, service, opened, task, id } = await setup(); movedOn(remote); git(work, 'update-ref', '-d', 'refs/remotes/origin/main');
+    // GitHub names its main branch but does not give it: its commit's file is gone.
+    const sha = git(remote, 'rev-parse', 'trunk'); for (const name of fs.readdirSync(path.join(remote, 'objects', 'pack'))) if (name.startsWith('pack-')) fs.rmSync(path.join(remote, 'objects', 'pack', name), { force: true }); fs.rmSync(path.join(remote, 'objects', sha.slice(0, 2), sha.slice(2)), { force: true });
+    await service.ready(id); expect(remoteBranch(remote, branch)).toBeNull(); expect(git(work, 'branch', '--show-current')).toBe('main'); expect(opened).toEqual([]); expect(task().notes).toContain('Trace could not compare this project with trunk on GitHub');
+  });
   it('GitHub does not answer: the recorded one is used, and the push says what is wrong', async () => {
     const { work, remote, service, opened, task, id } = await setup(); fs.writeFileSync(path.join(work, 'switch.ts'), 'x\n'); fs.renameSync(remote, `${remote}-away`); roots.push(`${remote}-away`);
     await service.ready(id);

@@ -92,7 +92,7 @@ export function PhoneAccessCard() {
     {status.error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{status.error}</span></p>}
     {status.enabled && <>
       {/* Before the steps: on another network they set Trace up there, where the paired phone is not. */}
-      {unreachable && <p role="alert" className="ui-banner warning"><CircleAlert aria-hidden="true" /><span>{unreachableWords(unreachable).title}. {unreachableWords(unreachable).text}{unreachable.kind === 'network' && ' To use Trace on this network from now on instead, set it up here and open it once from a phone on this network.'}</span></p>}
+      {unreachable && <p role="alert" className="ui-banner warning"><CircleAlert aria-hidden="true" /><span>{unreachableWords(unreachable).title}. {unreachableWords(unreachable).text}{unreachable.kind === 'network' && ' To use Trace on this network from now on instead, set it up here and pair your phone again on this network.'}</span></p>}
       {!settled && <ol className="phone-steps">
         <li className={tailscale.installed && tailscale.running ? 'done' : ''}><strong>Tailscale on this computer and your phone.</strong>{' '}
           {!tailscale.installed ? 'Install Tailscale from tailscale.com/download on both, and sign in with the same account.' : !tailscale.running ? (tailscale.error ?? 'Open Tailscale and sign in.') : <>Connected as <code>{tailscale.host}</code>. Install Tailscale on your phone with the same account.</>}</li>

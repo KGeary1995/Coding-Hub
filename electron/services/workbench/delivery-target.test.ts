@@ -56,6 +56,11 @@ describe('Ship from a fork', () => {
     expect(await service.execute(request)).toBeNull(); expect(asked[0]).toContain('Me:fix → trunk in Source/App');
     git(cwd, 'config', 'remote.origin.gh-resolved', 'base'); await expect(service.execute(request)).rejects.toMatchObject({ code: 'DELIVERY_STALE' });
   });
+  it('offers no branch the source no longer has, though the fork still names it as its own main branch', async () => {
+    const cwd = project(fork, { 'origin/fix': 'fix', 'origin/master': 'main', 'upstream/master': 'main' }); for (const remote of ['origin', 'upstream']) git(cwd, 'remote', 'set-head', remote, 'master'); const service = new Delivery(async () => false, () => {}); expect((await service.inspect(cwd)).defaultBranch).toBe('master');
+    // Renamed at the source, and pruned here. A main or master of this folder's own proves nothing either.
+    git(cwd, 'update-ref', '-d', 'refs/remotes/upstream/master'); expect((await service.inspect(cwd)).defaultBranch).not.toBe('master');
+  });
   // A script stands in for gh; Windows would need a program.
   it.skipIf(process.platform === 'win32')('tells gh the repository and whose branch it is', async () => {
     const bin = folder(); const said = path.join(bin, 'said.txt'); fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' "$@" > '${said}'\necho https://github.com/Source/App/pull/7\n`, { mode: 0o755 });

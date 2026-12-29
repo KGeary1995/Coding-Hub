@@ -56,6 +56,7 @@ export const BUILT_IN_PRICES: readonly PriceRate[] = [
  * One change a model.
  */
 const EARLIER: readonly { until: string; rate: PriceRate }[] = [
+  { until: '2026-12-01', rate: gemini4('gemini-4-argon', 2, 10, 0.1) }, { until: '2026-12-01', rate: gemini4('gemini-4-carbon', 2, 10, 0.1) }, { until: '2026-12-01', rate: openai('gpt-5.6-sol', 4, 0.4, 20) },
   { until: '2027-01-01', rate: gemini('gemini-3.8-flash', 0.75, 3.75, 0.075) }, { until: '2027-01-01', rate: gemini('gemini-3.6-flash', 0.75, 3.75, 0.075) },
 ];
 const today = () => new Date().toISOString().slice(0, 10);

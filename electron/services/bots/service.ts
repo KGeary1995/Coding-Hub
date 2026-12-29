@@ -1763,6 +1763,8 @@ export class BotService {
   private canReview(bot: Bot) {
     return bot.permissions === 'edits' && bot.routineLevel === 'edits' && (bot.engine.engine === 'claude' || bot.engine.engine === 'codex');
   }
+  /** Both work in the main checkout, at the level a check needs: the lead reads that folder only. */
+  private reviewsFor(lead: Bot, member: Bot, directory: string) { return [lead, member].every((bot) => this.canReview(bot) && bot.folder.kind === 'project' && bot.folder.directory === directory); }
   /** Only a person's Team room job handed over by this exact lead. Direct chats, inbox files and panels stay manual. */
   private reviewContext(sessionId: string): ReviewContext | undefined {
     const entry = [...this.active].find(([, turn]) => turn.where === 'chat' && turn.sessionId === sessionId);
@@ -1772,8 +1774,7 @@ export class BotService {
     if (!team || team.paused || team.lead !== room.from.botId || team.fileReviewer !== team.lead || team.lead === entry[0]) return;
     const data = this.store.data(); if (data.pausedAll) return;
     const lead = data.bots.find((bot) => bot.id === team.lead); const member = data.bots.find((bot) => bot.id === entry[0]);
-    if (!lead || !member || member.chatSessionId !== sessionId || [lead, member].some((bot) => bot.paused || this.atTable(bot) ||
-        !this.canReview(bot) || bot.folder.kind !== 'project' || bot.folder.directory !== team.directory)) return;
+    if (!lead || !member || member.chatSessionId !== sessionId || !this.reviewsFor(lead, member, team.directory) || [lead, member].some((bot) => bot.paused || this.atTable(bot))) return;
     return { lead, member, profile: this.profileOf(lead), directory: team.directory, teamId: team.id, ask: room.ask, job: room.from.note, turn: entry[1].runId, projectChecks: team.projectChecks };
   }
   /** Whether a bot's chat leads or sits at a Round Table now (false when the host cannot say, or the chat does not run). */
@@ -2222,8 +2223,9 @@ export class BotService {
     // A job another bot handed it: its own head, the receiver's instruction for jobs, then the job (docs/bots.md, section 16).
     // A Team room request (section 23): its own head, with no user text in it.
     const head = item.room ? roomHead(item.id) : item.handoff ? handoffHead(item.handoff.fromName, item.handoff.chain, item.handoff.step) : routineHead(routine.name, item.fired);
-    const reviewTeam = item.room?.from && !item.room.inbox && !item.room.panel && this.canReview(bot)
-      ? this.teams.data().teams.find(team => team.id === item.room!.teamId && team.lead === item.room!.from!.botId && team.fileReviewer === team.lead) : undefined;
+    // Offered only where reviewContext takes the request: elsewhere its words would be kept as the bot's answer.
+    const reviewLead = item.room?.from && !item.room.inbox && !item.room.panel ? this.store.bots().find((one) => one.id === item.room!.from!.botId) : undefined;
+    const reviewTeam = reviewLead && this.teams.data().teams.find(team => team.id === item.room!.teamId && team.lead === reviewLead.id && team.fileReviewer === team.lead && this.reviewsFor(reviewLead, bot, team.directory));
     const message = item.room ? this.roomMessage(bot, item.room, head, preamble, chain) + (reviewTeam?.projectChecks ? '\n\n' + checkInstruction : '')
       : item.handoff ? handoffMessage(head, routine.instruction, item.details ?? '', item.handoff.fromName, Boolean(item.untrusted), preamble, this.closing(bot, routine, chain.step))
       : routineMessage(asked(routine, item.extra), item.fired, item.details, preamble, this.closing(bot, routine));

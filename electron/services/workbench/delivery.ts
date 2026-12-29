@@ -120,7 +120,7 @@ export class Delivery {
  private async defaultBranch(root: string, safe: string[], remotes: string[], preferred?: string): Promise<string | undefined> {
   const gone = new Set<string>();
   for (const remote of [...new Set([preferred, 'origin', ...remotes].filter((name): name is string => Boolean(name) && remotes.includes(name!)))]) {
-   try { const ref = (await this.command(root, 'git', [...safe, 'symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`])).toString().trim(); if (ref.startsWith(`${remote}/`)) { const name = ref.slice(remote.length + 1); if (await this.command(root, 'git', [...safe, 'rev-parse', '--verify', '--quiet', `refs/remotes/${ref}`]).then(() => true, () => false)) return name; gone.add(name); } } catch { /* This remote has no recorded default. */ }
+   try { const ref = (await this.command(root, 'git', [...safe, 'symbolic-ref', '--quiet', '--short', `refs/remotes/${remote}/HEAD`])).toString().trim(); if (ref.startsWith(`${remote}/`)) { const name = ref.slice(remote.length + 1); /* A fork's own main branch may still have the name the source has dropped. */ if (!gone.has(name) && await this.command(root, 'git', [...safe, 'rev-parse', '--verify', '--quiet', `refs/remotes/${ref}`]).then(() => true, () => false)) return name; gone.add(name); } } catch { /* This remote has no recorded default. */ }
   }
   for (const name of ['main', 'master'].filter((item) => !gone.has(item))) { try { await this.command(root, 'git', [...safe, 'rev-parse', '--verify', '--quiet', `refs/heads/${name}`]); return name; } catch { /* No such branch. */ } }
   return undefined;

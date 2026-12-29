@@ -21,8 +21,17 @@ describe('whether paired devices reach this computer', () => {
   it('is not taken in by another account that passes the address on as well, until a paired device comes from there', () => {
     const { look, reach, changed } = watch(); look(state({})); const both = state({ host: 'desk.work.ts.net' }); expect(look(both, 3)).toEqual({ kind: 'network', phones: true }); expect(watch().look(both, 3)).toMatchObject({ kind: 'network' });
     // This computer itself, a stray header or none says nothing.
-    for (const host of ['127.0.0.1:47821', undefined, 'not a host', '']) reach.heard(host); expect(reach.problem).not.toBeNull();
-    reach.heard('desk.work.ts.net'); expect(reach.problem).toBeNull(); expect(changed).toHaveBeenLastCalledWith(null); expect(look(both, 5)).toBeNull(); expect(watch().look(both, 5)).toBeNull(); expect(look(state({}), 3)).toMatchObject({ kind: 'network' });
+    for (const host of ['127.0.0.1:47821', undefined, 'not a host', '']) reach.heard(host, phone, [phone]); expect(reach.problem).not.toBeNull();
+    reach.heard('desk.work.ts.net', phone, [phone]); expect(reach.problem).toBeNull(); expect(changed).toHaveBeenLastCalledWith(null); expect(look(both, 5)).toBeNull(); expect(watch().look(both, 5)).toBeNull(); expect(look(state({}), 3)).toMatchObject({ kind: 'network' });
+  });
+  it('takes a linked computer’s word only while no phone is paired: it follows to another network by itself, a phone does not', () => {
+    const computer = { ...phone, kind: 'computer' as const }; const both = state({ host: 'desk.work.ts.net' }); const { look, reach } = watch(); look(state({}), 1, [phone, computer]);
+    reach.heard('desk.work.ts.net', computer, [phone, computer]); expect(look(both, 3, [phone, computer])).toEqual({ kind: 'network', phones: true });
+    // Its next request does not take the word away, and back on the phone's network nothing is said.
+    reach.heard('desk.work.ts.net', computer, [phone, computer]); expect(reach.problem).not.toBeNull(); expect(look(state({}), 5, [phone, computer])).toBeNull();
+    reach.heard('desk.work.ts.net', computer, [computer]); expect(look(both, 5, [computer])).toBeNull();
+    // A phone paired before devices had a kind is a phone.
+    reach.heard('desk.home.ts.net', { ...phone, kind: undefined }, [computer]); expect(look(both, 3, [phone, computer])).toMatchObject({ kind: 'network' });
   });
   it('tells Tailscale turned off from an address it no longer passes on', () => {
     const { look } = watch(); look(state({})); expect(look(state({ running: false, serving: false }), 3)).toEqual({ kind: 'off', phones: true }); expect(look(state({ serving: false }))).toEqual({ kind: 'address', phones: true });

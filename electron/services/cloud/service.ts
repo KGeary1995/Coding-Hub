@@ -36,12 +36,16 @@ const saved = z.object({ sessions: z.array(z.object({
   model: z.string().optional(), effort: z.string().optional(), asked: z.object({ model: z.string().optional(), effort: z.string().optional() }).optional(), level: z.enum(['plan', 'edits', 'auto']).optional(),
   environment: z.string().optional(), diff: z.string().optional(), diffCut: z.boolean().optional() })).max(200) });
 
+/** A session as the person is asked about it, before anything leaves this computer. */
+export interface CloudStart { engine: CloudEngine; task: string; directory: string; environment?: string; profileId?: string }
 export interface CloudDependencies {
   root: string;
   /** The CLI as found for this account, and the environment it runs in. */
   engine: (engine: CloudEngine, profileId?: string) => Promise<{ found: DiscoveredEngine; env: Record<string, string> }>;
   terminal: (file: string, args: string[], options: IPtyForkOptions) => IPty;
   open: (url: string) => Promise<unknown>;
+  /** The person's yes, in a window of the system's: the task leaves this computer, and Claude may take the project with it. */
+  confirm: (start: CloudStart) => Promise<boolean>;
   spawn?: typeof spawnChatProcess; stop?: typeof stopProcess; folder?: string; timeoutMs?: number; now?: () => Date;
 }
 interface Ran { code: number; out: string; err: string }
@@ -118,12 +122,17 @@ export class CloudSessionService {
     this.keep([...this.list(), { items: [], checkedAt: null, unread: false, ...session, id, url: cloudUrl(session.engine, session.remote), createdAt: this.now() }]); return id;
   }
 
+  private async agreed(start: CloudStart) {
+    const yes = await this.host.confirm(start); if (this.closing) throw new HubError('HOST_CLOSING', 'Trace is closing.');
+    if (!yes) throw new HubError('START_CANCELLED', 'The cloud session was cancelled. Nothing was sent.');
+  }
   private async startClaude(request: { task: string; model?: string; effort?: string; level: 'plan' | 'edits' | 'auto'; directory: string; profileId?: string }): Promise<string> {
     this.room(); const cwd = directory(request.directory); const cli = await this.found('claude', request.profileId);
     const mode = { plan: 'plan', edits: 'acceptEdits', auto: 'auto' }[request.level];
     // The task is one argument, joined with `=`: one that starts with a dash is still the task, and one that is an ID or a link starts nothing.
     if (readCloudLink(request.task)) throw new HubError('CLOUD_LINK', 'That is a session you already have. Use “Add a session you already started”.');
     const args = [...cli.args, ...(request.model ? ['--model', request.model] : []), ...(request.effort ? ['--effort', request.effort] : []), '--permission-mode', mode, `--cloud=${request.task}`];
+    await this.agreed({ engine: 'claude', task: request.task, directory: cwd, ...(request.profileId ? { profileId: request.profileId } : {}) });
     const shown = await this.inTerminal(cli.file, args, { cwd, env: cli.env });
     const made = /Created cloud session: ([^\r\n]*)/.exec(shown); const remote = /session_[A-Za-z0-9]{8,80}/.exec(made ? shown.slice(made.index) : '')?.[0];
     if (!remote) throw new HubError('CLOUD_START', `Claude Code did not start the session. ${why(shown) || 'It gave no reason.'}`);
@@ -132,6 +141,7 @@ export class CloudSessionService {
   }
   private async startCodex(request: { task: string; environment: string; directory: string; profileId?: string }): Promise<string> {
     this.room(); const cwd = directory(request.directory);
+    await this.found('codex', request.profileId); await this.agreed({ engine: 'codex', task: request.task, environment: request.environment, directory: cwd, ...(request.profileId ? { profileId: request.profileId } : {}) });
     // `-`: the task comes by standard input, where no other program on the computer sees it.
     const ran = await this.run('codex', request.profileId, ['cloud', 'exec', '--env', request.environment, '-'], { stdin: request.task, cwd });
     const remote = /task_[A-Za-z0-9_]{4,120}/.exec(ran.out)?.[0];
@@ -215,7 +225,12 @@ export class CloudSessionService {
     // An older task is not in the list: its own status line says it ("[READY] Title").
     if (!task) { const own = await this.run('codex', session.profileId, ['cloud', 'status', session.remote]); const line = /^\[(\w+)\] ?(.*)$/m.exec(stripVTControlCharacters(own.out)); if (!line) throw new HubError('CLOUD_READ', `Codex could not read the task. ${why(own.err || own.out || listed.err)}`.trim()); status = line[1].toLowerCase(); }
     const state = status === 'ready' || status === 'applied' ? 'done' : status === 'error' ? 'failed' : 'working'; let patch: Partial<CloudSession> = {};
-    if (state === 'done') { const ran = await this.run('codex', session.profileId, ['cloud', 'diff', session.remote]); patch = ran.code === 0 ? { diff: ran.out.slice(0, DIFF_LIMIT), diffCut: ran.out.length > DIFF_LIMIT } : { diff: undefined, diffCut: false }; }
+    if (state === 'done') {
+      const ran = await this.run('codex', session.profileId, ['cloud', 'diff', session.remote]);
+      // Codex fails the same way for a task without changes, and says so. Any other failure is no answer: what was read before stays, and it is read again.
+      if (ran.code !== 0 && !/no diff available/i.test(ran.err + ran.out)) throw new HubError('CLOUD_READ', `Codex finished the task, but could not give its changes. ${why(ran.err || ran.out)}`.trim());
+      patch = ran.code === 0 ? { diff: ran.out.slice(0, DIFF_LIMIT), diffCut: ran.out.length > DIFF_LIMIT } : { diff: undefined, diffCut: false };
+    }
     this.put(session.id, { state, checkedAt: this.now(), unread: session.unread || (state !== 'working' && session.state === 'working'), ...(session.title === 'Codex task' && task?.title ? { title: task.title.slice(0, 100) } : {}), ...(!session.environment && task?.environment_label ? { environment: task.environment_label } : {}), ...patch });
   }
   private async apply(session: CloudSession): Promise<string> {

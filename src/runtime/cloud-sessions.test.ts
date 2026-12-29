@@ -19,7 +19,7 @@ const projectTools = vi.fn(async (request: { action: string }) => ({ ok: true, v
 beforeEach(() => {
   vi.clearAllMocks(); vi.useFakeTimers(); vi.stubGlobal('window', { codingHub: { projectTools } }); chatDrafts.clear();
   useWorkspaceStore.setState({ persistenceReady: true, rootDirectory: '/alpha', sessions: [], tiles: [], focusedSessionId: null, activeView: 'workspace' }); useSidebar.setState({ grid: false, finished: [], project: null, cloud: null });
-  useNewChannel.setState({ text: 'Look at the tests', images: [], choice: DEFAULT_CHOICE, step: '', error: '', settingUp: null, tree: null, cloud: true }); useCloudChoice.setState(CLOUD_DEFAULT);
+  useNewChannel.setState({ text: 'Look at the tests', images: [], choice: DEFAULT_CHOICE, step: '', error: '', settingUp: null, tree: null, bare: null, cloud: true }); useCloudChoice.setState(CLOUD_DEFAULT);
   useCloudStore.setState({ here: [], sessions: [one()], loaded: true, busy: {}, errors: {}, said: {}, drafts: {}, notes: {} }); bench.workbenchAsk.mockResolvedValue(answers(one()));
   host.startSession.mockImplementation(async (id: string) => run(id, { status: 'running' })); host.removeChannel.mockImplementation((id: string) => useWorkspaceStore.setState((state) => ({ sessions: state.sessions.filter((session) => session.id !== id) })));
 });
@@ -73,10 +73,14 @@ describe('Continue on this computer', () => {
   it('opens a chat in its own copy, with the session’s model, effort and access, without the shared rules first', async () => {
     expect(await continueHere(one({ model: 'opus', effort: 'high', level: 'plan', profileId: undefined }))).toBe(true); const [session] = useWorkspaceStore.getState().sessions;
     expect(host.startSession).toHaveBeenCalledWith(session.id, { teleport: 'session_0123456789' }); expect(useCloudStore.getState().here).toEqual([session.id]); expect(session).toMatchObject({ title: 'Failing tests', binding: { mode: 'independent', cwd: '/copies/t1' }, config: { engine: 'claude', chat: true, model: 'opus', effort: 'high', permissions: 'ask' } });
-    expect(trees.setUpWorktree).not.toHaveBeenCalled(); expect(stageNow()).toEqual({ kind: 'channel', id: session.id }); expect(useNewChannel.getState()).toMatchObject({ step: '', tree: null, text: 'Look at the tests' });
+    expect(trees.setUpWorktree).not.toHaveBeenCalled(); expect(stageNow()).toEqual({ kind: 'channel', id: session.id }); expect(useNewChannel.getState()).toMatchObject({ step: '', bare: null, text: 'Look at the tests' });
+  });
+  it('never takes the copy a failed start left with the shared rules in it, and leaves that one for the next start', async () => {
+    const ruled = { id: 't0', directory: '/copies/t0', repository: '/alpha' } as never; useNewChannel.setState({ tree: ruled });
+    expect(await continueHere(one())).toBe(true); expect(useWorkspaceStore.getState().sessions[0].binding).toEqual({ mode: 'independent', cwd: '/copies/t1' }); expect(useNewChannel.getState()).toMatchObject({ tree: ruled, bare: null });
   });
   it('says why it could not, and keeps the copy for the next try', async () => {
-    host.startSession.mockImplementation(async (id: string) => run(id, { status: 'exited', error: 'Sign in first.' })); expect(await continueHere(one())).toBe(false); expect(useCloudStore.getState().errors.c1).toBe('Sign in first.'); expect(useWorkspaceStore.getState().sessions).toEqual([]); expect(useNewChannel.getState()).toMatchObject({ step: '', tree: { id: 't1' } });
+    host.startSession.mockImplementation(async (id: string) => run(id, { status: 'exited', error: 'Sign in first.' })); expect(await continueHere(one())).toBe(false); expect(useCloudStore.getState().errors.c1).toBe('Sign in first.'); expect(useWorkspaceStore.getState().sessions).toEqual([]); expect(useNewChannel.getState()).toMatchObject({ step: '', bare: { id: 't1' } });
   });
 });
 

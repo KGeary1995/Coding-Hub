@@ -2996,7 +2996,7 @@ After enabling file review, select **Let the lead review read-only Git checks** 
 the project. File review alone leaves this off. Disabling file review or changing the lead clears both choices.
 The lead keeps its own assigned responsibilities, including PR coordination, while teammates report blockers.
 
-A specialist on an eligible delegated job can request one check by replying with exactly one of these lines.
+A specialist on an eligible delegated job, working in the main checkout as the lead does (never in a copy), can request one check by replying with exactly one of these lines.
 
 | Reply | What Trace returns |
 | --- | --- |

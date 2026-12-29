@@ -144,7 +144,9 @@ export class TaskPullRequests {
       const left = [...(outside.length ? [`${outside.length === 1 ? '1 file' : `${outside.length} files`} outside the task's files (${some(outside)})`] : []), ...(secrets.length ? [`new files that may hold secrets (${some(secrets)})`] : [])];
       const leftOut = left.length ? ` Left out of the commit: ${left.join('; ')}.` : '';
       const { base, tip } = await this.defaultBranch(root, remote!);
-      const ahead = await this.git(root, ['rev-list', '--count', `${tip}..HEAD`]).then(Number, () => status.head ? 1 : 0);
+      // Null: nothing to compare with. A commit here then proves nothing: taken for work to send, it pushed an empty branch.
+      const ahead = !status.head ? 0 : tip ? await this.git(root, ['rev-list', '--count', `${tip}..HEAD`]).then(Number, () => null) : null;
+      if (!changes.length && ahead === null) throw new Refusal(`No pull request: no changed files, and Trace could not compare this project with ${base} on GitHub to see whether its commits are there already.${leftOut} Run git fetch in the project. ${AGAIN}`);
       if (!changes.length && !ahead) throw new Refusal(`No pull request: there are no changes ${all.length ? 'in this task\'s files' : 'in this project'} to send.${leftOut} Move the task to Ready for review again once there are.`);
       // What is committed must be what the checks passed (`tested`): its files are read now, then the folder as the checks
       // saw it (a change in between shows there), and the same files again once committed.
@@ -182,7 +184,7 @@ export class TaskPullRequests {
           if (add.length) await this.git(root, ['add', `--pathspec-from-file=${list('add', add)}`, '--pathspec-file-nul']);
           // Added, they can hold just what the last commit does (a try stopped after a hook changed its commit): nothing to commit, that commit is sent.
           if (await differs(true)) await this.git(root, ['commit', '--only', `--pathspec-from-file=${list('commit', paths)}`, '--pathspec-file-nul', '-m', task.title, '-m', `Task: ${task.title}${task.details ? `\n\n${task.details}` : ''}`], 120000).catch((error) => { throw new Refusal(`No pull request: Git could not commit the changes on branch ${branch}. ${error instanceof HubError ? error.message : ''}`); });
-          else if (!ahead) throw new Refusal(`No pull request: there are no changes in this task's files to send. Move the task to Ready for review again once there are.`);
+          else if (ahead === 0) throw new Refusal(`No pull request: there are no changes in this task's files to send. Move the task to Ready for review again once there are.`);
         } finally { await fs.promises.rm(folder, { recursive: true, force: true }).catch(() => {}); }
         // From here on this commit, by its id: another program may commit on the branch before it is pushed.
         send = await this.git(root, ['rev-parse', '--verify', '--quiet', 'HEAD']).catch(() => '');
@@ -200,7 +202,7 @@ export class TaskPullRequests {
       // Never forced: a push GitHub refuses stops here, with what it said. The commit's id, not HEAD, which may have moved on.
       await this.git(root, ['push', '--', remote!, `${send}:refs/heads/${branch}`], 120000).catch((error) => { throw new Refusal(`No pull request: GitHub did not accept the push of branch ${branch}. Your changes are committed on it here. ${error instanceof HubError ? error.message : ''}`); });
       if (task.pullRequest) return { note: `Sent the new changes to its pull request on branch ${branch}.${leftOut}` };
-      const files = await this.git(root, ['diff', '--name-only', `${tip}...${send}`]).then((text) => text.split(/\r?\n/).filter(Boolean), () => changes);
+      const files = !tip ? changes : await this.git(root, ['diff', '--name-only', `${tip}...${send}`]).then((text) => text.split(/\r?\n/).filter(Boolean), () => changes);
       // In the repository it was pushed to, said outright: gh would send it to a remote named upstream, someone else's when this one is a fork.
       const output = await (this.deps.openPullRequest ?? createPullRequest)(root, { ...(pushRepo ? { repository: pushRepo } : {}), head: branch, base, title: task.title, body: this.body(task, files, checks), draft: false });
       const url = pullRequestUrl(output);
@@ -211,16 +213,18 @@ export class TaskPullRequests {
   /**
    * GitHub's main branch and the commit to compare with. Asked of GitHub first: Git never updates its own record (origin/HEAD)
    * when the main branch is renamed or changed there, and the pull request would go to the old one. The record is for when
-   * GitHub does not answer. The commit is GitHub's when this copy has it, else the branch as last fetched.
+   * GitHub does not answer. The commit is GitHub's when this copy has it, else the branch as last fetched; one never
+   * fetched here (renamed, and gone on since) is fetched now, and null when that fails.
    */
-  private async defaultBranch(root: string, remote: string): Promise<{ base: string; tip: string }> {
+  private async defaultBranch(root: string, remote: string): Promise<{ base: string; tip: string | null }> {
     const heard = await this.git(root, ['ls-remote', '--symref', '--', remote, 'HEAD'], 30000).catch(() => '');
     const asked = heard.match(/^ref: refs\/heads\/(\S+)\s+HEAD/m)?.[1]; const sha = heard.match(/^([a-f0-9]{40,64})\s+HEAD/m)?.[1];
     const known = asked ? '' : await this.git(root, ['symbolic-ref', '--short', `refs/remotes/${remote}/HEAD`]).catch(() => '');
     const base = asked ?? (known.startsWith(`${remote}/`) ? known.slice(remote.length + 1) : '');
     if (!base) throw new Refusal(`No pull request: Trace could not tell which branch is this project's main branch on GitHub. Check that GitHub can be reached. ${AGAIN}`);
-    const here = asked && sha ? await this.git(root, ['cat-file', '-e', `${sha}^{commit}`]).then(() => true, () => false) : false;
-    return { base, tip: here ? sha! : `refs/remotes/${remote}/${base}` };
+    const has = (commit: string) => this.git(root, ['cat-file', '-e', `${commit}^{commit}`]).then(() => true, () => false); const fetched = `refs/remotes/${remote}/${base}`;
+    const tip = async () => asked && sha && await has(sha) ? sha : await has(fetched) ? fetched : null; const now = await tip(); if (now || !asked) return { base, tip: now };
+    await this.git(root, ['fetch', '--no-tags', '--no-recurse-submodules', '--', remote, `refs/heads/${base}`], 120000).catch(() => {}); return { base, tip: await tip() };
   }
   private async exists(root: string, remote: string, branch: string) {
     for (const ref of [`refs/heads/${branch}`, `refs/remotes/${remote}/${branch}`]) if (await this.git(root, ['rev-parse', '--verify', '--quiet', ref]).then(() => true, () => false)) return true;

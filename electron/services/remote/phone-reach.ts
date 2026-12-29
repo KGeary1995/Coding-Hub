@@ -17,12 +17,16 @@ const CHECKS = 3; const APART_MS = 30_000;
 export class PhoneReach {
   problem: PhoneUnreachable | null = null; private checks = 0; private counted = 0;
   constructor(private root: string, private changed: (problem: PhoneUnreachable | null) => void) {}
-  /** That network: where a paired device last came from, or, until one has, where Trace's address first worked. */
+  /** That network: where a phone last came from (a linked computer, with no phone paired), or, until one has, where Trace's address first worked. */
   private network: string | null | undefined;
   private get known() { if (this.network === undefined) try { this.network = load(this.root, FILE, schema, { tailnet: null }).tailnet; } catch { this.network = null; } return this.network; }
   private keep(tailnet: string) { this.network = tailnet; try { save(this.root, FILE, { tailnet }); } catch { /* Known until Trace restarts. */ } }
-  /** A paired device's request, by the host it asked for: it reaches this computer there, also after both moved to another network. */
-  heard(host: string | undefined) {
+  /**
+   * A paired device's request, by the host it asked for: it reaches this computer there, also after both moved to another
+   * network. A linked computer's says nothing for a phone: it follows to another network by itself (linked-computers.ts).
+   */
+  heard(host: string | undefined, from: { kind?: RemoteDevice['kind'] }, devices: { kind?: RemoteDevice['kind'] }[]) {
+    if (from.kind === 'computer' && devices.some((device) => device.kind !== 'computer')) return;
     let tailnet: string | null; try { tailnet = tailnetOf(`https://${host}`); } catch { return; }
     if (!tailnet) return; if (tailnet !== this.known) this.keep(tailnet); this.checks = 0; this.tell(null);
   }
