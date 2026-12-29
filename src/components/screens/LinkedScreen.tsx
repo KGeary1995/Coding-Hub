@@ -58,7 +58,7 @@ export function LinkedScreen({ computer, onClose }: { computer: LinkedComputer; 
   const [hasSaved, setHasSaved] = useState(false);
   /** The saved sign-in when it is that Mac's user (not a bare VNC password): the same password unlocks its screen. */
   const savedLogin = useRef<string | null>(null);
-  const [locked, setLocked] = useState<boolean | null>(null); const [unlockPassword, setUnlockPassword] = useState(''); const [unlocking, setUnlocking] = useState(false);
+  const [locked, setLocked] = useState<boolean | null>(null); const lockedNow = useRef(locked); lockedNow.current = locked; const [unlockPassword, setUnlockPassword] = useState(''); const [unlocking, setUnlocking] = useState(false);
   /** The unlock form, opened from the bar when Trace on that Mac cannot say whether it is locked (closed, or older). */
   const [unlockOpen, setUnlockOpen] = useState(false);
   /** Why the computer refused the sign-in, kept for the disconnect that follows; other notes give way to it. */
@@ -169,15 +169,19 @@ export function LinkedScreen({ computer, onClose }: { computer: LinkedComputer; 
     setMessage(''); setStatus('connecting'); client.sendCredentials(named ? { username, password } : { password }); setPassword('');
   };
   const forget = () => void screen({ action: 'screen-forget-credentials', id: computer.id }).then(() => { setHasSaved(false); savedLogin.current = null; }, (error: Error) => setMessage(error.message));
-  /** Wakes the Mac, waits for its password field, types the password there and presses Return; then looks again. */
+  /**
+   * Wakes the Mac, waits for its password field, types the password there and presses Return; then looks again. Shown as
+   * locked, it types only on a new answer that says so; where Trace there never could say, on the person's own word.
+   */
   const unlock = async (password: string) => {
     const client = rfb.current; if (!client || !password || unlocking) return;
     // Keys reach the other computer only while controlling it.
-    setControl(true); client.viewOnly = false; setUnlocking(true); setMessage(''); setUnlockPassword('');
+    setControl(true); client.viewOnly = false; setUnlocking(true); setMessage(''); setUnlockPassword(''); const sure = locked === true;
     const send = (keys: KeyStroke[]) => { for (const key of keys) client.sendKey(key.keysym, key.code, key.down); };
     try {
-      const now = await unlockScreen(password, { send, check: checkLock, open: () => rfb.current === client });
+      const now = await unlockScreen(password, { send, check: checkLock, open: () => rfb.current === client, sure });
       if (rfb.current !== client) return; if (now === null) setUnlockOpen(false);
+      if (now === null && sure && lockedNow.current !== false) setMessage(`Trace could not check whether ${computer.name} is locked. Try again in a moment.`);
       if (now) setMessage(`${computer.name} is still locked. Check the password and try again; if it is right, unlock it there once and reconnect.`);
     } finally { setUnlocking(false); client.focus(); }
   };

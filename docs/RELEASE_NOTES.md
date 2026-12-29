@@ -11,7 +11,7 @@
 
 **The phone's Screen**
 
-- **No password on an old answer.** Unlock asks the Mac whether it is still locked. On a weak signal that answer could come so late that someone had already unlocked the Mac, and the password was typed into whatever was open. After 5 seconds the phone now gives up, types nothing and lets you try again. On the phone and in the computer's own viewer, an old answer also no longer counts once a newer one says the Mac is unlocked, and a question that gets no answer never counts as "locked".
+- **No password on an old answer.** Unlock asks the Mac whether it is still locked. On a weak signal that answer could come so late that someone had already unlocked the Mac, and the password was typed into whatever was open. After 5 seconds the phone now gives up, types nothing and lets you try again. On the phone and in the computer's own viewer, an old answer also no longer counts once a newer one says the Mac is unlocked, and a question that gets no answer never counts as "locked". Only when Trace on the Mac is closed or too old to say does the computer's viewer still type the password on your word, as before.
 - **What Unlock said goes away** once the Mac is unlocked.
 
 Install it on the computer that runs your bots and on the one your phone is paired with.

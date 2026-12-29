@@ -609,6 +609,9 @@ describe('linked computers', () => {
     expect(await mac.screenState(PC)).toEqual({ locked: null });
     (mac as unknown as { fetcher: unknown }).fetcher = async () => { throw new TypeError('fetch failed'); };
     expect(await mac.screenState(PC)).toEqual({ locked: null });
+    // A link that gives no answer in time is one: not "cannot say", on which the viewer's Unlock would type the password.
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort(new DOMException('Too slow', 'TimeoutError')));
+    try { (mac as unknown as { fetcher: unknown }).fetcher = async (_url: URL, init: RequestInit) => { throw init.signal!.reason; }; await expect(mac.screenState(PC)).rejects.toMatchObject({ code: 'LINK_SLOW' }); } finally { timeout.mockRestore(); }
   });
 
   it('says to update the other computer when its Trace cannot add channels yet', async () => {

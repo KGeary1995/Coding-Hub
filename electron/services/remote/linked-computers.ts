@@ -543,11 +543,14 @@ export class LinkedComputers implements RemoteRelay {
     const parsed = UPDATE_ANSWER_SCHEMA.safeParse(body); if (!parsed.success) throw new HubError('LINK_FAILED', `${link.name} sent an answer Trace could not read.`);
     return parsed.data;
   }
-  /** Whether that computer's screen is locked; null when it cannot say (Trace there is closed, or older than this check). */
+  /**
+   * Whether that computer's screen is locked; null when it cannot say (Trace there is closed, or older than this check).
+   * No answer within 5 seconds is an error, not null: a slow link says nothing, so what was known stays, and Unlock types no password on it.
+   */
   async screenState(id: string): Promise<LinkedScreenState> {
-    const link = this.linked(id);
-    try { const body = await (await this.request(link, 'api/screen-state', { signal: AbortSignal.timeout(5000) })).json() as { locked?: unknown }; return { locked: typeof body.locked === 'boolean' ? body.locked : null }; }
-    catch (error) { if (error instanceof HubError && error.code === 'LINK_REVOKED') throw error; return { locked: null }; }
+    const link = this.linked(id); const signal = AbortSignal.timeout(5000);
+    try { const body = await (await this.request(link, 'api/screen-state', { signal })).json() as { locked?: unknown }; return { locked: typeof body.locked === 'boolean' ? body.locked : null }; }
+    catch (error) { if (signal.aborted) throw new HubError('LINK_SLOW', `${link.name} did not answer in time.`); if (error instanceof HubError && error.code === 'LINK_REVOKED') throw error; return { locked: null }; }
   }
   /**
    * Text newly copied on that computer while its screen is open here through macOS Screen Sharing, which sends it only to

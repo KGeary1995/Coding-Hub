@@ -20,7 +20,7 @@ function remote() {
   const state = { locked: false, old: false, asked: 0, hold: null };
   const server = http.createServer(async (request, response) => {
     const known = !state.old && request.url === '/api/screen-state' && request.headers.authorization === 'Bearer ' + 'a'.repeat(43);
-    if (known) state.asked++; if (known && state.hold) { const wait = state.hold(response); state.hold = null; await wait; response.writeHead(200, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ locked: true })); return; }
+    if (known) state.asked++; if (known && state.hold) { const hold = state.hold; state.hold = null; await hold(response); response.writeHead(200, { 'Content-Type': 'application/json' }); response.end(JSON.stringify({ locked: true })); return; }
     response.writeHead(known ? 200 : 404, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(known ? { locked: state.locked } : { error: 'Not found.' }));
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, state, url: `http://127.0.0.1:${server.address().port}/` })));
@@ -80,6 +80,12 @@ const until = async (check, what) => { for (let i = 0; i < 200; i++) { if (await
     let answer; let held; other.state.hold = (response) => { held = response; return new Promise((resolve) => { answer = resolve; }); }; vnc.keys.length = 0; await panel.getByLabel('Password for Test-Mac').fill('no');
     await panel.getByRole('button', { name: 'Wake and unlock', exact: true }).click(); await until(() => held, 'the question Unlock asks'); other.state.locked = false; await panel.locator('.linked-screen-unlock').waitFor({ state: 'detached', timeout: 10000 });
     assert.equal(held.destroyed, false, 'Unlock still waits for its own answer'); answer(); await new Promise((resolve) => setTimeout(resolve, 1500)); assert.deepEqual(vnc.keys.filter((key) => key.down).map((key) => key.key), [0xffe1], 'no password on an answer older than one that says unlocked');
+
+    // Unlock's own question gets no answer in time: only the Shift, and it says so. What was shown stays: still locked, not "cannot say".
+    other.state.locked = true; await panel.getByText('Test-Mac is locked').waitFor({ timeout: 10000 }); let release; const forever = new Promise((resolve) => { release = resolve; }); const stall = () => { other.state.hold = () => { stall(); return forever; }; }; stall(); vnc.keys.length = 0;
+    await panel.getByLabel('Password for Test-Mac').fill('no'); await panel.getByRole('button', { name: 'Wake and unlock', exact: true }).click(); await panel.getByText('could not check whether Test-Mac is locked').waitFor({ timeout: 15000 }); other.state.hold = null; release();
+    assert.deepEqual(vnc.keys.filter((key) => key.down).map((key) => key.key), [0xffe1], 'no password without an answer'); assert.equal(await panel.getByText('Test-Mac is locked', { exact: true }).isVisible(), true, 'still shown as locked'); assert.equal(await panel.getByRole('button', { name: 'Unlock', exact: true }).count(), 0);
+    other.state.locked = false; await panel.locator('.linked-screen-unlock').waitFor({ state: 'detached', timeout: 10000 });
 
     // Unknown (Trace there too old to say): Unlock in the bar opens the same form, and it closes once the keys are sent.
     other.state.old = true;
