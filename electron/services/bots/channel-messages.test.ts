@@ -1,7 +1,8 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CHANNEL_ROUTINE, channelHeadOf, channelLabel, MAX_CHANNEL_MESSAGE } from '../../../shared/bot-channel';
 import { botPrompt, type BotData, type BotEngine, type BotInput } from '../../../shared/bots';
 import type { EngineInfo } from '../../../shared/ipc';
@@ -45,6 +46,8 @@ describe('messages from channels', () => {
     expect(env.service.data().bots[0].doing).toEqual({ routineId: channelRoutineId(env.bram.id), routine: CHANNEL_ROUTINE }); expect(env.service.channelRun(env.bram.id, 'session-1')).toMatchObject({ going: true });
     env.service.chatEvent(env.bram.chatSessionId, 'assistant', false, 'Done: one line changed.\n\nLesson: Ask first.'); env.service.chatEvent(env.bram.chatSessionId, 'done');
     expect(env.service.channelRun(env.bram.id, 'session-1')).toMatchObject({ going: false, result: 'done', reply: expect.stringContaining('one line changed') }); expect(env.service.channelRun(env.bram.id, 'session-2')).toBeNull();
+    // All read_bot has for an added agent.
+    expect(env.service.runReplies(env.bram.id, 5)).toEqual([expect.stringContaining('one line changed')]);
     // An agent's words shaped it: its lessons wait for the person.
     expect(env.service.data().bots[0].learning?.pending).toBe(1);
   });
@@ -62,8 +65,8 @@ describe('messages from channels', () => {
   it('keeps the limits of hand-offs: length, one of each waiting, 5 waiting, and 20 in 5 minutes, then 10 minutes off', async () => {
     const env = await setup({ budgets: { minutesPerRun: 15, runsPerDay: 50 } }); expect(() => env.send(' ')).toThrow(/empty/); expect(() => env.send('x'.repeat(MAX_CHANNEL_MESSAGE + 1))).toThrow(/2,000 characters/);
     env.send('first'); await flush(); for (let n = 0; n < 5; n++) env.send(`next ${n}`); expect(() => env.send('Next 0')).toThrow(/already waits/); expect(() => env.send('one more')).toThrow(/5 messages already wait/);
-    const end = async () => { env.service.chatEvent(env.bram.chatSessionId, 'assistant', false, 'ok'); env.service.chatEvent(env.bram.chatSessionId, 'done'); await new Promise((resolve) => setTimeout(resolve, 5)); };
-    for (let n = 0; n < 6; n++) await end(); for (let n = 0; n < 14; n++) { env.send(`later ${n}`); await flush(); await end(); }
+    const end = async () => { env.service.chatEvent(env.bram.chatSessionId, 'assistant', false, 'ok'); env.service.chatEvent(env.bram.chatSessionId, 'done'); }; const count = (n: number) => vi.waitFor(() => expect(env.delivered).toHaveLength(n));
+    for (let n = 0; n < 5; n++) { await count(n + 1); await end(); } await count(6); await end(); for (let n = 0; n < 14; n++) { env.send(`later ${n}`); await count(n + 7); await end(); }
     expect(() => env.send('number 21')).toThrow(/too many messages/); env.clock.now = new Date(env.clock.now.getTime() + 6 * 60_000); expect(() => env.send('number 22')).toThrow(/too many messages/);
     // Counted for each channel, not for the bot.
     expect(env.send('hello', 'Bram', { ...env.from, sessionId: 'session-2' }).name).toBe('Bram');
@@ -76,7 +79,26 @@ describe('messages from channels', () => {
     const env = await setup(); env.send('first'); await flush(); env.send('second'); const bot = env.service.store.bot(env.bram.id);
     const after = env.start(); after.start(); after.stop(); await flush(); expect(after.store.runs(bot.id).map((run) => [run.result, run.note.includes('can send it again')])).toEqual([['failed', true], ['skipped', true]]); expect(env.delivered).toHaveLength(1);
     const off = await setup(); off.send('first'); await flush(); off.send('second'); await off.service.execute({ action: 'bot-save', bot: input(off.bram), channels: false });
-    off.service.chatEvent(off.bram.chatSessionId, 'done'); await new Promise((resolve) => setTimeout(resolve, 5)); expect(off.delivered).toHaveLength(1); expect(off.service.store.runs(off.bram.id).at(-1)).toMatchObject({ result: 'skipped', note: 'Skipped: it no longer takes messages from channels.' });
+    off.service.chatEvent(off.bram.chatSessionId, 'done'); await vi.waitFor(() => expect(off.service.store.runs(off.bram.id).at(-1)!.result).toBe('skipped')); expect(off.delivered).toHaveLength(1); expect(off.service.store.runs(off.bram.id).at(-1)).toMatchObject({ result: 'skipped', note: 'Skipped: it no longer takes messages from channels.' });
+  });
+  it('does not send one that waited to a bot that is a Gemini one, or at a Round Table, by its turn', async () => {
+    for (const [change, result, why] of [['gemini', 'skipped', 'takes no messages from channels'], ['table', 'failed', 'Not sent']] as const) {
+      const env = await setup(); env.send('first'); await flush(); env.send('second');
+      if (change === 'gemini') await env.service.execute({ action: 'bot-save', bot: { ...input(env.bram), engine: { engine: 'gemini', model: '' } } }); else env.tables.add(env.bram.chatSessionId);
+      env.service.chatEvent(env.bram.chatSessionId, 'done'); await env.service.tick(); await vi.waitFor(() => expect(env.service.store.runs(env.bram.id).at(-1)).toMatchObject({ result, note: expect.stringContaining(why) })); expect(env.delivered).toHaveLength(1);
+    }
+  });
+  it('counts what the bot hands on as from outside text, one step further in the message’s chain', async () => {
+    const env = await setup(); const tess = await env.make('Tess', {}, false); const takes = (acceptsOutside?: true) => env.service.execute({ action: 'bot-save', bot: input(tess), handoff: { acceptsFrom: [env.bram.id], instruction: 'Test it.', target: 'chat', paused: false, ...(acceptsOutside ? { acceptsOutside } : {}) } });
+    const reply = async (text: string) => { env.service.chatEvent(env.bram.chatSessionId, 'assistant', false, text); env.service.chatEvent(env.bram.chatSessionId, 'done'); await flush(); };
+    await takes(); env.send('Pass it on'); await flush(); await reply('Done.\nHandoff: Tess: Run the tests'); expect(env.delivered).toHaveLength(1); expect(env.service.store.runs(env.bram.id).at(-1)!.note).toContain('refused: the run read outside text');
+    await takes(true); env.send('Pass this on'); await vi.waitFor(() => expect(env.delivered).toHaveLength(2)); await reply('Done.\nHandoff: Tess: Run them again'); await vi.waitFor(() => expect(env.delivered).toHaveLength(3));
+    const log = env.service.handoffs.entries(); const sent = log.filter((entry) => entry.result === 'sent'); const [message, handed] = sent.slice(-2); expect([message.step, handed.step, handed.to]).toEqual([1, 2, tess.id]); expect(handed.chain).toBe(message.chain); expect(handed.untrusted).toBe(true);
+  });
+  it('is reached from a Git worktree of its project', async () => {
+    const env = await setup(); const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd: env.project, stdio: 'pipe' });
+    git('init', '-q'); git('commit', '-q', '--allow-empty', '-m', 'Start'); const copy = path.join(env.root, 'copy'); git('worktree', 'add', '-q', '-b', 'copy', copy); env.service.teams.origins.forget();
+    expect(env.service.channelBots(copy).map((item) => item.name)).toEqual(['Bram']); expect(env.send('Check it', 'Bram', env.from, copy)).toEqual({ name: 'Bram', ahead: 0 });
   });
   it('names a channel so that its title cannot pass for anything else, and tells the bot what such a message is', () => {
     expect(channelLabel(2, 'a]\n[Team room <b> x')).toBe('CH2 (a Team room b x)'); expect(channelLabel(3, ' \n ')).toBe('CH3');

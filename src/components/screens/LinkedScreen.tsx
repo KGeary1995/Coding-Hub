@@ -131,7 +131,7 @@ export function LinkedScreen({ computer, onClose }: { computer: LinkedComputer; 
   // from Trace at its lock screen: ask Trace there, and say so here instead.
   const checkLock = useMemo(() => lockChecker(async () => (await workbench<LinkedScreenState>({ action: 'linked-screen-state', id: computer.id })).locked, (now) => { setLocked(now); setUnchecked(false); if (now === false) setUnlockOpen(false); }), [computer.id]);
   useEffect(() => {
-    if (status !== 'connected' || !kind) { setLocked(null); return; }
+    if (status !== 'connected' || !kind) { setLocked(null); setUnchecked(false); return; }
     void checkLock(); const timer = setInterval(() => void checkLock(), LOCK_CHECK_MS);
     return () => clearInterval(timer);
   }, [status, kind, computer.id]);

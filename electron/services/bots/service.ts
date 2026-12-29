@@ -764,6 +764,8 @@ export class BotService {
     const takes = this.channelTakes(found[0].bot, reading); if (takes !== true) throw new HubError('BOT_TOOLS_REFUSED', `${found[0].name} cannot be ${reading ? 'read' : 'messaged'} from here. ${takes}`);
     return found[0];
   }
+  /** What a bot last answered to its runs, oldest first: all Trace keeps of an added agent's chat. */
+  runReplies(botId: string, count: number): string[] { return this.store.runs(botId).flatMap((run) => run.summary?.trim() ? [run.summary.trim()] : []).slice(-count); }
   /** What a bot is running now, by name. */
   doing(bot: Bot): string | null { return this.doingOf(bot, this.store.runs(bot.id)).doing?.routine ?? null; }
   /** Which channel's session sent each run, until Trace quits: what `channelRun` answers by. */
@@ -2137,8 +2139,9 @@ export class BotService {
     const existing = this.store.runs(item.botId).find((run) => run.id === item.id);
     const next: BotRun = { ...(existing ?? { id: item.id, botId: item.botId, routineId: item.routineId, trigger: item.fired.slice(0, 500), at: item.at.toISOString() }), ...change, note: change.note.slice(0, 1000) };
     // An event's details (the 8,000 characters its message uses) are kept until the run ends, so a quit while it waits or
-    // runs can make it again with them (reconcile); never in its history.
-    if (!LIVE.has(next.result)) { delete next.details; delete next.folderMark; delete next.outside; }
+    // runs can make it again with them (reconcile); never in its history. `outside` stays on one closed as lost, which the
+    // runner may still report (collect).
+    if (!LIVE.has(next.result)) { delete next.details; delete next.folderMark; if (next.note !== RUNNER_LOST_NOTE) delete next.outside; }
     try { this.store.putRun(next); } catch { /* Storage unwritable: nothing more can be kept. */ }
     // Persist starts beyond the 200 display records. Panel reservations are idempotent by run ID.
     if (change.startedAt && (next.trigger === PANEL_TRIGGER || next.routineId !== roomRoutineId(next.botId) || countsToday(item.room))) { try { this.store.countStart(next.botId, next.id, change.startedAt); } catch { /* Counted from its record while that is kept. */ } }

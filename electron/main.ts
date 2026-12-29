@@ -1930,16 +1930,17 @@ else app.whenReady().then(() => {
   /** Bots for agents in channels (docs/bots.md, section 26), and what an agent would send one as the person. */
   const botsReady = () => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return bots; };
   sendAsMe = new SendAsMe({
-    bot: (folder, name) => botsReady().channelBot(folder, name), say: async (botId, text) => { if (botChats?.tiled(botsReady().store.bot(botId).chatSessionId)) throw new HubError('BOT_CHAT_OPEN', 'Its chat is open as a channel. Write to it there.'); return sayToBot(botId, text, []); },
+    bot: (folder, name) => botsReady().channelBot(folder, name), open: (bot) => botChats?.tiled(bot.chatSessionId) ?? false, say: (botId, text) => sayToBot(botId, text, []),
     tell: (sessionId, text) => { void sendToChannel(sessionId, text).catch(() => {}); },
     asked: (title, body, bot) => { desktopAlert({ title, body, target: { view: 'bots', bot } }); void remote?.assistantAlert(title, body).catch(() => {}); },
     changed: () => { sendToRenderer(IPC_CHANNELS.connectorChanged, null); remote?.assistantsChanged(); },
   });
   channelTools.bots = {
+    botChat: (sessionId) => botsReady().store.bots().some((bot) => bot.chatSessionId === sessionId),
     folderOf: (runId) => manager.running().find((run) => run.runId === runId)?.cwd ?? null,
     bots: (folder) => botsReady().channelBots(folder), bot: (folder, name, reading) => botsReady().channelBot(folder, name, reading),
     message: (folder, name, from, text) => { refuseDataWrite(); return botsReady().messageFromChannel(folder, name, from, text); }, run: (botId, sessionId) => botsReady().channelRun(botId, sessionId),
-    replies: (bot, count) => { const source = transcriptSource(bot.chatSessionId); return source ? writtenReplies(source.engine, source.file, count).map((reply) => reply.text) : []; },
+    replies: (bot, count) => { if (bot.engine.engine === 'custom') return botsReady().runReplies(bot.id, count); const source = transcriptSource(bot.chatSessionId); return source ? writtenReplies(source.engine, source.file, count).map((reply) => reply.text) : []; },
     working: (bot) => manager.midTurn(bot.chatSessionId), waiting: (bot) => channelTools.waitingOf(bot.chatSessionId), doing: (bot) => botsReady().doing(bot),
     askAsPerson: (from, bot, folder, text) => { refuseDataWrite(); return sendAsMe!.ask(from, bot, folder, text); }, asking: (sessionId, botId) => sendAsMe!.asking(sessionId, botId),
   };

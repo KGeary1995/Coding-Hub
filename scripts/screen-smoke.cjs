@@ -102,7 +102,10 @@ const until = async (check, what) => { for (let i = 0; i < 200; i++) { if (await
     // Still unknown, and this time no answer comes at all: nothing is typed, and typing anyway is offered. An answer takes the offer back.
     await unlockButton.waitFor(); await new Promise((resolve) => setTimeout(resolve, 2000)); let end; const never = new Promise((resolve) => { end = resolve; }); const quiet = () => { other.state.hold = () => { quiet(); return never; }; }; other.state.old = false; quiet(); vnc.keys.length = 0;
     if (!await panel.getByLabel('Password for Test-Mac').count()) await unlockButton.click(); await panel.getByLabel('Password for Test-Mac').fill('no'); await panel.getByRole('button', { name: 'Wake and unlock', exact: true }).click();
-    await panel.getByRole('button', { name: 'Type it anyway', exact: true }).waitFor({ timeout: 15000 }); assert.deepEqual(vnc.keys.filter((key) => key.down).map((key) => key.key), [0xffe1], 'no password without an answer, unknown before'); other.state.hold = null; end();
+    await panel.getByRole('button', { name: 'Type it anyway', exact: true }).waitFor({ timeout: 15000 }); assert.deepEqual(vnc.keys.filter((key) => key.down).map((key) => key.key), [0xffe1], 'no password without an answer, unknown before');
+    // Connected again (signing in by itself, where the password could be saved), still without an answer: that offer was about the screen before.
+    if (encryption) { await panel.getByRole('button', { name: 'Reconnect', exact: true }).click(); await panel.getByRole('button', { name: 'Wake and unlock', exact: true }).waitFor({ timeout: 15000 }); assert.equal(await panel.getByRole('button', { name: 'Type it anyway', exact: true }).count(), 0, 'not offered on a new connection'); }
+    other.state.hold = null; end();
     await unlockButton.waitFor({ state: 'detached', timeout: 10000 });
 
     // Keys: Ctrl goes as ⌘ (Super_L), down and up, and letters as themselves.
@@ -131,13 +134,14 @@ const until = async (check, what) => { for (let i = 0; i < 200; i++) { if (await
     await panel.getByRole('button', { name: 'View only', exact: true }).click();
 
     // The other computer ends it: the screen connects again by itself, signing in with the saved password, without asking.
+    const soFar = vnc.connections();
     vnc.sockets.at(-1).end();
     await panel.getByRole('status').filter({ hasText: 'Reconnecting…' }).waitFor();
     if (encryption) {
       await panel.getByRole('status').filter({ hasText: 'Controlling' }).waitFor();
       assert.equal(await panel.locator('.linked-screen-signin').count(), 0, 'The saved password is used');
     } else await panel.getByLabel('Password').waitFor();
-    assert.equal(vnc.connections(), 2);
+    assert.equal(vnc.connections() - soFar, 1);
 
     if (encryption) {
       // It keeps refusing: the tries run out (the first was used above, less than 30 s ago), then Disconnected and the

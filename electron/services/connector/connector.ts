@@ -12,16 +12,12 @@ import { HubError } from '../cli/engine-adapter';
 import { folderKey } from '../remote/project-folders';
 import type { SecretCipher } from '../remote/screen-sharing';
 import { load, save } from '../workbench/local-store';
+import { AT_FILE, AT_FILE_REFUSED, seen, seenClose } from '../cli/shown-text';
 import { ConnectorAsks, Refusal, type Ask, type AskState } from './asks';
 import { ConnectorLink, type Asked, type Reply } from './link';
 import { ConnectorLog } from './log';
 
 const FILE = 'connector.json';
-/**
- * An `@` that could start a file's name: Claude Code puts such a file into the conversation without asking, past the agent's
- * permission level. Any not right after a letter or digit, as in an address; the same for every agent.
- */
-const AT_FILE = /(?<![A-Za-z0-9])@/;
 /** Its presence shows the feature (docs/plans/trace-connector.md, section 13: the owner alone until both security reviews). */
 const PREVIEW = 'connector-preview';
 const MAX_TRIES = 5; const MAX_CALLS = 60; const MAX_CHANNELS = 64; const MAX_WAITS = 3; const MAX_TASKS = 50; const MAX_LOG = 100;
@@ -284,13 +280,13 @@ export class Connector {
         const mine = this.accountsOf(assistant).filter((item) => item.engine === asked.agent); const usual = this.host.usual(asked.agent); const chosen = asked.account ? mine.find((item) => this.accountId(item) === asked.account) : mine.find((item) => item.id === usual) ?? (mine.length === 1 ? mine[0] : undefined);
         if (!chosen) return refuse('ACCOUNT', asked.account || !mine.length ? 'There is no such account for that agent, or it is not shared with you: list_channels has the ones you may use.' : 'Say which account: list_channels has the ones you may use.'); account = chosen.id;
       }
-      return this.act(assistant, 'agent' in asked ? { kind: 'open', directory: place.directory, engine: asked.agent, account } : { kind: 'task', directory: place.directory, title: this.said(asked.title).replace(/\s+/g, ' '), ...(asked.details ? { details: this.close(asked.details) } : {}) }, about);
+      return this.act(assistant, 'agent' in asked ? { kind: 'open', directory: place.directory, engine: asked.agent, account } : { kind: 'task', directory: place.directory, title: seen(asked.title).replace(/\s+/g, ' '), ...(asked.details ? { details: seenClose(asked.details) } : {}) }, about);
     }
     // The same answer for a channel that is not there and one it may not see.
     const missing = () => refuse('CHANNEL', 'There is no such channel now. A channel’s id changes when it is started again: list_channels has the current ones.');
     const { channel } = parsed.data as { channel: string };
     const found = this.visible(assistant).find((item) => item.shown.id === channel); if (!found) return missing(); about.channel = found.label;
-    if (name === 'send_message' || name === 'start_channel' || name === 'stop_channel') return this.act(assistant, { kind: name === 'send_message' ? 'message' : name === 'start_channel' ? 'start' : 'stop', sessionId: found.sessionId, run: found.run, ...(name === 'send_message' ? { text: this.close((parsed.data as Args<'send_message'>).text) } : {}) }, about);
+    if (name === 'send_message' || name === 'start_channel' || name === 'stop_channel') return this.act(assistant, { kind: name === 'send_message' ? 'message' : name === 'start_channel' ? 'start' : 'stop', sessionId: found.sessionId, run: found.run, ...(name === 'send_message' ? { text: seenClose((parsed.data as Args<'send_message'>).text) } : {}) }, about);
     if (name === 'read_channel') {
       // A conversation keeps its replies when its channel moves: one written where this assistant may not look is left out.
       const near = this.near(assistant); const replies = this.host.replies(found.sessionId, (parsed.data as Args<'read_channel'>).replies); const given = replies.filter((reply) => reply.folders.length > 0 && reply.folders.every(near));
@@ -366,7 +362,7 @@ export class Connector {
   }
   private async act(assistant: ConnectedAssistant, plan: Plan, about: { result?: string | null }): Promise<Reply> {
     if (plan.kind === 'message' && !plan.text || plan.kind === 'task' && !plan.title) return refuse('ARGUMENTS', 'There is nothing in it to send.');
-    if ([plan.kind === 'message' && plan.text, plan.kind === 'task' && plan.title, plan.kind === 'task' && plan.details].some((words) => words && AT_FILE.test(words))) return refuse('AT_SIGN', 'Leave out every @ that is not inside an address such as name@example.com: an agent would open the file it names without asking the person. Write a file’s or package’s name without it.');
+    if ([plan.kind === 'message' && plan.text, plan.kind === 'task' && plan.title, plan.kind === 'task' && plan.details].some((words) => words && AT_FILE.test(words))) return refuse('AT_SIGN', AT_FILE_REFUSED);
     let seen: ReturnType<Connector['look']>; try { seen = this.look(assistant, plan); } catch (error) { if (error instanceof Refusal) return refuse(error.code, error.message); throw error; }
     const { project, found, level } = seen; if (plan.kind !== 'open' && plan.kind !== 'task') { plan.place = project.key; if (level) plan.level = level; }
     // Asked again while it waits: the same request, not a second card.
@@ -442,11 +438,7 @@ export class Connector {
    * would hide it (terminal colour codes, control characters, and all that Unicode says is drawn as nothing), and always
    * before it is cut to length, which could leave half a key.
    */
-  private clean(text: string) { return text.length > MAX_REPLY ? '[Left out: too long to look through for keys and passwords]' : this.host.redact(this.said(text)).trim(); }
-  /** What an assistant wrote, or an agent, as it can be seen: no key presses, no end of a paste, nothing hidden. */
-  private said(text: string) { return text.replace(/\r\n?|[\u2028\u2029]/g, '\n').replace(/\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?)/g, '').replace(/\t/g, '    ').replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]|[^\P{Cc}\n]/gu, '').trim(); }
-  /** What the person has to read before a yes, without long gaps that would leave its end out of sight. */
-  private close(text: string) { return this.said(text).replace(/\n(?:[^\S\n]*\n){2,}/g, '\n\n').replace(/[^\S\n]{40,}/g, ' '.repeat(8)); }
+  private clean(text: string) { return text.length > MAX_REPLY ? '[Left out: too long to look through for keys and passwords]' : this.host.redact(seen(text)).trim(); }
   /** One line of it. */
   private plain(text: string, length = 120) { return this.clean(text).replace(/\s+/gu, ' ').trim().slice(0, length); }
   private save(change: Partial<Saved>) { const next = { ...this.saved, ...change }; save(this.root, FILE, next); this.saved = next; }

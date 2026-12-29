@@ -68,6 +68,6 @@ describe('task tools', () => {
     const bad = await post('task-update', { id: 'nope' }); expect(bad.status).toBe(400); expect((await bad.json() as { error: string }).error).toMatch(/^Invalid request: id/);
     state.tasks = false; const refused = await post('task-list'); expect(refused.status).toBe(409); expect((await refused.json() as { error: string }).error).toMatch(/Task tools are off/);
     expect(item.register('22222222-2222-4222-8222-222222222222')).toBeNull();
-    state.channels = true; expect(await (await post('tools')).json()).toEqual({ channels: true, tasks: false });
+    state.channels = true; expect(await (await post('tools')).json()).toEqual({ channels: true, tasks: false, bots: false });
   });
 });

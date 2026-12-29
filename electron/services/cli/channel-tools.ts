@@ -127,7 +127,7 @@ export class ChannelTools {
     if (action.startsWith('bot-')) {
       if (!this.bots) throw new HubError('BOT_TOOLS_OFF', 'Trace’s bots are not ready yet. Try again in a moment.');
       // Only a channel's own agent: a bot's chat or a Round Table's seat is none, and hands work on its own way.
-      const own = channels.find((item) => item.sessionId === self); if (!own || !self) throw new HubError('BOT_TOOLS_CHANNEL', 'Only an agent in one of Trace’s channels can use the bot tools.');
+      const own = channels.find((item) => item.sessionId === self); if (!own || !self || this.bots.botChat(self)) throw new HubError('BOT_TOOLS_CHANNEL', 'Only an agent in one of Trace’s channels can use the bot tools.');
       if (limits) throw new HubError('CHANNEL_TOOLS_SHARED', 'An assistant outside Trace may control this channel, so it cannot reach bots (Settings → Phone and computers → Assistants).');
       return runBotTool(this.bots, { runId, sessionId: self, channel: own.channel, name: own.name }, action as BotAction, body);
     }

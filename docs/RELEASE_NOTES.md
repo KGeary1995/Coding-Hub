@@ -7,7 +7,7 @@
 - **An agent can ask a bot something, and read its answer.** It sees the bots of the project its channel works in and what each is doing. It can send one a message and wait for the reply.
 - **Off until you turn it on.** In a bot's settings on the Bots page, open **Messages from channels**. It also needs **Settings → Agents → Let agents see and message other channels**.
 - **A message from an agent is never your word.** The bot is told it comes from an agent, and that it cannot approve anything for you. It always asks before it edits files or runs commands, whatever that bot may do on its own. Each message counts as one of its runs that day.
-- **Send as me.** When you tell an agent to pass something on, such as "tell Bram yes", Trace shows you the exact text with **Send as me** and **Cancel**. Only your click sends it, as your own message. A phone that may start and stop agents shows it too.
+- **Send as me.** When you tell an agent to pass something on, such as "tell Bram yes", Trace shows you the exact text with **Send as me** and **Cancel**. Only your click sends it, as your own message, and nothing hidden can travel with it. A phone that may start and stop agents shows it too.
 - **What differs by agent.** Channels running Claude Code, Codex and Gemini can all do this. A Gemini bot has no chat in Trace, so it cannot take messages.
 - **Assistants outside Trace stay out.** A channel that a connected assistant, such as Duet or Dot, may control cannot message bots.
 

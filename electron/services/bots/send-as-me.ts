@@ -1,7 +1,7 @@
 import type { ConnectorAsk } from '../../../shared/connector';
 import { ENGINE_TITLE } from '../../../shared/engine-use';
 import { folderName } from '../../../shared/channel-name';
-import type { BotLevel } from '../../../shared/bots';
+import type { Bot, BotLevel } from '../../../shared/bots';
 import { HubError } from '../cli/engine-adapter';
 import { ConnectorAsks } from '../connector/asks';
 import type { ChannelBot } from './service';
@@ -12,6 +12,8 @@ const DECLINED_MS = 10 * 60_000;
 export interface SendAsMeHost {
   /** The bot again as it is when the person answers; throws why it may not be messaged now. */
   bot(folder: string, name: string): ChannelBot;
+  /** Whether its chat is open as a channel, where the person writes themselves. */
+  open(bot: Bot): boolean;
   /** The person's own message to a bot, as from its page. */
   say(botId: string, text: string): Promise<{ queued?: true }>;
   /** A line from Trace in the asking channel. */
@@ -46,11 +48,14 @@ export class SendAsMe {
   ask(from: { sessionId: string; label: string }, target: ChannelBot, folder: string, text: string): 'asked' | 'open' | 'declined' {
     if (this.asks.openOf(from.sessionId).length) return 'open'; const { bot, name } = target;
     const same = JSON.stringify([from.sessionId, bot.id, text.toLowerCase().replace(/\s+/g, ' ')]); if ((this.declined.get(same) ?? 0) > Date.now()) return 'declined'; this.declined.delete(same);
-    const engine = bot.engine.engine;
-    const ask = this.asks.add({ assistant: from.sessionId, sessionId: from.sessionId, same, shown: { assistant: from.label, kind: 'bot', project: folderName(folder), channel: name, agent: engine === 'custom' ? null : ENGINE_TITLE[engine], account: null, level: LEVELS[bot.permissions], full: bot.permissions === 'full', state: null, text },
+    const engine = bot.engine.engine; const level = bot.permissions;
+    const ask = this.asks.add({ assistant: from.sessionId, sessionId: from.sessionId, same, shown: { assistant: from.label, kind: 'bot', project: folderName(folder), channel: name, agent: engine === 'custom' ? null : ENGINE_TITLE[engine], account: null, level: LEVELS[level], full: level === 'full', state: null, text },
       act: async () => {
-        // As it is now: turned off, paused, or another bot of that name since, it is not sent.
+        // As it is now: turned off, paused, another bot of that name, or not what the card says of it since, it is not sent.
         const now = this.host.bot(folder, name); if (now.bot.id !== bot.id) throw new HubError('BOT_TOOLS_REFUSED', `${name} is another bot now, so nothing was sent.`);
+        if (now.bot.permissions !== level) throw new HubError('BOT_TOOLS_REFUSED', `${name} is at ${LEVELS[now.bot.permissions]} now, not ${LEVELS[level]} as you were shown, so nothing was sent.`);
+        if (now.bot.engine.engine !== engine) throw new HubError('BOT_TOOLS_REFUSED', `${name} runs another agent now, so nothing was sent.`);
+        if (this.host.open(now.bot)) throw new HubError('BOT_CHAT_OPEN', 'Its chat is open as a channel. Write to it there.');
         return (await this.host.say(bot.id, text)).queued ? 'It goes to it as soon as one of the bots’ chats is free.' : 'wait_for_bot waits for its answer.';
       } }, false);
     this.to.set(ask.id, { sessionId: from.sessionId, botId: bot.id, name, same });

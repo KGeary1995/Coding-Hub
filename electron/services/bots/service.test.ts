@@ -295,6 +295,10 @@ describe('BotService', () => {
     await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...made.routines[0], id: routine.id, instruction: 'Say hello.' } });
     const again = new BotService(root, host, () => clock.now); runner.fired.push({ ...long, endedAt: '2026-12-10T09:01:00.000Z', exitCode: 0, output: said.replace('old branches', 'dead links') } as FiredRun); await again.tick();
     expect(again.data().bots[0].learning?.pending).toBe(4); expect(again.store.runs(bot.id).find((run) => run.id === long.id)).not.toHaveProperty('outside');
+    // And one closed as lost, as the runner no longer listed it, that it reports after all.
+    await again.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...made.routines[0], id: routine.id } }); const lost = { ...long, id: randomUUID(), at: '2026-12-11T09:00:00.000Z', startedAt: '2026-12-11T09:00:00.000Z', checkedAt: '2026-12-11T09:00:00.000Z' }; clock.now = new Date('2026-12-11T09:00:30Z'); runner.fired.push(lost as FiredRun); await again.tick();
+    await again.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...made.routines[0], id: routine.id, instruction: 'Say hello.' } }); runner.fired.splice(0); clock.now = new Date('2026-12-11T12:00:00Z'); await again.tick(); const kept = () => again.store.runs(bot.id).find((run) => run.id === lost.id)!; expect(kept()).toMatchObject({ result: 'failed', note: RUNNER_LOST_NOTE });
+    runner.fired.push({ ...lost, endedAt: '2026-12-11T09:01:00.000Z', exitCode: 0, output: said.replace('old branches', 'late ones') } as FiredRun); await again.tick(); expect(kept().result).toBe('done'); expect(again.data().bots[0].learning?.pending).toBe(5); expect(kept()).not.toHaveProperty('outside');
   });
   it('takes a routine made a standup while it waited as one, and labels what a standup tells and hands on', async () => {
     const { service, delivered, phone, root, clock, held } = setup('2026-12-07T13:00:20Z'); const project = path.join(root, 'project'); fs.mkdirSync(project); const engine = { engine: 'codex' as const, model: '' };

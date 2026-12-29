@@ -4,6 +4,7 @@ import { channelLabel, MAX_CHANNEL_MESSAGE } from '../../../shared/bot-channel';
 import { ENGINE_TITLE } from '../../../shared/engine-use';
 import type { ChannelBot, ChannelRun } from '../bots/service';
 import { HubError } from './engine-adapter';
+import { AT_FILE, AT_FILE_REFUSED, seen, seenClose } from './shown-text';
 
 /**
  * The bot tools (served by the channel tools' MCP server, under the same setting; docs/bots.md, section 26): an agent in
@@ -12,6 +13,8 @@ import { HubError } from './engine-adapter';
  * shown the text and presses Send as me, or not. No tool can press it.
  */
 export interface BotToolsHost {
+  /** Whether a session is a bot's own chat, which hands work on its own way: never a channel here, also while a tile shows it. */
+  botChat(sessionId: string): boolean;
   /** The folder a run works in: its project's bots are those it reaches. */
   folderOf(runId: string): string | null;
   bots(folder: string): ChannelBot[];
@@ -20,7 +23,7 @@ export interface BotToolsHost {
   message(folder: string, name: string, from: { sessionId: string; channel: number; title: string }, text: string): { name: string; ahead: number };
   /** What became of the last message this channel sent the bot. */
   run(botId: string, sessionId: string): ChannelRun | null;
-  /** The last `count` replies in the bot's chat. */
+  /** The last `count` replies in the bot's chat; an added agent's, only what its runs answered. */
   replies(bot: Bot, count: number): string[];
   /** Whether a reply is under way in the bot's chat, and what it waits for the person to answer. */
   working(bot: Bot): boolean; waiting(bot: Bot): string | null;
@@ -48,13 +51,18 @@ export async function runBotTool(host: BotToolsHost, caller: { runId: string; se
   }
   if (action === 'bot-message') {
     const request = messageSchema.parse(body);
-    if (!request.as_person) { const { name, ahead } = host.message(folder, request.bot, { sessionId: caller.sessionId, channel: caller.channel, title: caller.name }, request.text); return { sent: true, bot: name, message: `${ahead ? `${ahead} ahead of it. ` : ''}It works at Ask: anything it may not do by itself waits for the person in its chat. wait_for_bot gives its answer.` }; }
-    const target = host.bot(folder, request.bot); const asked = host.askAsPerson({ sessionId: caller.sessionId, label: channelLabel(caller.channel, caller.name) }, target, folder, request.text);
+    // What cannot be seen is left out first, so the text the person is shown is all of what is sent; and no @file, which an agent would open unasked.
+    const text = request.as_person ? seenClose(request.text) : seen(request.text);
+    if (!text) throw new HubError('BOT_TOOLS_TEXT', 'There is nothing in it to send.');
+    if (text.length > MAX_CHANNEL_MESSAGE) throw new HubError('BOT_TOOLS_TEXT', `A message holds ${MAX_CHANNEL_MESSAGE.toLocaleString('en')} characters, a tab counting as four.`);
+    if (AT_FILE.test(text)) throw new HubError('BOT_TOOLS_AT_SIGN', AT_FILE_REFUSED);
+    if (!request.as_person) { const { name, ahead } = host.message(folder, request.bot, { sessionId: caller.sessionId, channel: caller.channel, title: caller.name }, text); return { sent: true, bot: name, message: `${ahead ? `${ahead} ahead of it. ` : ''}It works at Ask: anything it may not do by itself waits for the person in its chat. wait_for_bot gives its answer.` }; }
+    const target = host.bot(folder, request.bot); const asked = host.askAsPerson({ sessionId: caller.sessionId, label: channelLabel(caller.channel, caller.name) }, target, folder, text);
     if (asked === 'open') throw new HubError('BOT_TOOLS_ASKED', 'The person has not answered your last one yet. Wait for that.');
     if (asked === 'declined') throw new HubError('BOT_TOOLS_DECLINED', 'The person said no to sending that. Do not ask again unless they tell you to.');
     return { sent: false, asked: true, bot: target.name, message: `The person is shown your text, with Send as me and Cancel. Only they can send it, as their own message to ${target.name}. You are told in your channel what they chose.` };
   }
-  if (action === 'bot-read') { const request = readSchema.parse(body); const target = host.bot(folder, request.bot, true); return { bot: target.name, replies: host.replies(target.bot, request.replies) }; }
+  if (action === 'bot-read') { const request = readSchema.parse(body); const target = host.bot(folder, request.bot, true); return { bot: target.name, replies: host.replies(target.bot, request.replies), ...(target.bot.engine.engine === 'custom' ? { note: 'It runs an added agent, whose chat Trace does not keep: these are its answers to its runs (messages from channels, routines, jobs), not to what the person wrote to it.' } : {}) }; }
   const request = waitSchema.parse(body); const target = host.bot(folder, request.bot, true); const until = Date.now() + request.timeoutSeconds * 1000; let own = false; let worked = false;
   for (;;) {
     if (host.asking(caller.sessionId, target.bot.id)) return { bot: target.name, outcome: 'waiting', waiting: 'The person has not answered Send as me yet. You are told in your channel when they do.' };
