@@ -9,8 +9,9 @@ import { ForDevelopers } from './HowThisWorks';
 import { AppPicker, BotAccountField, BotAgentField, BotModelField, SkillPicker } from './BotPickers';
 import { commandList, commandWords, readsBoard, routineAllowance } from '../../shared/bot-templates';
 import { DEFAULT_NOTIFY, NOTIFY_POLICIES, NOTIFY_WORDS, type NotifyPolicy } from '../../shared/bot-notify';
+import { CHANNEL_ROUTINE } from '../../shared/bot-channel';
 import { HANDOFF_ROUTINE, type HandoffSettings } from '../../shared/bot-handoff';
-import { approvalWait, BotDiscordField, BotHandoffField, BotSendField, type HookValue } from './BotLinks';
+import { approvalWait, BotChannelsField, BotDiscordField, BotHandoffField, BotSendField, type HookValue } from './BotLinks';
 import { APPROVAL_MINUTES, type DiscordBotSettings, type DiscordView } from '../../shared/bot-discord';
 import { openSettings } from '../state/settings-section';
 import type { WebhookInput, WebhookView } from '../../shared/bot-webhook';
@@ -105,6 +106,7 @@ type BotForm = BotInput & { factsText: string;
   /** "Use my Claude.ai connectors and plugins too" (bots-extra.json, docs/bots.md section 15), and what it was when opened (sent only when changed). */ outside?: boolean; outsideWas?: boolean;
   /** A Claude Code bot's account profile ('' the default login), and what it was when opened (sent only when changed). */ profile?: string; profileWas?: string;
   /** Which bots may hand it work (bots-extra.json, docs/bots.md section 16), and what it was when opened, as JSON (sent only when changed). */ handoff?: HandoffSettings | null; handoffWas?: string;
+  /** Whether agents in its project's channels may message it (bots-extra.json, docs/bots.md section 26), and what it was when opened (sent only when changed). */ channels?: boolean; channelsWas?: boolean;
   /** Post to Discord (bots-extra.json, docs/bots.md section 18), and what it was when opened, as JSON (sent only when changed). */ discord?: DiscordBotSettings | null; discordWas?: string } & HookForm;
 /** A web address results also go to (docs/bots.md, section 17), and what it was when opened, as JSON (sent only when changed). */
 type HookForm = { webhook?: HookValue | null; webhookWas?: string };
@@ -126,7 +128,7 @@ export const NEW_ROUTINE = (): RoutineForm => ({ name: '', instruction: '', kind
 /** A saved bot as its settings form: only the settings, with what each extra choice was when opened. */
 export const botForm = (view: BotView): BotForm => { const handoff: HandoffSettings | null = view.handoff ? { acceptsFrom: view.handoff.acceptsFrom, instruction: view.handoff.instruction, target: view.handoff.target, paused: view.handoff.paused, ...(view.handoff.acceptsOutside ? { acceptsOutside: true } : {}) } : null;
   const discord = discordOf(view.discord);
-  return { ...view, factsText: view.facts.join('\n'), outside: view.outside === true, outsideWas: view.outside === true, profile: view.profile ?? '', profileWas: view.profile ?? '', handoff, handoffWas: JSON.stringify(handoff), discord, discordWas: JSON.stringify(discord), ...hookOf(view.webhook) }; };
+  return { ...view, factsText: view.facts.join('\n'), outside: view.outside === true, outsideWas: view.outside === true, profile: view.profile ?? '', profileWas: view.profile ?? '', handoff, handoffWas: JSON.stringify(handoff), channels: view.channels === true, channelsWas: view.channels === true, discord, discordWas: JSON.stringify(discord), ...hookOf(view.webhook) }; };
 /** A bot's Discord choices as its form holds them: only the ones that are on, or null when it does not post. */
 /** Only what differs from the default, as the host keeps it: so a form opened and saved unchanged sends nothing. */
 const discordOf = (value: (DiscordBotSettings & { on?: boolean }) | null | undefined): DiscordBotSettings | null => value && value.on !== false ? { ...(value.full ? { full: true } : {}), ...(value.handoffs ? { handoffs: true } : {}), ...(value.talk === false ? { talk: false } : {}), ...(value.level === 'edits' ? { level: 'edits' as const } : {}), ...(value.minutes !== undefined && approvalWait(value.minutes) !== APPROVAL_MINUTES ? { minutes: approvalWait(value.minutes) } : {}) } : null;
@@ -147,8 +149,8 @@ const routineInput = (form: RoutineForm): RoutineInput => ({ ...(form.id ? { id:
  * run), and each choice kept in bots-extra.json only when it changed (docs/bots.md, sections 15 and 16).
  */
 export const botSave = (form: BotForm) => {
-  const { id, name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, factsText, outside = false, outsideWas = false, profile = '', profileWas = '', handoff = null, handoffWas = 'null', discordWas = 'null' } = form; const discord = discordOf(form.discord);
-  return { action: 'bot-save' as const, bot: { ...(id ? { id } : {}), name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, facts: factsText.split('\n').map((line) => line.trim()).filter(Boolean) }, ...(outside !== outsideWas ? { outside } : {}), ...(profile !== profileWas ? { profile: profile || null } : {}), ...(JSON.stringify(handoff) !== handoffWas ? { handoff } : {}), ...(JSON.stringify(discord) !== discordWas ? { discord } : {}), ...hookChange(form) };
+  const { id, name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, factsText, outside = false, outsideWas = false, profile = '', profileWas = '', handoff = null, handoffWas = 'null', channels = false, channelsWas = false, discordWas = 'null' } = form; const discord = discordOf(form.discord);
+  return { action: 'bot-save' as const, bot: { ...(id ? { id } : {}), name, title, avatar, engine, folder, instructions, skills, apps, permissions, routineLevel, budgets, facts: factsText.split('\n').map((line) => line.trim()).filter(Boolean) }, ...(outside !== outsideWas ? { outside } : {}), ...(profile !== profileWas ? { profile: profile || null } : {}), ...(JSON.stringify(handoff) !== handoffWas ? { handoff } : {}), ...(channels !== channelsWas ? { channels } : {}), ...(JSON.stringify(discord) !== discordWas ? { discord } : {}), ...hookChange(form) };
 };
 /**
  * A routine's save: in a place its agent can run it, and its Tell me choice only when it changed (a new routine's only when
@@ -193,8 +195,8 @@ export const tokenWords = (count: number) => `${count.toLocaleString('en')} toke
 export const firedWords = (trigger: string) => trigger.replace(/(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC/g, (whole, day: string, time: string) => { const at = `${day}T${time}:00.000Z`; return Number.isNaN(Date.parse(at)) ? whole : when(at); });
 /** What a run of a Team room request is called wherever runs are listed (Work, Latest work, the runs sheet): it is no routine of the bot's (docs/bots.md, section 23). */
 export const ROOM_RUN = 'Team room request';
-/** What a run was of: its routine's name, a job another bot handed over, a Team room request, or a routine since deleted. */
-export const runName = (bot: Pick<BotView, 'routines' | 'handoff' | 'roomRoutine'>, run: Pick<BotRun, 'routineId'>) => bot.routines.find((item) => item.id === run.routineId)?.name ?? (run.routineId === bot.handoff?.routineId ? HANDOFF_ROUTINE : bot.roomRoutine && run.routineId === bot.roomRoutine ? ROOM_RUN : 'A deleted routine');
+/** What a run was of: its routine's name, a job another bot handed over, a Team room request, a message from a channel, or a routine since deleted. */
+export const runName = (bot: Pick<BotView, 'routines' | 'handoff' | 'roomRoutine' | 'channelRoutine'>, run: Pick<BotRun, 'routineId'>) => bot.routines.find((item) => item.id === run.routineId)?.name ?? (run.routineId === bot.handoff?.routineId ? HANDOFF_ROUTINE : bot.roomRoutine && run.routineId === bot.roomRoutine ? ROOM_RUN : bot.channelRoutine && run.routineId === bot.channelRoutine ? CHANNEL_ROUTINE : 'A deleted routine');
 /**
  * A bot's runs, newest first, in its sheet: each with its result as a badge, when and why it ran, Trace's note, its answer,
  * and, for one that failed, was rate limited or was missed, Run again and Open chat. Several routines: a filter by routine.
@@ -346,6 +348,8 @@ export function BotEditor({ form, setForm, agents, bots = [], busy, error, nameE
         <BotSendField bare legend="Send results to a web address" value={form.webhook ?? null} onChange={(webhook) => setForm({ ...form, webhook })} saved={hookSaved(form)} busy={busy} onTest={onTest} onSecret={onSecret} /></Section>
       <Section more title="Jobs from other bots" open={handoffOn} state={handoffOn ? `From ${form.handoff!.acceptsFrom.map((id) => bots.find((item) => item.id === id)?.name).filter(Boolean).join(', ')}` : 'Off'}>
         <BotHandoffField bare id={form.id} engine={form.engine.engine} bots={bots} value={form.handoff ?? null} onChange={(handoff) => setForm({ ...form, handoff })} /></Section>
+      <Section more title={CHANNEL_ROUTINE} open={form.channels === true} state={form.channels ? 'On' : 'Off'}>
+        <BotChannelsField engine={form.engine.engine} own={form.folder.kind === 'own'} value={form.channels === true} onChange={(channels) => setForm({ ...form, channels })} /></Section>
       {discord && <Section more title="Discord" open={Boolean(form.discord) || Boolean(discord.note)} state={form.discord ? discord.channel ? `Posts in #${discord.channel}` : 'On' : 'Off'}>
         <BotDiscordField bare value={form.discord ?? null} onChange={(value) => setForm({ ...form, discord: value })} state={discord.state} channel={discord.channel ?? null} note={discord.note ?? null} saved={Boolean(form.id) && JSON.stringify(discordOf(form.discord)) === (form.discordWas ?? 'null')} busy={busy} onTest={discord.test} onConnect={() => openSettings('discord')} engine={form.engine.engine} level={form.permissions} /></Section>}
       {children}

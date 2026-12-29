@@ -61,7 +61,7 @@ describe('task tools', () => {
     const { item, state } = setup(); await item.start();
     const url = item.register(RUN)!; expect(url).toBeTruthy();
     const post = (route: string, body: unknown = {}) => fetch(`${url}/${route}`, { method: 'POST', body: JSON.stringify(body) });
-    expect(await (await post('tools')).json()).toEqual({ channels: false, tasks: true });
+    expect(await (await post('tools')).json()).toEqual({ channels: false, tasks: true, bots: false });
     expect((await post('task-list')).status).toBe(200);
     // Channel tools stay off while only the task tools are on.
     expect((await post('list')).status).toBe(409);

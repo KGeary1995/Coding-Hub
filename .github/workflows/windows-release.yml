@@ -123,6 +123,10 @@ jobs:
         if: matrix.part == 'units-1'
       - run: node scripts/connector-smoke.cjs
         if: matrix.part == 'units-1'
+      # Agents in channels messaging the project's bots, with stand-in CLIs.
+      - run: node scripts/message-bots-smoke.cjs
+        if: matrix.part == 'units-1'
+        timeout-minutes: 10
       # Cloud sessions with stand-in CLIs.
       - run: node scripts/cloud-smoke.cjs
         if: matrix.part == 'units-1'

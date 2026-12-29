@@ -49,7 +49,7 @@ export function geminiLockedSettings(own: unknown): string {
  * Trace's channel and task tools that only look (1.33.2 for Codex): every agent runs them without asking, as reading a
  * file. Sending a message, adding or updating a task still asks.
  */
-export const LOOK_ONLY_TOOLS: readonly string[] = ['list_channels', 'read_channel', 'wait_for_channel', 'list_tasks'];
+export const LOOK_ONLY_TOOLS: readonly string[] = ['list_channels', 'read_channel', 'wait_for_channel', 'list_bots', 'read_bot', 'wait_for_bot', 'list_tasks'];
 /** Trace's shared memory tools: every agent runs them without asking (Claude Code from 1.44.1, the owner's decision of 2026-11-25). */
 export const MEMORY_TOOLS: readonly string[] = ['memory_context', 'read_memory', 'write_handoff', 'list_decisions', 'retire_decision', 'list_open_items', 'resolve_open_item'];
 /** Claude Code's permission rules for them (its MCP tools are named mcp__<server>__<tool>; Trace's servers are trace-channels and coding-hub-memory). */

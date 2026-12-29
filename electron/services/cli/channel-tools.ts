@@ -6,6 +6,7 @@ import type { SessionEvent } from '../../../shared/ipc';
 import type { ChatEnvelope } from '../../../shared/chat';
 import { HubError } from './engine-adapter';
 import { runTaskTool, type TaskAction, type TaskToolsHost } from './task-tools';
+import { runBotTool, type BotAction, type BotToolsHost } from './bot-tools';
 import { heldNote, type HoldReason } from './drafts';
 
 /**
@@ -13,7 +14,8 @@ import { heldNote, type HoldReason } from './drafts';
  * read another's recent replies, send it a message, and wait for its turn to end. Off unless the person turns on
  * Settings → Agents → "Let agents see and message other channels". Each agent run gets its own secret address here
  * (loopback only), which says which run is asking; Trace's channel-tools MCP server calls it for the agent. The task tools
- * (task-tools.ts) ride the same server and address behind their own setting, "Let agents read and update Tasks".
+ * (task-tools.ts) ride the same server and address behind their own setting, "Let agents read and update Tasks"; the bot
+ * tools (bot-tools.ts) behind this one, and each bot's own.
  */
 export interface ChannelSummary { channel: number; sessionId: string; name: string; engine: string; running: boolean; waiting: string | null; folder: string | null }
 export interface ChannelToolsHost {
@@ -32,7 +34,7 @@ export interface ChannelToolsHost {
   heldFor?(sessionId: string): HoldReason;
 }
 export type WaitOutcome = 'turn-ended' | 'waiting' | 'stopped' | 'timeout';
-type Action = 'list' | 'read' | 'send' | 'wait' | 'tools' | TaskAction;
+type Action = 'list' | 'read' | 'send' | 'wait' | 'tools' | TaskAction | BotAction;
 
 const listSchema = z.object({}).strict();
 const readSchema = z.object({ channel: z.number().int().min(1).max(64), replies: z.number().int().min(1).max(20).default(3) }).strict();
@@ -49,6 +51,8 @@ export class ChannelTools {
   private asking = new Map<string, string>();
   /** The task tools' host, set once Trace's tasks are loaded; until then (and in the smoke) they are off. */
   tasks: TaskToolsHost | null = null;
+  /** The bot tools' host, set once the bots are loaded; until then they are not listed. */
+  bots: BotToolsHost | null = null;
   constructor(private host: ChannelToolsHost) {}
   private tasksOn() { return this.tasks?.enabled() === true; }
 
@@ -93,7 +97,7 @@ export class ChannelTools {
 
   private async handle(request: http.IncomingMessage, response: http.ServerResponse) {
     const answer = (status: number, body: unknown) => { if (response.headersSent) return; response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(body)); };
-    const match = /^\/channels\/([0-9a-f-]{36})\/([0-9a-f]{64})\/(list|read|send|wait|tools|task-list|task-add|task-update)$/.exec(request.url ?? '');
+    const match = /^\/channels\/([0-9a-f-]{36})\/([0-9a-f]{64})\/(list|read|send|wait|tools|task-list|task-add|task-update|bot-list|bot-message|bot-read|bot-wait)$/.exec(request.url ?? '');
     const token = match && this.runs.get(match[1]);
     if (request.method !== 'POST' || !match || !token || !timingSafeEqual(token, Buffer.from(match[2], 'hex'))) { request.resume(); answer(404, { error: 'Not found.' }); return; }
     let size = 0; const chunks: Buffer[] = [];
@@ -101,7 +105,7 @@ export class ChannelTools {
       for await (const chunk of request) { size += (chunk as Buffer).length; if (size > 64 * 1024) throw new HubError('CHANNEL_TOOLS_INPUT', 'That request is too large.'); chunks.push(chunk as Buffer); }
       const action = match[3] as Action; const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as unknown;
       // Which tools the server lists: each group only while its setting is on.
-      if (action === 'tools') { answer(200, { channels: this.host.enabled(), tasks: this.tasksOn() }); return; }
+      if (action === 'tools') { answer(200, { channels: this.host.enabled(), tasks: this.tasksOn(), bots: this.host.enabled() && this.bots !== null }); return; }
       // Turned off since the run started: its tools stop working at once.
       if (action.startsWith('task-')) { if (!this.tasksOn()) throw new HubError('TASK_TOOLS_OFF', 'Task tools are off. The person can turn them on in Trace: Settings → Agents → Let agents read and update Tasks.'); }
       else if (!this.host.enabled()) throw new HubError('CHANNEL_TOOLS_OFF', 'Channel tools are off. The person can turn them on in Trace: Settings → Agents → Let agents see and message other channels.');
@@ -120,6 +124,13 @@ export class ChannelTools {
     }
     // An agent an assistant outside Trace may control reaches only what that assistant may (Connector.limits).
     const limits = self ? this.host.limits?.(self) ?? null : null; const may = (sessionId: string, act: boolean) => !limits || sessionId === self || limits(sessionId, act);
+    if (action.startsWith('bot-')) {
+      if (!this.bots) throw new HubError('BOT_TOOLS_OFF', 'Trace’s bots are not ready yet. Try again in a moment.');
+      // Only a channel's own agent: a bot's chat or a Round Table's seat is none, and hands work on its own way.
+      const own = channels.find((item) => item.sessionId === self); if (!own || !self) throw new HubError('BOT_TOOLS_CHANNEL', 'Only an agent in one of Trace’s channels can use the bot tools.');
+      if (limits) throw new HubError('CHANNEL_TOOLS_SHARED', 'An assistant outside Trace may control this channel, so it cannot reach bots (Settings → Phone and computers → Assistants).');
+      return runBotTool(this.bots, { runId, sessionId: self, channel: own.channel, name: own.name }, action as BotAction, body);
+    }
     const target = (channel: number) => {
       const found = channels.find((item) => item.channel === channel); if (!found) throw new HubError('CHANNEL_TOOLS_CHANNEL', `There is no CH${channel}. list_channels lists them.`);
       if (!may(found.sessionId, action === 'send')) throw new HubError('CHANNEL_TOOLS_SHARED', `CH${channel} is out of reach from here: an assistant outside Trace may control this channel, so it only reaches channels that assistant may use too (Settings → Phone and computers → Assistants).`); return found;

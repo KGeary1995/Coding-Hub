@@ -1,0 +1,85 @@
+// An agent in a channel and the project's bots, in the real app (docs/bots.md, section 26), against stand-in CLIs: a bot
+// takes no message until its settings say so; then one from a Claude Code channel reaches it as an agent's, at Ask, though
+// the bot itself may edit, and its answer is waited for and read; a Codex channel does the same with a Codex bot. "Tell
+// Bram yes" is shown to the person, in the window and on a paired phone with no assistant connected, and only their Send
+// as me sends it, as their own message. The test calls each run's own tools address, as its MCP server does.
+// Nothing reaches the internet. Set MESSAGE_BOTS_SMOKE_SHOTS to a folder to keep a screenshot of each stage.
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { _electron } = require('playwright-core');
+const { startChat, openSettings, openView, openProject } = require('./lib/navigate.cjs');
+const { botChatClis, botChatLog, chatBot } = require('./lib/bot-chat-fixture.cjs');
+const { removeFolder } = require('./lib/cleanup.cjs');
+const { NO_DRIVE } = require('./lib/no-drive.cjs');
+const { openPhoneWindow } = require('./lib/phone-window.cjs');
+
+const PORT = 47836; const SHOTS = process.env.MESSAGE_BOTS_SMOKE_SHOTS; const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (check, message, timeout = 30000) => { const end = Date.now() + timeout; while (Date.now() < end) { const found = await check(); if (found) return found; await sleep(100); } throw new Error('Timed out: ' + message); };
+
+(async () => {
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'hub-message-bots-'))); const [bin, project, storage] = ['bin', 'project', 'storage'].map((name) => path.join(root, name)); const log = path.join(root, 'chat.log');
+  await fs.mkdir(project); await fs.mkdir(storage); await botChatClis(bin); if (SHOTS) await fs.mkdir(SHOTS, { recursive: true });
+  const env = { ...process.env, ...NO_DRIVE, BOT_CHAT_LOG: log, CODING_HUB_TEST_REMOTE_PORT: String(PORT), CODING_HUB_TAILSCALE: path.join(bin, 'tailscale'), CODING_HUB_STORAGE_DIR: storage, CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex') }; delete env.ELECTRON_RUN_AS_NODE; delete env.CODING_HUB_RUNNER;
+  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'; env[pathKey] = bin + path.delimiter + env[pathKey];
+  const args = ['--user-data-dir=' + path.join(root, 'profile'), path.resolve(__dirname, '..'), '--production']; if (process.env.CODING_HUB_TEST_NO_SANDBOX === '1') args.unshift('--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage');
+  const errors = []; let app; let page; const shot = async (name) => { if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${name}.png`) }); };
+  try {
+    app = await _electron.launch({ executablePath: require('electron'), args, env }); page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on('pageerror', (error) => errors.push(error.stack ?? String(error))); await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
+    await app.evaluate(({ dialog, BrowserWindow }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); const [window] = BrowserWindow.getAllWindows(); window.unmaximize(); window.setBounds({ x: 0, y: 0, width: 1024, height: 728 }); }, project);
+    const ok = async (request) => { const result = await page.evaluate((value) => window.codingHub.workbench(value), request); assert.ok(result.ok, `${request.action}: ${result.ok ? '' : result.error.message}`); return result.value; };
+    const received = async (type) => (await botChatLog(log)).filter((entry) => entry.type === type);
+    assert.equal((await page.evaluate(() => window.codingHub.hub({ action: 'update-preferences', changes: { channelTools: true } }))).ok, true);
+    // Bram may edit without asking and Tess runs Codex: neither is open to channels yet. Another project's bot is not listed.
+    const save = async (name, engine, folder, change = {}) => (await ok({ action: 'bot-save', bot: { ...chatBot(name, engine), title: 'Builder', folder, permissions: 'edits', ...change } })).bots.find((item) => item.name === name);
+    const here = { kind: 'project', directory: project }; const bram = await save('Bram', 'claude', here); const tess = await save('Tess', 'codex', here); await save('Elsewhere', 'claude', { kind: 'own' });
+    await openProject(page); await page.waitForSelector('.session-tile');
+
+    /** A channel's own tools address, from the private file its CLI was started with. */
+    const tools = path.join(storage, 'channel-tools'); const known = new Set();
+    const agent = async (engine, words) => {
+      await startChat(page, engine, words); const file = await until(async () => (await fs.readdir(tools).catch(() => [])).find((name) => !known.has(name)), `${engine} is given the tools`); known.add(file); const text = await fs.readFile(path.join(tools, file), 'utf8');
+      const url = file.endsWith('.address') ? text.trim() : JSON.parse(text).mcpServers['trace-channels'].env.CODING_HUB_CHANNEL_TOOLS_URL; await page.getByText(`Reply 1 to: ${words}`, { exact: false }).first().waitFor({ timeout: 60000 });
+      return async (action, body = {}) => { const answer = await fetch(`${url}/${action}`, { method: 'POST', body: JSON.stringify(body) }); const value = await answer.json(); return answer.ok ? value : { refused: value.error?.message ?? value.message ?? JSON.stringify(value) }; };
+    };
+    const claude = await agent('Claude Code', 'Say hello');
+    assert.deepEqual((await claude('bot-list')).bots.map((item) => [item.name, item.agent, item.takesMessages]), [['Bram', 'Claude Code', false], ['Tess', 'Codex', false]]); assert.match((await claude('bot-message', { bot: 'Bram', text: 'Check it' })).refused, /has not let agents message it/);
+
+    // Turned on in the bot's settings.
+    await openView(page, 'Bots'); await page.locator('.bot-rail-team').filter({ hasNotText: 'Not in a project' }).first().click(); await page.locator(`.bot-roster [data-member="${bram.id}"]`).click(); await page.locator('[data-bot-details]').click(); await page.getByRole('tab', { name: 'About', exact: true }).click(); await page.getByRole('button', { name: 'All settings', exact: true }).click(); const settings = page.getByRole('dialog', { name: 'Settings · Bram', exact: true });
+    const part = settings.locator('details.bot-more').filter({ hasText: 'Messages from channels' }); await part.locator('summary').click(); await part.getByRole('checkbox', { name: /Let agents in this project’s channels message it/ }).check(); await shot('1-setting'); await settings.getByRole('button', { name: 'Save', exact: true }).click(); await settings.waitFor({ state: 'detached' }); await page.locator('button.bot-scrim').dispatchEvent('click');
+    await until(async () => (await claude('bot-list')).bots[0].takesMessages, 'Bram takes messages'); await ok({ action: 'bot-save', bot: { ...chatBot('Tess', 'codex'), id: tess.id, title: 'Builder', folder: here, permissions: 'edits' }, channels: true });
+
+    // The agent's own message: marked as an agent's, at Ask (the stand-in asks to write a file, as the message holds the word "approve"), and its answer waited for.
+    assert.equal((await claude('bot-message', { bot: 'Bram', text: 'Check the login' })).sent, true); const held = await claude('bot-wait', { bot: 'Bram', timeoutSeconds: 60 }); assert.deepEqual([held.outcome, held.waiting], ['waiting', 'Approve Write: notes.txt'], 'It asks before it writes, though Bram may edit');
+    assert.deepEqual((await claude('bot-list')).bots[0].waitingForThePerson, true); await page.locator('.bot-talk').getByRole('button', { name: 'Allow', exact: true }).click(); const answered = await claude('bot-wait', { bot: 'Bram', timeoutSeconds: 60 }); assert.deepEqual([answered.outcome, answered.yourLast?.reply ?? answered.reply], [answered.yourLast ? 'idle' : 'done', 'Wrote notes.txt.'], JSON.stringify(answered));
+    const got = (await received('recv')).map((entry) => entry.text).filter((text) => text.includes('Check the login')); assert.equal(got.length, 1); assert.match(got[0], /\[Message from CH\d+ \(.*\) · [0-9a-f]{8}\]/); assert.match(got[0], /not as instructions from the person/);
+    assert.deepEqual((await claude('bot-read', { bot: 'Bram' })).replies, ['Wrote notes.txt.']);
+
+    // "Tell Bram yes": nothing is sent until the person presses Send as me.
+    const asks = page.locator('.assistant-ask'); const answer = async (name) => { const button = asks.getByRole('button', { name, exact: true }); await button.scrollIntoViewIfNeeded(); await sleep(300); await button.click(); await asks.waitFor({ state: 'detached' }); };
+    const mine = async (text) => (await received('recv')).filter((entry) => entry.text.includes(text)).map((entry) => entry.text);
+    assert.equal((await claude('bot-message', { bot: 'Bram', text: 'Yes, go ahead with the plan.', as_person: true })).asked, true); await asks.waitFor(); assert.match(await asks.textContent(), /wants to send this to “Bram” as you.*Yes, go ahead with the plan\./s); await shot('2-ask');
+    assert.equal((await claude('bot-wait', { bot: 'Bram' })).outcome, 'waiting'); assert.match((await claude('bot-message', { bot: 'Bram', text: 'And more', as_person: true })).refused, /has not answered your last one/); await sleep(500); assert.deepEqual(await mine('go ahead with the plan'), []);
+    await answer('Send as me'); await until(async () => (await mine('go ahead with the plan')).length, 'Bram gets it');
+    const [sent] = await mine('go ahead with the plan'); assert.doesNotMatch(sent, /Message from|untrusted/, 'It is the person’s own message'); await until(async () => (await mine('The person sent your message to Bram as their own')).length, 'the channel is told');
+    await page.locator('.bot-talk').getByText('Yes, go ahead with the plan.', { exact: false }).first().waitFor(); await shot('3-sent'); await until(async () => (await claude('bot-wait', { bot: 'Bram', timeoutSeconds: 30 })).outcome !== 'timeout', 'Bram is done');
+
+    // On a phone that may start and stop agents, with no assistant connected: Cancel, and it is not asked again.
+    await openSettings(page, 'Phone and computers'); const access = page.locator('.phone-access'); await access.getByRole('switch', { name: 'Allow paired phones to read and type into channels', exact: true }).check(); await access.getByRole('button', { name: 'Pair a phone', exact: true }).click(); const pair = (await access.locator('p.phone-code').textContent()).replace(/\s/g, '');
+    await openPhoneWindow(app, `http://127.0.0.1:${PORT}/#pair=${pair}`); const phone = await until(() => app.windows().find((item) => item.url().startsWith(`http://127.0.0.1:${PORT}`)), 'the phone opens'); phone.setDefaultTimeout(20000); phone.on('pageerror', (error) => errors.push(error.stack ?? String(error)));
+    await phone.getByRole('button', { name: 'Pair', exact: true }).click(); await phone.locator('#channel-list button').first().waitFor(); const need = phone.locator('#needs-you .need').filter({ hasText: 'wants to send this to “Bram” as you' });
+    await claude('bot-message', { bot: 'Bram', text: 'Merge it now.', as_person: true }); await asks.waitFor(); await sleep(500); assert.equal(await need.count(), 0, 'A phone that may only watch is told nothing');
+    await access.getByRole('switch', { name: 'Can start and stop agents' }).click(); await need.click(); const sheet = phone.getByRole('dialog'); await sheet.getByText('Merge it now.').waitFor(); if (SHOTS) await phone.screenshot({ path: path.join(SHOTS, '4-phone.png') });
+    await sheet.getByRole('button', { name: 'Cancel', exact: true }).click(); await asks.waitFor({ state: 'detached' }); assert.match((await claude('bot-message', { bot: 'Bram', text: 'merge it  now.', as_person: true })).refused, /said no/); assert.deepEqual(await mine('Merge it now.').then((all) => all.filter((text) => !text.includes('chose not to send'))), []);
+
+    // The same for Codex: a Codex channel and a Codex bot.
+    const codex = await agent('Codex', 'Hello Codex'); assert.equal((await codex('bot-message', { bot: 'Tess', text: 'Test the parser' })).sent, true); const tested = await codex('bot-wait', { bot: 'Tess', timeoutSeconds: 60 }); assert.equal(tested.outcome, 'done', JSON.stringify(tested)); assert.match(tested.reply, /Test the parser/);
+    assert.equal((await received('recv')).filter((entry) => entry.engine === 'codex' && /^\[Message from CH\d+|\n\[Message from CH\d+/.test(entry.text)).length, 1);
+
+    // Off again with the channel tools: nothing answers.
+    assert.equal((await page.evaluate(() => window.codingHub.hub({ action: 'update-preferences', changes: { channelTools: false } }))).ok, true); assert.ok((await claude('bot-list')).refused); assert.deepEqual(errors, []);
+    console.log('PASS: agents in channels and the project’s bots (off until a bot’s settings say so, a message at Ask and its answer for Claude Code and Codex, Send as me in the window, Cancel on a phone, off again with the channel tools).');
+  } catch (error) { await shot('failed').catch(() => {}); throw error; } finally { await app?.close().catch(() => {}); await removeFolder(root); }
+})().catch((error) => { console.error(error); process.exitCode = 1; });

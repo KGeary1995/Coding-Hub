@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BOT_KEY_OVERLAYS, BotSheet, listWords, newBotKey, PAUSED_ALL_RUN, SheetHead, tokenWords, WEBHOOK_WORDS, BotAvatar, BotEditor, cancelSheet, closedSheet, reveal, useLostBotWarning, botForm, botProblem, botSave, LearnedList, NEW_BOT, NEW_ROUTINE, RESULT_TONE, RoutineEditor, routineProblem, routineSave, RunsList, SkillOfferEditor, triggerWords, learnedSkillChange, within, PAUSED_NOTE, pausedNote, TEAM_PAUSED_NOTE } from './BotsPanel';
+import { BOT_KEY_OVERLAYS, BotSheet, listWords, newBotKey, PAUSED_ALL_RUN, SheetHead, tokenWords, WEBHOOK_WORDS, BotAvatar, BotEditor, cancelSheet, closedSheet, reveal, useLostBotWarning, botForm, botProblem, botSave, LearnedList, NEW_BOT, NEW_ROUTINE, RESULT_TONE, RoutineEditor, routineProblem, routineSave, runName, RunsList, SkillOfferEditor, triggerWords, learnedSkillChange, within, PAUSED_NOTE, pausedNote, TEAM_PAUSED_NOTE } from './BotsPanel';
 import type { BotLearningView } from '../../shared/bot-learning';
 import { besideWarning } from '../state/bot-store';
 import { BotModelField, PickList } from './BotPickers';
@@ -8,7 +8,7 @@ import { appChoices } from '../../shared/bot-pickers';
 import { BotWizard, firstRunAfter, firstRunWords, WizardReview } from './BotWizard';
 import { fromTemplate, templateAnswers } from '../../shared/bot-templates';
 import type { BotRun, BotView } from '../../shared/bots';
-import { approvalWait, BotHandoffField, BotSendField } from './BotLinks';
+import { approvalWait, BotChannelsField, BotHandoffField, BotSendField } from './BotLinks';
 
 describe('the Bots page', () => {
   it('says each trigger in words', () => {
@@ -176,6 +176,13 @@ describe('the Bots page', () => {
     expect(renderToStaticMarkup(<BotHandoffField id="a" engine="claude" bots={[bots[0]]} value={null} onChange={() => {}} />)).toContain('Add another bot first');
   });
 
+  it('lets agents in the project’s channels message a bot only when the person ticks it, and says why it cannot be ticked', () => {
+    const field = (change: Partial<Parameters<typeof BotChannelsField>[0]> = {}) => renderToStaticMarkup(<BotChannelsField engine="codex" own={false} value={false} onChange={() => {}} {...change} />);
+    expect(field()).toMatch(/<input type="checkbox"\/>Let agents in this project’s channels message it/); expect(field({ value: true })).toContain('checked=""'); expect(field({ engine: 'gemini' })).not.toContain('checkbox'); expect(field({ own: true })).not.toContain('checkbox');
+    const view = { ...NEW_BOT(), id: '55555555-5555-4555-8555-555555555555', routines: [], channels: true, channelRoutine: 'c' } as unknown as BotView; const form = botForm(view);
+    expect(botSave(form)).not.toHaveProperty('channels'); expect(botSave({ ...form, channels: false })).toMatchObject({ channels: false }); expect(botSave({ ...NEW_BOT(), factsText: '' })).not.toHaveProperty('channels'); expect(botSave({ ...NEW_BOT(), factsText: '', channels: true })).toMatchObject({ channels: true });
+    expect(runName(view, { routineId: 'c' })).toBe('Messages from channels'); expect(runName(view, { routineId: 'gone' })).toBe('A deleted routine');
+  });
   it('sends a bot’s jobs from other bots only when they changed', () => {
     const view = { ...NEW_BOT(), id: '55555555-5555-4555-8555-555555555555', routines: [], handoff: { acceptsFrom: ['a'], instruction: 'Review it.', target: 'chat', paused: false, routineId: 'r' } } as unknown as BotView;
     const form = botForm(view); expect(botSave(form)).not.toHaveProperty('handoff'); expect(botSave(form).bot).not.toHaveProperty('routines');
@@ -284,7 +291,7 @@ describe('the Bots page, after the December 2026 critique', () => {
   it('sets a bot’s settings out in parts, with More folded until something in it is set, and names each colour', () => {
     const fresh = renderToStaticMarkup(<BotEditor form={NEW_BOT()} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} discord={{ state: 'off', test: async () => null }} />);
     for (const part of ['Who it is', 'Agent and folder', 'What it may do', 'Instructions', 'Skills and apps']) expect(fresh).toContain(`<h3>${part}</h3>`);
-    expect(fresh.match(/<details class="bot-section bot-more">/g)).toHaveLength(4); expect(fresh).not.toContain('bot-more" open');
+    expect(fresh.match(/<details class="bot-section bot-more">/g)).toHaveLength(5); expect(fresh).not.toContain('bot-more" open');
     expect(fresh).toContain('aria-label="Colour Blue"'); expect(fresh).not.toContain('aria-label="Colour #');
     expect(fresh).toContain('Give the bot a name.'); expect(fresh).not.toContain('Saving a change stops its chat, and any reply in progress; it then starts');
     // Codex at Ask reads beyond the bot's folder, which only a Codex bot's settings say.

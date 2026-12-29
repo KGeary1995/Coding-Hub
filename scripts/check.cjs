@@ -6,7 +6,7 @@ const { spawn, execFileSync } = require('node:child_process'); const fs = requir
 
 const root = path.resolve(__dirname, '..'); const relay = path.join(root, 'relay'); const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'; const python = process.platform === 'win32' ? 'python' : 'python3';
 const jobs = Math.max(1, Number(process.argv.find((arg) => arg.startsWith('--jobs='))?.slice(7)) || 3); const LIMIT_MS = 10 * 60_000;
-const smokes = ['desktop', 'design', 'profiles', 'workbench', 'enterprise', 'productivity', 'models-stability', 'remote', 'linked-bots', 'connector', 'table-seats', 'cloud', 'screen', 'phone-mac-screen', 'runner-desktop', 'close-window'];
+const smokes = ['desktop', 'design', 'profiles', 'workbench', 'enterprise', 'productivity', 'models-stability', 'remote', 'linked-bots', 'connector', 'table-seats', 'cloud', 'screen', 'phone-mac-screen', 'message-bots', 'runner-desktop', 'close-window'];
 const node = (file) => [process.execPath, [`scripts/${file}.cjs`]]; const vitest = (index) => [process.execPath, ['node_modules/vitest/vitest.mjs', 'run', `--shard=${index}/3`, '--maxWorkers=2']];
 /** Steps of one stage may run side by side; the next stage starts once all of them passed. The smokes reuse the build. */
 const stages = [

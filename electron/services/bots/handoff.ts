@@ -21,6 +21,10 @@ export function uuidV5(name: string, namespace: string): string {
 export const handoffRoutineId = (botId: string) => uuidV5('handoff', botId);
 /** A bot's Team room requests run as one routine that is never saved, likewise (docs/bots.md, section 23). */
 export const roomRoutineId = (botId: string) => uuidV5('room', botId);
+/** What agents in channels send it runs as one routine that is never saved, likewise (docs/bots.md, section 26). */
+export const channelRoutineId = (botId: string) => uuidV5('channel', botId);
+/** The sender such a message is counted under in the log: its channel, whichever bot it writes to. */
+export const channelSenderId = (sessionId: string) => uuidV5(sessionId, '6f0a2c1e-9d4b-4c57-8a3e-2b7d1f5e9c60');
 /** A chain's id: the first 8 hex of the run that started it. */
 export const chainOf = (runId: string) => runId.replace(/-/g, '').slice(0, 8).toLowerCase();
 export const jobHash = (job: string) => createHash('sha256').update(job.toLowerCase().replace(/\s+/g, ' ').trim()).digest('hex');

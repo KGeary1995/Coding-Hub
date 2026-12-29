@@ -1,0 +1,78 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Bot } from '../../../shared/bots';
+import type { ChannelBot, ChannelRun } from '../bots/service';
+import { SendAsMe } from '../bots/send-as-me';
+import { ChannelTools, type ChannelSummary } from './channel-tools';
+import type { BotToolsHost } from './bot-tools';
+import { HubError } from './engine-adapter';
+
+/** The bot tools an agent in a channel gets (docs/bots.md, section 26), and Send as me, with a made-up bot service. */
+const RUN = '11111111-1111-4111-8111-111111111111'; const SEAT = '22222222-2222-4222-8222-222222222222';
+const made: ChannelTools[] = []; afterEach(() => { vi.useRealTimers(); for (const item of made.splice(0)) item.close(); });
+const bram = { id: 'b1', name: 'Bram', title: 'Builder', engine: { engine: 'claude', model: '' }, permissions: 'edits', chatSessionId: 'chat-b1' } as unknown as Bot;
+function setup(change: Partial<BotToolsHost> = {}, limited = false) {
+  const state = { takes: true as true | string, run: null as ChannelRun | null, working: false, waiting: null as string | null, on: true }; const sent: unknown[][] = []; const told: [string, string][] = []; const said: string[][] = []; const alerts: string[] = [];
+  const known = (): ChannelBot => ({ bot: bram, name: 'Bram', takes: state.takes });
+  const bot = (_folder: string, name: string, reading = false) => { if (name !== 'Bram') throw new HubError('BOT_TOOLS_BOT', 'This project has no bot of that name.'); if (state.takes !== true && !reading) throw new HubError('BOT_TOOLS_REFUSED', `Bram cannot be messaged from here. ${state.takes}`); return known(); };
+  const asks = new SendAsMe({ bot, say: async (id, text) => { said.push([id, text]); return {}; }, tell: (sessionId, text) => { told.push([sessionId, text]); }, asked: (title) => { alerts.push(title); }, changed: () => {} });
+  const host: BotToolsHost = { folderOf: () => '/p/app', bots: () => [known()], bot, message: (...args) => { sent.push(args); return { name: 'Bram', ahead: 1 }; }, run: () => state.run, replies: (item, count) => [`${item.name}:${count}`], working: () => state.working, waiting: () => state.waiting, doing: () => null, askAsPerson: (from, target, folder, text) => asks.ask(from, target, folder, text), asking: (sessionId, id) => asks.asking(sessionId, id), ...change };
+  const channels: ChannelSummary[] = [{ channel: 1, sessionId: 'me', name: 'Fix the login', engine: 'codex', running: true, waiting: null, folder: '/p/app' }];
+  const tools = new ChannelTools({ enabled: () => state.on, channels: () => channels, sessionOf: (id) => id === RUN ? 'me' : id === SEAT ? 'seat' : null, replies: () => [], send: async () => {}, limits: () => limited ? () => true : null }); made.push(tools); tools.bots = host;
+  return { state, sent, told, said, alerts, asks, tools, run: (action: 'bot-list' | 'bot-message' | 'bot-read' | 'bot-wait', body: unknown, id = RUN) => tools.run(id, action, body) };
+}
+
+describe('the bot tools', () => {
+  it('lists the project’s bots and why one takes no messages', async () => {
+    const env = setup(); expect(await env.run('bot-list', {})).toEqual({ bots: [{ name: 'Bram', title: 'Builder', agent: 'Claude Code', takesMessages: true }] });
+    env.state.takes = 'It is paused.'; expect(await env.run('bot-list', {})).toMatchObject({ bots: [{ takesMessages: false, why: 'It is paused.' }] });
+  });
+  it('sends a message as the channel’s agent, and reads the bot’s last reply, also while it is paused', async () => {
+    const env = setup(); expect(await env.run('bot-message', { bot: 'Bram', text: ' Check it. ' })).toMatchObject({ sent: true, bot: 'Bram', message: expect.stringContaining('1 ahead of it') });
+    expect(env.sent).toEqual([['/p/app', 'Bram', { sessionId: 'me', channel: 1, title: 'Fix the login' }, 'Check it.']]); expect(env.said).toEqual([]);
+    env.state.takes = 'It is paused.'; expect(await env.run('bot-read', { bot: 'Bram' })).toEqual({ bot: 'Bram', replies: ['Bram:1'] });
+    await expect(env.run('bot-message', { bot: 'Bram', text: 'x'.repeat(2001) })).rejects.toThrow(); await expect(env.run('bot-message', { bot: 'Bram', text: 'x', level: 'full' })).rejects.toThrow();
+  });
+  it('is for a channel’s own agent only: no Round Table seat, and none an assistant outside Trace may control', async () => {
+    const env = setup(); await expect(env.run('bot-list', {}, SEAT)).rejects.toMatchObject({ code: 'BOT_TOOLS_CHANNEL' });
+    const limited = setup({}, true); for (const [action, body] of [['bot-list', {}], ['bot-message', { bot: 'Bram', text: 'x' }], ['bot-message', { bot: 'Bram', text: 'x', as_person: true }], ['bot-read', { bot: 'Bram' }], ['bot-wait', { bot: 'Bram' }]] as const) await expect(limited.run(action, body)).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_SHARED' });
+    expect(limited.sent).toEqual([]); expect(limited.asks.open()).toEqual([]);
+  });
+  it('is listed, and answers, only while channel tools are on', async () => {
+    const env = setup(); await env.tools.start(); const url = env.tools.register(RUN)!; const post = async (route: string) => { const answer = await fetch(`${url}/${route}`, { method: 'POST', body: '{}' }); return { status: answer.status, body: await answer.json() as Record<string, unknown> }; };
+    expect((await post('tools')).body).toMatchObject({ channels: true, bots: true }); expect((await post('bot-list')).status).toBe(200);
+    env.state.on = false; expect((await post('tools')).body).toMatchObject({ bots: false }); expect((await post('bot-list')).status).toBe(409);
+  });
+  it('waits for what it sent and gives the answer, or says the bot waits for the person, or that nothing is under way', async () => {
+    const env = setup(); expect(await env.run('bot-wait', { bot: 'Bram' })).toEqual({ bot: 'Bram', outcome: 'idle' });
+    vi.useFakeTimers(); env.state.run = { going: true, result: 'running', note: 'Sent to the bot’s chat.', reply: null };
+    const wait = env.run('bot-wait', { bot: 'Bram' }); await vi.advanceTimersByTimeAsync(1000); env.state.run = { going: false, result: 'done', note: 'Replied in the bot’s chat.', reply: 'All good.' }; await vi.advanceTimersByTimeAsync(1000);
+    expect(await wait).toEqual({ bot: 'Bram', outcome: 'done', note: 'Replied in the bot’s chat.', reply: 'All good.' });
+    // Asked again once it is over: idle, with what became of the last one.
+    expect(await env.run('bot-wait', { bot: 'Bram' })).toMatchObject({ outcome: 'idle', yourLast: { outcome: 'done', reply: 'All good.' } });
+    env.state.run = { going: true, result: 'running', note: 'n', reply: null }; env.state.waiting = 'Allow edit?'; expect(await env.run('bot-wait', { bot: 'Bram' })).toEqual({ bot: 'Bram', outcome: 'waiting', waiting: 'Allow edit?' });
+    env.state.waiting = null; const late = env.run('bot-wait', { bot: 'Bram', timeoutSeconds: 1 }); await vi.advanceTimersByTimeAsync(1500); expect(await late).toEqual({ bot: 'Bram', outcome: 'timeout', note: 'n' });
+    // A turn the person's own message began.
+    env.state.run = null; env.state.working = true; const theirs = env.run('bot-wait', { bot: 'Bram' }); await vi.advanceTimersByTimeAsync(600); env.state.working = false; await vi.advanceTimersByTimeAsync(600); expect(await theirs).toEqual({ bot: 'Bram', outcome: 'turn-ended' });
+  });
+});
+describe('Send as me', () => {
+  const ask = (env: ReturnType<typeof setup>, text = 'Yes, go ahead.') => env.run('bot-message', { bot: 'Bram', text, as_person: true });
+  it('shows the person the whole text and sends it only on their yes, then tells the channel', async () => {
+    const env = setup(); expect(await ask(env)).toMatchObject({ sent: false, asked: true }); expect(env.said).toEqual([]); expect(env.sent).toEqual([]);
+    expect(env.asks.open()).toEqual([expect.objectContaining({ kind: 'bot', assistant: 'CH1 (Fix the login)', channel: 'Bram', project: 'app', agent: 'Claude Code', level: 'Allow edits', full: false, text: 'Yes, go ahead.' })]); expect(env.alerts).toEqual(['CH1 (Fix the login) wants to send Bram a message as you']);
+    // One at a time, and a wait says whose turn it is.
+    await expect(ask(env, 'And this.')).rejects.toMatchObject({ code: 'BOT_TOOLS_ASKED' }); expect(await env.run('bot-wait', { bot: 'Bram' })).toMatchObject({ outcome: 'waiting', waiting: expect.stringContaining('Send as me') });
+    const { id } = env.asks.open()[0]; await env.asks.decide(id, true); expect(env.said).toEqual([['b1', 'Yes, go ahead.']]); expect(env.told).toEqual([['me', expect.stringMatching(/^\[Message from Trace: not the person\]\nThe person sent your message to Bram as their own\./)]]);
+    await expect(env.asks.decide(id, true)).rejects.toMatchObject({ code: 'CONNECTOR_ASK' }); expect(env.said).toHaveLength(1);
+  });
+  it('sends nothing on a no, and does not ask the same again soon', async () => {
+    const env = setup(); await ask(env); await env.asks.decide(env.asks.open()[0].id, false); expect(env.said).toEqual([]); expect(env.told[0][1]).toContain('chose not to send');
+    await expect(ask(env, 'yes,  GO ahead.')).rejects.toMatchObject({ code: 'BOT_TOOLS_DECLINED' }); expect(env.asks.open()).toEqual([]); expect(await ask(env, 'Something else.')).toMatchObject({ asked: true });
+  });
+  it('looks again as the person answers: a bot turned off or paused meanwhile gets nothing, and both are told why', async () => {
+    const env = setup(); await ask(env); env.state.takes = 'It is paused.'; await expect(env.asks.decide(env.asks.open()[0].id, true)).rejects.toThrow(/It is paused/); expect(env.said).toEqual([]); expect(env.told[0][1]).toContain('was not sent: Bram cannot be messaged from here. It is paused.');
+  });
+  it('is over after 10 minutes', async () => {
+    vi.useFakeTimers(); const env = setup(); await ask(env); await vi.advanceTimersByTimeAsync(10 * 60_000 + 1); expect(env.asks.open()).toEqual([]); expect(env.said).toEqual([]); expect(env.told[0][1]).toContain('did not answer within 10 minutes');
+  });
+});

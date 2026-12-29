@@ -11,7 +11,7 @@ import { HubError } from '../cli/engine-adapter';
 /**
  * Bots' settings that came after bots.json (docs/bots.md, sections 14 to 17): each routine's "Tell me" choice, the quiet
  * hours, each bot's "Use my Claude.ai connectors and plugins too" switch (`outside`), Claude account profile
- * (`profile`), hand-off opt-in (`handoff`) and Post to Discord (`discord`), and the web addresses results also go to (`webhooks`), in `bots-extra.json`. Apart from bots.json, whose schema is strict, so a Trace before this one still reads its bots;
+ * (`profile`), hand-off opt-in (`handoff`), messages from channels (`channels`) and Post to Discord (`discord`), and the web addresses results also go to (`webhooks`), in `bots-extra.json`. Apart from bots.json, whose schema is strict, so a Trace before this one still reads its bots;
  * written as it is (local-store.ts: a temp file renamed, links refused). A routine with no entry is told `important`; a bot
  * with none uses only its own skills and apps, signed in as Claude Code's default login.
  */
@@ -42,7 +42,7 @@ const extraSchema = z.object({
   routines: z.record(z.uuid(), z.object({ notify: notifyPolicySchema }).strict()).refine((value) => Object.keys(value).length <= MAX_ENTRIES, 'Too many routines.'),
   quiet: quietHoursSchema.nullable(),
   // An entry's keys this Trace does not know (a later Trace's) are dropped, not a reason to refuse the file.
-  bots: z.record(z.uuid(), z.object({ outside: z.boolean().optional(), profile: z.uuid().optional(), handoff: handoffSchema.optional(), discord: discordSchema.optional() }).strip()).refine((value) => Object.keys(value).length <= MAX_BOTS, 'Too many bots.').default({}),
+  bots: z.record(z.uuid(), z.object({ outside: z.boolean().optional(), profile: z.uuid().optional(), handoff: handoffSchema.optional(), channels: z.boolean().optional(), discord: discordSchema.optional() }).strip()).refine((value) => Object.keys(value).length <= MAX_BOTS, 'Too many bots.').default({}),
   webhooks: z.object({ routines: z.record(z.uuid(), destinationSchema).refine((value) => Object.keys(value).length <= MAX_ENTRIES, 'Too many web addresses.'), bots: z.record(z.uuid(), destinationSchema).refine((value) => Object.keys(value).length <= MAX_BOTS, 'Too many web addresses.') }).strip().default({ routines: {}, bots: {} }),
 }).strip();
 type Extra = z.infer<typeof extraSchema>;
@@ -74,19 +74,22 @@ export class BotExtra {
   profile(botId: string): string | null { try { return this.data().bots[botId]?.profile ?? null; } catch { return null; } }
   /** Which bots may hand this one work, and how it takes it; null (accepts from no one) when it has none, or the file cannot be read. */
   handoff(botId: string): HandoffSettings | null { try { return this.data().bots[botId]?.handoff ?? null; } catch { return null; } }
+  /** Whether agents in its project's channels may message it (docs/bots.md, section 26): off when it has no entry, or the file cannot be read. */
+  channels(botId: string): boolean { try { return this.data().bots[botId]?.channels === true; } catch { return false; } }
   /** A bot's Post to Discord choices, or null: off (also while the file cannot be read). */
   discord(botId: string): DiscordBotSettings | null { try { return this.data().bots[botId]?.discord ?? null; } catch { return null; } }
   /**
-   * A bot's switch, profile, hand-off opt-in and Post to Discord, each left as it was when not given. Only what differs from
+   * A bot's switch, profile, hand-off opt-in, messages from channels and Post to Discord, each left as it was when not given. Only what differs from
    * the default is kept (switch on, a named profile, a hand-off that names a bot or says something, Discord on): a bot with
    * none has no entry.
    */
-  setBot(botId: string, change: { outside?: boolean; profile?: string | null; handoff?: HandoffSettings | null; discord?: DiscordBotSettings | null }) {
+  setBot(botId: string, change: { outside?: boolean; profile?: string | null; handoff?: HandoffSettings | null; channels?: boolean; discord?: DiscordBotSettings | null }) {
     const data = this.data(); const bots = { ...data.bots }; const was = bots[botId] ?? {}; delete bots[botId];
     const outside = change.outside ?? was.outside === true; const profile = change.profile === undefined ? was.profile : change.profile ?? undefined;
     const given = change.handoff === undefined ? was.handoff : change.handoff ?? undefined; const handoff = given && (given.acceptsFrom.length || given.instruction.trim() || given.paused) ? given : undefined;
     const discord = change.discord === undefined ? was.discord : change.discord ?? undefined;
-    const entry = { ...(outside ? { outside: true as const } : {}), ...(profile ? { profile } : {}), ...(handoff ? { handoff } : {}), ...(discord ? { discord: discordEntry(discord) } : {}) };
+    const channels = change.channels ?? was.channels === true;
+    const entry = { ...(outside ? { outside: true as const } : {}), ...(profile ? { profile } : {}), ...(handoff ? { handoff } : {}), ...(channels ? { channels: true as const } : {}), ...(discord ? { discord: discordEntry(discord) } : {}) };
     this.write({ ...data, bots: Object.keys(entry).length ? { ...bots, [botId]: entry } : bots });
   }
   /** A deleted bot's entry goes with it, and so does its place in other bots' hand-off lists. */

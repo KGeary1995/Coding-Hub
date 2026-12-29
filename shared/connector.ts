@@ -68,9 +68,10 @@ export interface ConnectorLogEntry { at: string; assistant: string; tool: string
  * Something an assistant wants to do, waiting for the person: shown whole, in the window and on phones that may start and
  * stop agents. `level`: the agent's permission level in words, `full` when that is Full access. `state`: the channel's now.
  * `text`: the message, or the task's title and details, whole. `account`: whose account the agent runs on, by name.
+ * `bot`: no assistant's, but an agent's in a channel (`assistant`: its label), to send a bot (`channel`) this text as the person (docs/bots.md, section 26).
  */
-export interface ConnectorAsk { id: string; assistant: string; kind: 'message' | 'start' | 'stop' | 'open' | 'task'; project: string; channel: string | null; agent: string | null; account: string | null; level: string | null; full: boolean; state: string | null; text: string | null; at: string; expiresAt: string }
-/** What a phone that may start and stop agents is told: whether assistants can reach Trace, which, and what waits. Null where there is no connector. */
+export interface ConnectorAsk { id: string; assistant: string; kind: 'message' | 'start' | 'stop' | 'open' | 'task' | 'bot'; project: string; channel: string | null; agent: string | null; account: string | null; level: string | null; full: boolean; state: string | null; text: string | null; at: string; expiresAt: string }
+/** What a phone that may start and stop agents is told: whether assistants can reach Trace, which, and what waits (an agent's Send as me too, whether they can or not). Null where there is no connector and nothing waits. */
 export interface RemoteAssistants { on: boolean; names: string[]; asks: ConnectorAsk[] }
 /** A request in one line, and its button's word. */
 export function askWords(ask: Pick<ConnectorAsk, 'assistant' | 'kind' | 'channel' | 'agent' | 'project'>): { title: string; yes: string; no: string } {
@@ -80,6 +81,7 @@ export function askWords(ask: Pick<ConnectorAsk, 'assistant' | 'kind' | 'channel
     case 'start': return { title: `${assistant} wants to start “${channel}”`, yes: 'Start', no: 'Don’t start' };
     case 'stop': return { title: `${assistant} wants to stop “${channel}”`, yes: 'Stop it', no: 'Leave it' };
     case 'open': return { title: `${assistant} wants to open a new ${agent} channel in ${project}`, yes: 'Open', no: 'Don’t open' };
+    case 'bot': return { title: `${assistant} wants to send this to “${channel}” as you`, yes: 'Send as me', no: 'Cancel' };
     case 'task': return { title: `${assistant} wants to add a task to ${project}`, yes: 'Add', no: 'Don’t add' };
   }
 }

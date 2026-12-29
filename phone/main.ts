@@ -835,7 +835,7 @@ function renderNeeds() {
   const planned = channels.filter((channel) => channel.review && !channel.attention && (!shownComputer || channel.computer?.id === shownComputer));
   const flagged = phoneTasks.filter((task) => taskFlag(task));
   const why = (task: RemoteTask) => taskFlag(task) ?? '';
-  const asks = me?.canRun && assistants?.on ? assistants.asks : [];
+  const asks = me?.canRun && assistants ? assistants.asks : [];
   box.hidden = !asking.length && !planned.length && !flagged.length && !asks.length;
   // Its heading and list are kept and updated in place (audit A2), so a focused request keeps the focus.
   const count = String(asking.length + planned.length + flagged.length + asks.length);
@@ -848,7 +848,7 @@ function renderNeeds() {
     ...planned.map((channel) => ({ key: `plan:${channel.sessionId}`, element: h('li', {}, h('button', { type: 'button', className: 'need waiting', onclick: () => showChannel(channel.sessionId) }, h('strong', {}, `CH${channel.channel}: a Round Table plan waits for your approval`), h('span', {}, channel.title))) })),
     ...flagged.map((task) => ({ key: `task:${task.id}`, element: h('li', {}, h('button', { type: 'button', className: `need ${task.outcome ?? 'review'}`, onclick: () => showTab('tasks') }, h('strong', {}, task.title), h('span', {}, `${task.channel ? `CH${task.channel} · ` : ''}${why(task)}`))) }))]);
 }
-/** What assistants in the cloud ask (the Trace connector), as the computer last said; null where there are none, or this phone may not answer. */
+/** What assistants in the cloud ask (the Trace connector; none while paused), and what agents would send a bot as the person, as the computer last said; null where there is neither, or this phone may not answer. */
 let assistants: RemoteAssistants | null = null; let asksOpen: { draw: () => void } | null = null;
 /** Everything an assistant wrote, with the two answers; it stays open, and says so, once nothing waits any more. */
 function showAsks() {
@@ -856,7 +856,7 @@ function showAsks() {
   const body = h('div', { className: 'assistant-asks' }); const said = h('p', { className: 'error', aria: { role: 'alert' } });
   const sheet = h('div', { className: 'copy-sheet', aria: { role: 'dialog', modal: 'true', label: 'Assistants' } }, h('div', { className: 'copy-bar' }, h('strong', {}, 'Assistants'), h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Done')), said, body);
   const draw = () => {
-    const asks = assistants?.on ? assistants.asks : [];
+    const asks = assistants?.asks ?? [];
     // One at a time, its buttons after a moment: a second tap, or one meant for what was drawn here before, answers nothing.
     drawKeyed(body, asks.length ? asks.slice(0, 1).map((ask) => {
       const { title, yes, no } = askWords(ask); const answer = (allow: boolean) => async () => {
@@ -866,7 +866,7 @@ function showAsks() {
       const buttons = [h('button', { type: 'button', disabled: true, onclick: answer(false) }, no), h('button', { type: 'button', className: 'primary', disabled: true, onclick: answer(true) }, yes)]; setTimeout(() => { for (const button of buttons) button.disabled = false; }, CONNECTOR_ARM_MS);
       return { key: ask.id, element: h('section', { className: 'assistant-ask', aria: { label: title } }, h('h2', {}, title), h('p', { className: `dim${ask.full ? ' full' : ''}` }, askFacts(ask)), ask.text && h('p', { className: 'dim' }, askLength(ask.text)), ask.text && h('p', { className: 'assistant-ask-text' }, ask.text),
         h('div', { className: 'row' }, ...buttons), asks.length > 1 && h('p', { className: 'dim' }, `${asks.length - 1} more after this one.`)) };
-    }) : [{ key: 'none', element: h('p', { className: 'dim' }, assistants ? 'Nothing waits for you.' : 'This phone cannot answer assistants, or none is connected.') }]);
+    }) : [{ key: 'none', element: h('p', { className: 'dim' }, assistants ? 'Nothing waits for you.' : 'Nothing waits for you, or this phone may not answer it.') }]);
   };
   asksOpen = { draw }; draw(); const close = openSheet(sheet, () => { asksOpen = null; });
 }

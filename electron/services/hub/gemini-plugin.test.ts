@@ -65,6 +65,6 @@ describe('Trace’s plugin for Gemini (agy)', () => {
   });
   it('allows Trace’s memory tools and the channel tools that only look, by agy’s server names', () => {
     expect(GEMINI_TOOL_RULES).toContain('mcp(trace_memory/memory_context)'); expect(GEMINI_TOOL_RULES).toContain('mcp(trace_memory/write_handoff)'); expect(GEMINI_TOOL_RULES).toContain('mcp(trace_channels/read_channel)');
-    expect(GEMINI_TOOL_RULES.some((rule) => /send_to_channel|add_task|update_task|\*/.test(rule))).toBe(false);
+    expect(GEMINI_TOOL_RULES.some((rule) => /send_to_channel|message_bot|add_task|update_task|\*/.test(rule))).toBe(false);
   });
 });

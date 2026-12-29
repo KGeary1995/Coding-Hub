@@ -10,6 +10,7 @@ import { gh, PullRequestWatch, readFailure, readPullRequest } from './services/w
 import { processUsage } from './services/bots/team-health';
 import { BotService, type SealedSpawn } from './services/bots/service';
 import { BotChats, exitReason } from './services/bots/chats';
+import { SendAsMe } from './services/bots/send-as-me';
 import { DiscordService } from './services/bots/discord/service';
 import { LocalHookServer } from './services/bots/local-hook';
 import { BOT_HOOK_PORT, botMemoryKey } from '../shared/bots';
@@ -230,6 +231,8 @@ let remote: RemoteServer | null = null;
 let linked: LinkedComputers | null = null;
 let screens: ScreenSharing | null = null;
 let connector: Connector | null = null;
+/** What agents in channels would send a bot as the person, waiting for them (docs/bots.md, section 26). */
+let sendAsMe: SendAsMe | null = null;
 let cloudSessions: CloudSessionService | null = null;
 let screenShare: ScreenShare | null = null;
 /** Start/stop requests from linked computers, waiting for the desktop window to carry them out. */
@@ -614,7 +617,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     // Its run is running again in history and its log goes on: this launch had marked it interrupted (WorkspaceStorage.resumeRun).
     if (isAgentConfig(meta.config)) try { storage?.resumeRun(session as AgentRunningSession, meta.config); } catch { reportStorageError('This run\'s later output could not be saved to local history. The CLI session is still available.'); }
     // What an update since brought to agents as they start, which this one goes on without: the window says so (UpdatedAgents.tsx).
-    if (isAgentConfig(meta.config)) { const missing = missingFrom({ trace: meta.trace, startedAt: storage?.runStartedAt(session.runId) }, (setting) => preference((saved) => saved[setting] !== false, true)); if (missing.length) session.missing = missing; }
+    if (isAgentConfig(meta.config)) { const missing = missingFrom({ trace: meta.trace, startedAt: storage?.runStartedAt(session.runId) }, (setting) => preference((saved) => setting === 'channelTools' ? saved[setting] === true : saved[setting] !== false, true)); if (missing.length) session.missing = missing; }
     const config = meta.config; if (session.engine === 'claude' && isBuiltInAgent(config) && config.engine === 'claude') try { hub?.telemetry?.adopt(session as BuiltInRunningSession, config, config.accountProfileId ? claudeProfiles.directory(config.accountProfileId) : undefined); } catch { hostHealth?.record('telemetry-read-failed'); }
   },
   pluginTile: (plugin) => { if (!plugins) throw new HubError('PLUGIN_TILE', 'Plugins are unavailable: Trace\'s storage could not be opened.'); return plugins.tile(plugin.id, plugin.tile); },
@@ -828,6 +831,11 @@ let bots: BotService | null = null;
 let botChats: BotChats | null = null;
 /** bot-chats.json could not be read, and no window has been told yet. */
 let botChatsUnread = false;
+/** The person's message to a bot from outside its page: a phone, or their Send as me (docs/bots.md, sections 22 and 26). */
+async function sayToBot(botId: string, text: string, images: import('../shared/chat').ChatImage[]): Promise<{ queued?: true }> {
+  if (!botChats) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.');
+  if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return botChats.say(botId, text, images);
+}
 /** Whether a session is a channel of the saved workspace (a bot's chat open as a tile is the window's, not the host's). */
 const inWorkspace = (sessionId: string) => { try { return Boolean(storage?.load()?.sessions.some((session) => session.id === sessionId)); } catch { return false; } };
 /** Keeps the agents' CLIs up to date (Settings → Agents; cli/agent-updates.ts): built with the bots, whose runs it waits for. */
@@ -1919,6 +1927,22 @@ else app.whenReady().then(() => {
     add: async (fields) => { refuseDataWrite(); return await tasks.execute({ action: 'task-save', ...fields, sessionId: null, scope: ['**'], status: 'queued', verificationId: null }) as Task; },
     status: async (id, status) => await setTaskStatus({ action: 'task-status', id, status }) as Task,
   };
+  /** Bots for agents in channels (docs/bots.md, section 26), and what an agent would send one as the person. */
+  const botsReady = () => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return bots; };
+  sendAsMe = new SendAsMe({
+    bot: (folder, name) => botsReady().channelBot(folder, name), say: async (botId, text) => { if (botChats?.tiled(botsReady().store.bot(botId).chatSessionId)) throw new HubError('BOT_CHAT_OPEN', 'Its chat is open as a channel. Write to it there.'); return sayToBot(botId, text, []); },
+    tell: (sessionId, text) => { void sendToChannel(sessionId, text).catch(() => {}); },
+    asked: (title, body, bot) => { desktopAlert({ title, body, target: { view: 'bots', bot } }); void remote?.assistantAlert(title, body).catch(() => {}); },
+    changed: () => { sendToRenderer(IPC_CHANNELS.connectorChanged, null); remote?.assistantsChanged(); },
+  });
+  channelTools.bots = {
+    folderOf: (runId) => manager.running().find((run) => run.runId === runId)?.cwd ?? null,
+    bots: (folder) => botsReady().channelBots(folder), bot: (folder, name, reading) => botsReady().channelBot(folder, name, reading),
+    message: (folder, name, from, text) => { refuseDataWrite(); return botsReady().messageFromChannel(folder, name, from, text); }, run: (botId, sessionId) => botsReady().channelRun(botId, sessionId),
+    replies: (bot, count) => { const source = transcriptSource(bot.chatSessionId); return source ? writtenReplies(source.engine, source.file, count).map((reply) => reply.text) : []; },
+    working: (bot) => manager.midTurn(bot.chatSessionId), waiting: (bot) => channelTools.waitingOf(bot.chatSessionId), doing: (bot) => botsReady().doing(bot),
+    askAsPerson: (from, bot, folder, text) => { refuseDataWrite(); return sendAsMe!.ask(from, bot, folder, text); }, asking: (sessionId, botId) => sendAsMe!.asking(sessionId, botId),
+  };
   /**
    * Discord (docs/bots.md, section 18): its token kept only as the system encrypts it (systemCipher), and never sent to the
    * window; its state changes tell the window as the bots' do.
@@ -2270,7 +2294,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     running: () => manager.running(),
     write: (reference, data) => { const held = heldInput(turnGate.deliver(reference.sessionId, data.includes('\r'), () => manager.writeRemote(reference, data))); drafts.input(reference.sessionId, data); return held; },
     control: (sessionId, control) => controlChannel(sessionId, control),
-    assistants: { read: () => connector?.forPhones() ?? null, decide: async (id, allow) => { if (!connector) throw new HubError('CONNECTOR_UNAVAILABLE', 'Assistants are not available on this computer.'); await connector.decide(id, allow); }, pause: () => connector?.pause() },
+    assistants: { read: () => { const known = connector?.forPhones() ?? null; const own = sendAsMe?.open() ?? []; return known || own.length ? { on: known?.on ?? false, names: known?.names ?? [], asks: [...own, ...(known?.asks ?? [])] } : null; }, decide: async (id, allow) => { if (sendAsMe?.has(id)) return sendAsMe.decide(id, allow); if (!connector) throw new HubError('CONNECTOR_UNAVAILABLE', 'Assistants are not available on this computer.'); await connector.decide(id, allow); }, pause: () => connector?.pause() },
     work: (family, who, body) => remoteWork.handle(family, who, body),
     channelSettings, changeChannel: (change) => askWindow({ settings: change }),
     // A phone's everyday settings (shared/phone-settings.ts) are saved as the window's own are (updateConfig, in the hub),
@@ -2353,7 +2377,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       return bots.store.bots().filter((bot) => bot.engine.engine !== 'gemini').map((bot) => { const chat = hosted.find((item) => item.botId === bot.id); const state = manager.chatState(bot.chatSessionId); const attention = remote?.attentionOf(bot.chatSessionId) ?? null;
         return { botId: bot.id, sessionId: bot.chatSessionId, running: Boolean(state), runId: state?.runId ?? null, busy: Boolean(state?.turnOpen), waiting: chat?.waiting?.message ?? attention, workspace: saved.has(bot.chatSessionId), queued: chat?.queued ?? 0, name: bot.name, ...(bots!.discordTeam(bot) ? { team: bots!.discordTeam(bot)!.name } : {}), engine: bot.engine.engine as 'claude' | 'codex' | 'custom', ...(bot.engine.engine === 'custom' ? { agentName: customAgents?.look(bot.engine.agent)?.name ?? bot.engine.agent } : {}) }; }); },
     botAsks: () => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return bots.data().bots.flatMap((bot) => { const asks = botAsks(bot); const team = asks ? bots!.discordTeam(bot)?.name : undefined; return asks ? [{ botId: bot.id, name: bot.name, ...(team ? { team } : {}), asks }] : []; }); },
-    botChatSay: async (botId, text, images) => { if (!botChats) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return botChats.say(botId, text, images); },
+    botChatSay: (botId, text, images) => sayToBot(botId, text, images),
     botChatName: (sessionId) => botChats?.nameOf(sessionId) ?? null,
     taskStatus: async (id, status) => { await setTaskStatus({ action: 'task-status', id, status }); },
     // A phone's task work (remote-server.ts): through the same Tasks service as the board, with the same checks; the window reads the board again.
@@ -2514,7 +2538,9 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     if (action.startsWith('remote-')) return remoteControl(payload);
     if (action.startsWith('linked-')) return linkedRequest(payload);
     if (action.startsWith('cloud-')) { if (!cloudSessions) throw new HubError('CLOUD_UNAVAILABLE', 'Cloud sessions need writable local storage.'); return cloudSessions.request(payload); }
-    if (action.startsWith('connector-')) { if (!connector) throw new HubError('CONNECTOR_UNAVAILABLE', 'The connector needs writable local storage.'); return action === 'connector-decide' ? (({ id, allow }) => connector.decide(id, allow))(decideSchema.parse(payload)) : connector.request(payload); }
+    if (action.startsWith('connector-')) { if (!connector) throw new HubError('CONNECTOR_UNAVAILABLE', 'The connector needs writable local storage.'); // An agent's Send as me waits beside what assistants ask: one card at a time, whoever asks.
+      const status = action !== 'connector-decide' ? await connector.request(payload) : await (async ({ id, allow }) => sendAsMe?.has(id) ? (await sendAsMe.decide(id, allow), connector!.status()) : connector!.decide(id, allow))(decideSchema.parse(payload));
+      return { ...status, asks: [...sendAsMe?.open() ?? [], ...status.asks] }; }
     if (action === 'channel-transcript') return channelTranscript(z.object({ action: z.literal('channel-transcript'), sessionId: z.string().min(1).max(100) }).strict().parse(payload).sessionId);
     if (action === 'channel-task-transcript') { const request = z.object({ action: z.literal('channel-task-transcript'), sessionId: z.string().min(1).max(100), mark: z.string().regex(/^Task t-[0-9a-f]{8}:$/) }).strict().parse(payload); return taskTranscript(request.sessionId, request.mark); }
     // Waiting (at most 2 s) for the logs' latest growth answers with current numbers in one ask.

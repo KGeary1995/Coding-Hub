@@ -47,7 +47,8 @@
     "test:screen": "npm run build && node scripts/screen-smoke.cjs",
     "test:screen-service": "npm run build && node scripts/screen-service-smoke.cjs",
     "test:phone-screen": "npm run build && node scripts/phone-screen-smoke.cjs",
-    "test:phone-mac-screen": "npm run build && node scripts/phone-mac-screen-smoke.cjs"
+    "test:phone-mac-screen": "npm run build && node scripts/phone-mac-screen-smoke.cjs",
+    "test:message-bots": "npm run build && node scripts/message-bots-smoke.cjs"
   },
   "engines": {
     "node": ">=22.18.0"

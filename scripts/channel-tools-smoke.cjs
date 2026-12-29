@@ -40,9 +40,15 @@ eachServers(async (servers, which) => {
     assert.deepEqual((await tool('list_tasks', {})).value.tasks.map((item) => item.title), ['Parser']);
     assert.equal((await tool('update_task', { id: board[0].id, status: 'review', note: 'Ready.' })).value.task.notes, 'CH1: Ready.');
     const done = await tool('update_task', { id: board[0].id, status: 'done' }); assert.equal(done.error, true); assert.match(done.value, /Only the person moves a task to Done/);
+    // The bot tools: listed once Trace's bots are there, while the channel tools are on; the text and who it is from reach the bots' side.
+    tasksOn = false; const told = []; const bram = { id: 'b', name: 'Bram', title: 'Builder', engine: { engine: 'claude', model: '' } }; const known = { bot: bram, name: 'Bram', takes: true };
+    tools.bots = { folderOf: () => '/p', bots: () => [known], bot: () => known, message: (folder, name, from, text) => { told.push([folder, name, from.channel, text]); return { name, ahead: 0 }; }, run: () => null, replies: () => ['Checked.'], working: () => false, waiting: () => null, doing: () => null, askAsPerson: (from, target, folder, text) => { told.push(['as the person', from.label, text]); return 'asked'; }, asking: () => false };
+    const bots = ['list_bots', 'message_bot', 'read_bot', 'wait_for_bot']; assert.deepEqual((await names()).slice(4), bots); assert.deepEqual((await tool('list_bots', {})).value.bots, [{ name: 'Bram', title: 'Builder', agent: 'Claude Code', takesMessages: true }]);
+    assert.equal((await tool('message_bot', { bot: 'Bram', text: 'Check it.' })).value.sent, true); assert.equal((await tool('message_bot', { bot: 'Bram', text: 'Yes.', as_person: true })).value.sent, false); assert.deepEqual(told, [['/p', 'Bram', 1, 'Check it.'], ['as the person', 'CH1 (Planner)', 'Yes.']]);
+    assert.deepEqual((await tool('read_bot', { bot: 'Bram' })).value.replies, ['Checked.']); assert.equal((await tool('wait_for_bot', { bot: 'Bram' })).value.outcome, 'idle'); tasksOn = true;
     on = false; const off = await tool('list_channels', {}); assert.equal(off.error, true); assert.match(off.value, /Channel tools are off/);
     assert.deepEqual(await names(), ['list_tasks', 'add_task', 'update_task']);
     tasksOn = false; assert.deepEqual(await names(), []); const tasksOff = await tool('list_tasks', {}); assert.equal(tasksOff.error, true); assert.match(tasksOff.value, /Task tools are off/);
-    console.log('PASS (' + which + '): channel-tools MCP server: list, read, send (marked as from the asking channel), wait for a turn to end, refusing the own channel, the task tools (listed per setting, never Done), and each group stopping once turned off');
+    console.log('PASS (' + which + '): channel-tools MCP server: list, read, send (marked as from the asking channel), wait for a turn to end, refusing the own channel, the task tools (listed per setting, never Done), the bot tools, and each group stopping once turned off');
   } finally { child.kill(); tools.close(); }
 }).catch((error) => { console.error(error); process.exit(1); });
