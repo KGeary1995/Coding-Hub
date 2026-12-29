@@ -1,14 +1,15 @@
 ## What's new
 
-1.124.2 makes Undo on the Bots page keep what you did in between.
+1.124.2 keeps a pause and a team lead you set before pressing Undo on the Bots page, and keeps Team room jobs from getting stuck.
 
 **Bots**
 
 - **Undo keeps a pause.** If you removed a team, paused the bots there now and then pressed **Undo**, the team came back without your pause, so a scheduled bot could start again. The pause now stays, on the background runner too.
-- **Undo keeps your choice of lead.** A lead you chose after removing a team stays its lead when the team comes back.
+- **Undo keeps your choice of lead.** A lead you chose after removing a team stays its lead when the team comes back. The one exception: when Undo gives a copy of the project its own team back, a bot of that copy no longer leads the main team.
 - **Team lead means it leads.** After any Undo, a bot Trace titled Team lead really leads its team, or has its own title back. A title you typed yourself is left alone.
+- **Team room jobs finish where you asked them.** If a bot changed teams while it had a job and Trace restarted, the job could stay "working" or "waiting" for good. It now ends in the room it was asked in. A waiting job does not start while that room's team is paused.
 
-This is the same for Claude Code, Codex and Gemini.
+This is the same for Claude Code, Codex and Gemini. Gemini bots take no Team room jobs, as before.
 
 1.124.1 fixes Undo after you remove the lead of a copy's own team.
 
