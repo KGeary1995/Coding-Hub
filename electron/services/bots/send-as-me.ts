@@ -4,6 +4,7 @@ import { folderName } from '../../../shared/channel-name';
 import type { Bot, BotLevel } from '../../../shared/bots';
 import { HubError } from '../cli/engine-adapter';
 import { ConnectorAsks } from '../connector/asks';
+import type { Bound } from './chats';
 import type { ChannelBot } from './service';
 
 const LEVELS: Record<BotLevel, string> = { ask: 'Ask', edits: 'Allow edits', full: 'Full access' };
@@ -14,8 +15,8 @@ export interface SendAsMeHost {
   bot(folder: string, name: string): ChannelBot;
   /** Whether its chat is open as a channel, where the person writes themselves. */
   open(bot: Bot): boolean;
-  /** The person's own message to a bot, as from its page. */
-  say(botId: string, text: string): Promise<{ queued?: true }>;
+  /** The person's own message to a bot, as from its page; `bound`: what it still has to pass as it goes out. */
+  say(botId: string, text: string, bound: Bound): Promise<{ queued?: true }>;
   /** A line from Trace in the asking channel. */
   tell(sessionId: string, text: string): void;
   /** Something waits for the person: an alert, here and on phones. */
@@ -49,15 +50,16 @@ export class SendAsMe {
     if (this.asks.openOf(from.sessionId).length) return 'open'; const { bot, name } = target;
     const same = JSON.stringify([from.sessionId, bot.id, text.toLowerCase().replace(/\s+/g, ' ')]); if ((this.declined.get(same) ?? 0) > Date.now()) return 'declined'; this.declined.delete(same);
     const engine = bot.engine.engine; const level = bot.permissions;
+    // As it is now: turned off, paused, another bot of that name, or not what the card says of it since, it is not sent. Asked
+    // as the person answers, and again as it goes out: it may wait for a free chat, and its bot be changed meanwhile.
+    const check = () => {
+      const now = this.host.bot(folder, name); if (now.bot.id !== bot.id) throw new HubError('BOT_TOOLS_REFUSED', `${name} is another bot now, so nothing was sent.`);
+      if (now.bot.permissions !== level) throw new HubError('BOT_TOOLS_REFUSED', `${name} is at ${LEVELS[now.bot.permissions]} now, not ${LEVELS[level]} as the card said, so nothing was sent.`);
+      if (now.bot.engine.engine !== engine) throw new HubError('BOT_TOOLS_REFUSED', `${name} runs another agent now, so nothing was sent.`);
+      if (this.host.open(now.bot)) throw new HubError('BOT_CHAT_OPEN', 'Its chat is open as a channel. Write to it there.');
+    };
     const ask = this.asks.add({ assistant: from.sessionId, sessionId: from.sessionId, same, shown: { assistant: from.label, kind: 'bot', project: folderName(folder), channel: name, agent: engine === 'custom' ? null : ENGINE_TITLE[engine], account: null, level: LEVELS[level], full: level === 'full', state: null, text },
-      act: async () => {
-        // As it is now: turned off, paused, another bot of that name, or not what the card says of it since, it is not sent.
-        const now = this.host.bot(folder, name); if (now.bot.id !== bot.id) throw new HubError('BOT_TOOLS_REFUSED', `${name} is another bot now, so nothing was sent.`);
-        if (now.bot.permissions !== level) throw new HubError('BOT_TOOLS_REFUSED', `${name} is at ${LEVELS[now.bot.permissions]} now, not ${LEVELS[level]} as you were shown, so nothing was sent.`);
-        if (now.bot.engine.engine !== engine) throw new HubError('BOT_TOOLS_REFUSED', `${name} runs another agent now, so nothing was sent.`);
-        if (this.host.open(now.bot)) throw new HubError('BOT_CHAT_OPEN', 'Its chat is open as a channel. Write to it there.');
-        return (await this.host.say(bot.id, text)).queued ? 'It goes to it as soon as one of the bots’ chats is free.' : 'wait_for_bot waits for its answer.';
-      } }, false);
+      act: async () => { check(); return (await this.host.say(bot.id, text, { check, dropped: (why) => this.host.tell(from.sessionId, `[Message from Trace: not the person]\nYour message to ${name}, which the person sent as their own, did not reach it after all: ${why}`) })).queued ? 'It goes to it as soon as one of the bots’ chats is free.' : 'wait_for_bot waits for its answer.'; } }, false);
     this.to.set(ask.id, { sessionId: from.sessionId, botId: bot.id, name, same });
     this.host.asked(`${from.label} wants to send ${name} a message as you`, 'Read it in Trace, then choose Send as me or Cancel.', bot.id); return 'asked';
   }

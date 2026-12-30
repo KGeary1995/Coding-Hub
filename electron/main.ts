@@ -9,7 +9,7 @@ import { TaskPullRequests } from './services/workbench/task-pr';
 import { gh, PullRequestWatch, readFailure, readPullRequest } from './services/workbench/pr-watch';
 import { processUsage } from './services/bots/team-health';
 import { BotService, type SealedSpawn } from './services/bots/service';
-import { BotChats, exitReason } from './services/bots/chats';
+import { BotChats, exitReason, type Bound } from './services/bots/chats';
 import { SendAsMe } from './services/bots/send-as-me';
 import { DiscordService } from './services/bots/discord/service';
 import { LocalHookServer } from './services/bots/local-hook';
@@ -832,9 +832,9 @@ let botChats: BotChats | null = null;
 /** bot-chats.json could not be read, and no window has been told yet. */
 let botChatsUnread = false;
 /** The person's message to a bot from outside its page: a phone, or their Send as me (docs/bots.md, sections 22 and 26). */
-async function sayToBot(botId: string, text: string, images: import('../shared/chat').ChatImage[]): Promise<{ queued?: true }> {
+async function sayToBot(botId: string, text: string, images: import('../shared/chat').ChatImage[], bound?: Bound): Promise<{ queued?: true }> {
   if (!botChats) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.');
-  if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return botChats.say(botId, text, images);
+  if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return botChats.say(botId, text, images, false, bound);
 }
 /** Whether a session is a channel of the saved workspace (a bot's chat open as a tile is the window's, not the host's). */
 const inWorkspace = (sessionId: string) => { try { return Boolean(storage?.load()?.sessions.some((session) => session.id === sessionId)); } catch { return false; } };
@@ -1930,7 +1930,7 @@ else app.whenReady().then(() => {
   /** Bots for agents in channels (docs/bots.md, section 26), and what an agent would send one as the person. */
   const botsReady = () => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return bots; };
   sendAsMe = new SendAsMe({
-    bot: (folder, name) => botsReady().channelBot(folder, name), open: (bot) => botChats?.tiled(bot.chatSessionId) ?? false, say: (botId, text) => sayToBot(botId, text, []),
+    bot: (folder, name) => botsReady().channelBot(folder, name), open: (bot) => botChats?.tiled(bot.chatSessionId) ?? false, say: (botId, text, bound) => sayToBot(botId, text, [], bound),
     tell: (sessionId, text) => { void sendToChannel(sessionId, text).catch(() => {}); },
     asked: (title, body, bot) => { desktopAlert({ title, body, target: { view: 'bots', bot } }); void remote?.assistantAlert(title, body).catch(() => {}); },
     changed: () => { sendToRenderer(IPC_CHANNELS.connectorChanged, null); remote?.assistantsChanged(); },

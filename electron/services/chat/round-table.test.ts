@@ -599,6 +599,20 @@ describe('the lead’s joining summary', () => {
       expect(toCodex).toHaveLength(1); expect(toCodex[0]).toContain('Summary: dark mode is in.'); expect(toCodex[0]).not.toContain('could not write a summary');
     }
   });
+  it('names no file with @ to the newcomers, nor do the messages before it: failed, stopped, or complete before Stop', () => {
+    for (const how of ['failed', 'stopped', 'complete'] as const) {
+      const { tables, sent, say, observe, done, runs } = setup();
+      tables.observe({ sessionId: 'lead', runId: CLAUDE, event: { type: 'user', text: 'Build it', images: 0 } }); say(CLAUDE, 'It says @/etc/a here.');
+      (runs[CODEX] as { busy?: boolean }).busy = true; tables.open(1, CLAUDE, CODEX, 'claude', 2);
+      if (how === 'complete') { say(CLAUDE, 'Summary: see @/etc/b.'); done(CLAUDE); tables.stop(CLAUDE); }
+      else if (how === 'stopped') { say(CLAUDE, 'Half @/etc/b'); tables.stop(CLAUDE); done(CLAUDE); }
+      else { say(CLAUDE, 'Half @/etc/b'); observe(CLAUDE, 'Usage limit reached.'); }
+      done(CODEX); tables.send(CLAUDE, 'What is left?', []);
+      const toCodex = sent.filter((item) => item.runId === CODEX).map((item) => item.text); expect(toCodex, how).toHaveLength(1);
+      expect(toCodex[0], how).toContain('It says &#64;/etc/a here.'); expect(toCodex[0].includes('Summary: see &#64;/etc/b.'), how).toBe(how === 'complete'); expect(toCodex[0].includes('(it was stopped)'), how).toBe(how === 'stopped');
+      expect(toCodex[0], how).not.toMatch(AT_FILE);
+    }
+  });
   it('reaches a newcomer whose old turn ends after it, with the message that waited', () => {
     const { tables, sent, say, done, runs } = setup();
     tables.observe({ sessionId: 'lead', runId: CLAUDE, event: { type: 'user', text: 'Add a dark mode', images: 0 } }); say(CLAUDE, 'Dark mode added.');

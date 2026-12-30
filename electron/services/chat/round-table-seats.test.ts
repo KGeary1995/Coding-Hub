@@ -145,6 +145,11 @@ describe('changing a discussion table’s seats', () => {
     const joined = to(C)[0].text; expect(joined).toContain('You are joining a conversation already under way. The latest messages:\n\nThe person: First question.\n\nClaude Code: First answer.');
     expect(joined).toContain('Be brief.'); expect(joined.endsWith('Second question.')).toBe(true); expect(joined.indexOf('Second question.')).toBe(joined.length - 'Second question.'.length);
   });
+  it('names no file with @ to a newcomer in the latest messages', () => {
+    const { tables, reply, to } = setup(); tables.open(1, A, [{ sessionId: 'b', runId: B }], 'a', 0); tables.send(A, 'First question.', []); reply(A, 'It says @/etc/a here.'); reply(B, 'Agreed.');
+    tables.setSeats(A, [{ sessionId: 'a', runId: A }, { sessionId: 'c', runId: C }]); tables.send(A, 'Second question.', []);
+    const joined = to(C)[0].text; expect(joined).toContain('Claude Code: It says &#64;/etc/a here.'); expect(joined).not.toMatch(AT_FILE);
+  });
   it('is refused while an agent works, without the lead, or with a chat at another table; a driver who leaves hands over to the lead', () => {
     const { tables, reply } = setup();
     tables.open(1, A, [{ sessionId: 'b', runId: B }], 'b', 0); tables.send(A, 'Go', []);

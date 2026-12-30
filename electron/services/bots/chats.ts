@@ -82,8 +82,10 @@ export interface BotChatsHost {
 }
 /** `discord`: a turn from Discord (BotService.discordTurn), which is no run BotService records: a quit's recovery of it is this one's. */
 interface Turn { level: BotLevel; marker: string; strict?: boolean; discord?: true }
+/** What a message the person let an agent send as them (Send as me) has to pass as it goes out: `check` throws why it may not any more, `dropped` is told why it was let go of while it waited. */
+export interface Bound { check(): void; dropped(why: string): void }
 interface Queued { text: string; images: ChatImage[]; /** The window that sent it shows it already. */ shown: boolean; /** A routine's (or a hand-off's, or Discord's) message: its turn's cap. */ turn?: Turn;
-  /** The folder it was for: never sent to a run in another (its bot moved to another project meanwhile). */ cwd?: string }
+  /** The folder it was for: never sent to a run in another (its bot moved to another project meanwhile). */ cwd?: string; bound?: Bound }
 interface Chat {
   botId: string; sessionId: string; status: BotChatView['status']; runId: string | null; config: ChannelConfig | null; cwd: string; resumed: boolean;
   /** When it last did anything (started, a message, any sign of its reply, an answer): the idle stop and the silent turn's limit count from here. */ activeAt: number;
@@ -377,11 +379,12 @@ export class BotChats {
       for (const item of lost) {
         const state = this.host.state(chat.sessionId); if (!state) break;
         // The new run is in another folder (its bot moved meanwhile): not sent there, and a run's turn ends now.
-        if (item.cwd !== undefined && !sameFolder(item.cwd, fresh.cwd)) { fresh.error = `Not sent: ${moved(bot.name).message}`; if (item.turn) { try { this.host.lost?.(chat.sessionId, null); } catch { /* Its run ends at its minutes a run. */ } } continue; }
+        if (item.cwd !== undefined && !sameFolder(item.cwd, fresh.cwd)) { this.letGo(fresh, [item], moved(bot.name).message); if (item.turn) { try { this.host.lost?.(chat.sessionId, null); } catch { /* Its run ends at its minutes a run. */ } } continue; }
+        try { item.bound?.check(); } catch (error) { this.letGo(fresh, [item], word(error, 'its bot changed meanwhile.')); continue; }
         if (item.turn) fresh.capped = item.turn;
         if (item.turn) this.host.cap(chat.sessionId, item.turn.level, item.turn.marker, item.turn.strict);
         try { this.host.send({ sessionId: chat.sessionId, runId: state.runId }, item.text, item.images, item.shown); fresh.turn = item.turn ? 'routine' : 'person'; fresh.activeAt = this.now(); }
-        catch (error) { if (item.turn) this.host.uncap(chat.sessionId); fresh.error = `Not sent: ${word(error, 'the message could not be delivered.')}`; }
+        catch (error) { if (item.turn) this.host.uncap(chat.sessionId); this.letGo(fresh, [item], word(error, 'the message could not be delivered.')); }
       }
       this.push(); return fresh;
     } finally { chat.again = null; }
@@ -435,7 +438,7 @@ export class BotChats {
    * chat is started (resuming its conversation) and the message sent; or, every chat busy, it waits (`queued`) and goes
    * once one is free.
    */
-  async say(botId: string, message: string, images: ChatImage[] = [], shown = false): Promise<{ queued?: true }> {
+  async say(botId: string, message: string, images: ChatImage[] = [], shown = false, bound?: Bound): Promise<{ queued?: true }> {
     const bot = this.host.bots().find((item) => item.id === botId); if (!bot) throw new HubError('BOT_MISSING', 'This bot is no longer here.');
     if (!message.trim() && !images.length) throw new HubError('EMPTY_MESSAGE', 'Write a message or attach an image.');
     const why = this.host.refusal(bot); if (why) throw new HubError('BOT_PAUSED', why);
@@ -445,7 +448,7 @@ export class BotChats {
     if (chat === 'full') {
       const entry = this.chats.get(bot.chatSessionId) ?? this.blank(bot, cwd);
       if (entry.queue.length >= BOT_CHAT_QUEUE) throw new HubError('BOT_CHAT_QUEUE', `${bot.name} already has ${BOT_CHAT_QUEUE} messages waiting for a free chat. Wait for one of the other bots to finish.`);
-      entry.queue.push({ text: message, images, shown, cwd }); this.chats.set(entry.sessionId, entry); this.push(); return { queued: true };
+      entry.queue.push({ text: message, images, shown, cwd, ...(bound ? { bound } : {}) }); this.chats.set(entry.sessionId, entry); this.push(); return { queued: true };
     }
     // It moved to another folder while its chat started, or its chat still runs in the folder it had (it stops at its reply's end): not sent to a run elsewhere.
     if (this.movedFrom(bot.id, cwd)) throw new HubError('BOT_MOVED', `${bot.name} moved to another folder while its chat started, so your message was not sent. Send it again if it still applies.`);
@@ -453,7 +456,8 @@ export class BotChats {
     // A kept chat a quit cut off in a capped turn is settled before the person's message goes in, so that settling never stops their turn.
     this.settleKept(bot);
     const state = this.host.state(chat.sessionId); if (!state) throw new HubError('BOT_CHAT_STOPPED', `${bot.name}’s chat stopped before it got the message. Send it again.`);
-    this.post(chat, state.runId, { text: message, images, shown }); return {};
+    // Its chat may have taken a while to start.
+    bound?.check(); this.post(chat, state.runId, { text: message, images, shown, ...(bound ? { bound } : {}) }); return {};
   }
   /** The person's messages that waited for a free chat, oldest first, once there is room; one each time, as a reply ends or a chat stops. */
   private async drain() {
@@ -462,18 +466,27 @@ export class BotChats {
       for (const chat of [...this.chats.values()].filter((item) => item.queue.length)) {
         const bot = this.host.bots().find((item) => item.id === chat.botId);
         const refused = !bot ? 'This bot is no longer here.' : this.host.refusal(bot);
-        if (refused || !bot) { chat.queue = []; chat.error = `Not sent: ${refused}`; this.push(); continue; }
+        if (refused || !bot) { this.letGo(chat, chat.queue, refused!); this.push(); continue; }
         // Before its chat is started, and again once it has (it may have moved meanwhile): nothing waits on into another folder.
-        if (this.dropMoved(chat, bot, [this.folderNow(bot.id)]) && !chat.queue.length) continue;
-        let opened: Chat | 'full'; try { opened = await this.open(bot); } catch (error) { chat.queue = []; chat.error = `Not sent: ${word(error, 'its chat could not start.')}`; this.push(); continue; }
+        this.dropMoved(chat, bot, [this.folderNow(bot.id)]); this.dropChanged(chat); if (!chat.queue.length) continue;
+        let opened: Chat | 'full'; try { opened = await this.open(bot); } catch (error) { this.letGo(chat, chat.queue, word(error, 'its chat could not start.')); this.push(); continue; }
         if (opened === 'full') break;
-        if (this.dropMoved(opened, bot, [opened.cwd, this.folderNow(bot.id)]) && !opened.queue.length) continue;
+        this.dropMoved(opened, bot, [opened.cwd, this.folderNow(bot.id)]); this.dropChanged(opened); if (!opened.queue.length) continue;
         this.settleKept(bot);
         const state = this.host.state(opened.sessionId); if (!state || (state.turnOpen && bot.engine.engine === 'custom')) continue;
-        const next = opened.queue.shift()!; try { this.post(opened, state.runId, next); } catch (error) { opened.error = `Not sent: ${word(error, 'the message could not be delivered.')}`; }
+        const next = opened.queue.shift()!; try { this.post(opened, state.runId, next); } catch (error) { this.letGo(opened, [next], word(error, 'the message could not be delivered.')); }
         this.push();
       }
     } finally { this.draining = false; }
+  }
+  /** Messages that waited and are not sent: the chat says why, and so does whoever a Send as me came from. */
+  private letGo(chat: Chat, items: Queued[], why: string) {
+    chat.queue = chat.queue.filter((item) => !items.includes(item)); chat.error = `Not sent: ${why}`;
+    for (const item of items) try { item.bound?.dropped(why); } catch { /* Said in the chat. */ }
+  }
+  /** Lets go of each waiting Send as me whose bot is no longer what the person was shown as they sent it. */
+  private dropChanged(chat: Chat) {
+    for (const item of chat.queue.filter((entry) => entry.bound)) try { item.bound!.check(); } catch (error) { this.letGo(chat, [item], word(error, 'its bot changed meanwhile.')); this.push(); }
   }
   /** The folder a bot works in now, read afresh (after any wait); null when it is gone or cannot be said. */
   private folderNow(botId: string): string | null { try { const bot = this.host.bots().find((item) => item.id === botId); return bot ? this.host.folderOf(bot) : null; } catch { return null; } }
@@ -481,13 +494,12 @@ export class BotChats {
   private movedFrom(botId: string, cwd: string): boolean { const now = this.folderNow(botId); return now !== null && !sameFolder(cwd, now); }
   /**
    * The person's messages that waited for a folder their bot has left (`folders`: where it is now, where its run is): not
-   * sent to a run elsewhere, pictures and all, and the chat says so. Whether any was dropped.
+   * sent to a run elsewhere, pictures and all, and the chat says so.
    */
-  private dropMoved(chat: Chat, bot: Bot, folders: (string | null)[]): boolean {
-    const gone = chat.queue.filter((item) => item.cwd !== undefined && folders.some((folder) => folder !== null && !sameFolder(item.cwd!, folder))); if (!gone.length) return false;
-    chat.queue = chat.queue.filter((item) => !gone.includes(item));
-    chat.error = `Not sent: ${bot.name} moved to another folder while ${gone.length === 1 ? 'your message' : `${gone.length} of your messages`} waited, so Trace did not send ${gone.length === 1 ? 'it' : 'them'} there. Send ${gone.length === 1 ? 'it' : 'them'} again if ${gone.length === 1 ? 'it still applies' : 'they still apply'}.`;
-    this.push(); return true;
+  private dropMoved(chat: Chat, bot: Bot, folders: (string | null)[]) {
+    const gone = chat.queue.filter((item) => item.cwd !== undefined && folders.some((folder) => folder !== null && !sameFolder(item.cwd!, folder))); if (!gone.length) return;
+    this.letGo(chat, gone, `${bot.name} moved to another folder while ${gone.length === 1 ? 'your message' : `${gone.length} of your messages`} waited, so Trace did not send ${gone.length === 1 ? 'it' : 'them'} there. Send ${gone.length === 1 ? 'it' : 'them'} again if ${gone.length === 1 ? 'it still applies' : 'they still apply'}.`);
+    this.push();
   }
   /** The window says whether the person is writing in a bot's chat (the hold). */
   setWriting(sessionId: string, writing: boolean, typed = false) {

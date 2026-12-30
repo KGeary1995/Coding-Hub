@@ -784,7 +784,8 @@ export class BotService {
     if (waiting.length >= MAX_CHANNEL_WAITING) refuse(`${MAX_CHANNEL_WAITING} messages already wait for it.`);
     const ref = randomUUID(); const chain = chainOf(ref); const sender = channelSenderId(from.sessionId); const code = this.handoffs.guard(chain, 1, sender, bot.id, hash);
     const entry = { chain, step: 1, from: sender, to: bot.id, toName: bot.name.slice(0, 200), job: hash, runIds: [ref], at: this.now().toISOString(), untrusted: true };
-    if (code) { try { this.handoffs.add({ ...entry, result: 'refused', refusedWhy: 'Too many messages from this channel.', code }); } catch { /* Refused all the same. */ } refuse('you sent too many messages in 5 minutes. Wait 10 minutes.'); }
+    // Only the refusal that starts the wait is logged: an agent that keeps trying would push it, and other bots' jobs, out of the log's 500.
+    if (code) { if (code === 'rate') try { this.handoffs.add({ ...entry, result: 'refused', refusedWhy: 'Too many messages from this channel.', code }); } catch { /* Refused all the same. */ } refuse('you sent too many messages in 5 minutes. Wait 10 minutes.'); }
     // Logged before it is queued, as a hand-off is: the limit holds only for what the log keeps.
     try { this.handoffs.add({ ...entry, result: 'sent' }); } catch { refuse('Trace could not write its hand-off log, so it cannot keep the limits.'); }
     const label = channelLabel(from.channel, from.title); const ahead = this.queue.filter((item) => item.botId === bot.id).length + (this.active.has(bot.id) ? 1 : 0);

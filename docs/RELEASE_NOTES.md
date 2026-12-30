@@ -1,5 +1,12 @@
 ## What's new
 
+1.126.1 finishes two details of messaging your project's bots.
+
+- **Send as me checks the bot once more.** Your message can wait when every bot chat is busy. If the bot was paused, or given more access or another agent meanwhile, Trace no longer sends it. It says so in the bot's chat and to the agent that asked.
+- **An agent that keeps trying cannot crowd out the hand-off log.** Once a channel has sent too many messages, Trace records that once, not at every further try. The limits between bots are read from that log.
+
+This is the same for Claude Code, Codex and Gemini channels.
+
 1.126.0 lets the agents in your channels message your project's bots, so you no longer carry words between them.
 
 **Messaging bots**

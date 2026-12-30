@@ -512,6 +512,48 @@ describe('BotChats: a quit that cuts off a turn that was not the person’s (aud
   });
 });
 
+describe('BotChats: a message the person let an agent send as them (Send as me)', () => {
+  /** What a Send as me carries: refused from the moment `why` is set. */
+  const made = () => { const state = { why: '', looks: 0 }; const dropped: string[] = []; return { state, dropped, bound: { check: () => { state.looks++; if (state.why) throw new HubError('BOT_TOOLS_REFUSED', state.why); }, dropped: (why: string) => { dropped.push(why); } } }; };
+  const FULL = 'Rhea is at Full access now, so nothing was sent.';
+  const waiting = async () => { const env = setup(BOT_CHAT_LIMIT + 1); const rhea = env.bots[4]; for (const bot of env.bots) if (bot !== rhea) await env.chats.say(bot.id, 'busy'); return { ...env, rhea }; };
+
+  it('that waited is looked at again: its bot changed meanwhile, it is not sent, no chat is started for it, and both are told; what the person wrote there goes', async () => {
+    const { bots, chats, sent, started, replied, rhea, view } = await waiting(); const mine = made();
+    expect(await chats.say(rhea.id, 'as me', [], false, mine.bound)).toEqual({ queued: true }); mine.state.why = FULL; const count = started.length;
+    replied(bots[1]); await flush(); await flush(); expect(started).toHaveLength(count); expect(mine.dropped).toEqual([FULL]); expect(view(rhea)).toMatchObject({ queued: 0, error: `Not sent: ${FULL}` });
+    const both = await waiting(); const other = made(); await both.chats.say(both.rhea.id, 'as me', [], false, other.bound); await both.chats.say(both.rhea.id, 'typed'); other.state.why = FULL;
+    both.replied(both.bots[1]); await flush(); await flush(); expect(both.sent.at(-1)).toEqual({ sessionId: both.rhea.chatSessionId, text: 'typed' }); expect([...sent, ...both.sent].some((item) => item.text === 'as me')).toBe(false); expect(other.dropped).toEqual([FULL]);
+  });
+  it('that waited goes once when nothing changed', async () => {
+    const { bots, chats, sent, replied, rhea } = await waiting(); const mine = made(); await chats.say(rhea.id, 'as me', [], false, mine.bound);
+    replied(bots[1]); await flush(); await flush(); expect(sent.filter((item) => item.text === 'as me')).toHaveLength(1); expect(mine.dropped).toEqual([]);
+  });
+  it('is looked at again after its chat started too, whether it waited or not', async () => {
+    const { bots, chats, sent, replied, rhea, hold, release } = await waiting(); const mine = made(); await chats.say(rhea.id, 'as me', [], false, mine.bound);
+    hold.start = true; replied(bots[1]); await flush(); await flush(); expect(mine.dropped).toEqual([]); mine.state.why = FULL; hold.start = false; release('start'); await flush(); await flush();
+    expect(mine.dropped).toEqual([FULL]); expect(sent.some((item) => item.text === 'as me')).toBe(false);
+    // With a chat free it never waited: refused to whoever pressed Send as me, who tells the channel.
+    const one = setup(); const now = made(); one.hold.start = true; const said = one.chats.say(one.bots[0].id, 'as me', [], false, now.bound); await flush(); now.state.why = FULL; one.hold.start = false; one.release('start');
+    await expect(said).rejects.toThrow(FULL); expect(one.sent).toEqual([]); expect(now.dropped).toEqual([]);
+  });
+  it('is looked at again when the conversation it went to could not be continued and it is sent to a new one', async () => {
+    for (const why of ['', FULL]) {
+      const { bots: [scout], state, started, sent, exit, root, host, use } = setup(); const conversation = '11111111-2222-4333-8444-555555555555'; state.conversations.add(conversation); const mine = made();
+      fs.writeFileSync(path.join(root, BOT_CHATS_FILE), JSON.stringify({ chats: { [scout.id]: { conversation, engine: 'claude' } } })); const again = new BotChats(root, host, { now: () => 1 }); use(again);
+      await again.say(scout.id, 'as me', [], false, mine.bound); expect(started[0].config).toMatchObject({ resumeId: conversation }); mine.state.why = why;
+      exit(scout, 1, 'CLI exited with code 1.\nError: No conversation found'); await flush(); await flush(); expect(started).toHaveLength(2);
+      expect(sent.map((item) => item.text)).toEqual(why ? ['as me'] : ['as me', 'as me']); expect(mine.dropped).toEqual(why ? [FULL] : []);
+    }
+  });
+  it('tells whoever sent it also when its bot was paused, moved or could not start', async () => {
+    for (const [change, why] of [[(env) => { env.state.paused.set(env.rhea.id, 'Rhea is paused.'); }, 'Rhea is paused.'], [(env) => { env.state.folder = '/work/academy'; }, 'Rhea moved to another folder'], [(env) => { env.state.failStart = new HubError('NO_CLI', 'Claude Code is not installed.'); }, 'Claude Code is not installed.']] as [(env: Awaited<ReturnType<typeof waiting>>) => void, string][]) {
+      const env = await waiting(); const mine = made(); await env.chats.say(env.rhea.id, 'as me', [], false, mine.bound); change(env); env.replied(env.bots[1]); await flush(); await flush();
+      expect(mine.dropped, why).toEqual([expect.stringContaining(why)]); expect(env.sent.some((item) => item.text === 'as me')).toBe(false);
+    }
+  });
+});
+
 describe('BotChats: work bound to the folder it was for (audit 1.79.0, finding 5)', () => {
   it('does not send the person’s waiting messages, pictures and all, after their bot moved to another folder, and says so', async () => {
     const { bots, chats, state, sent, pictures, replied, view } = setup(BOT_CHAT_LIMIT + 1); const rhea = bots[4];

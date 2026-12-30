@@ -4093,7 +4093,8 @@ connector would reach bots through it.
   chat and under Needs you. The run counts as outside text (sections 12.1, 14.6 and 16).
 - **Limits:** each counts as one of the bot's runs a day; at most 5 from channels wait for one bot; the same text from the
   same channel does not wait twice; and hand-offs' guard holds (section 16.4: 20 in 5 minutes from one channel, then 10
-  minutes off). The message starts a chain at step 1, so what the bot hands on counts from there. It is in the hand-off
+  minutes off; of a wait only its first refusal is logged, so an agent that keeps trying pushes nothing out of the log).
+  The message starts a chain at step 1, so what the bot hands on counts from there. It is in the hand-off
   log like a hand-off, its sender an id made from the channel's.
 - **Paused, removed, at a Round Table or turned off meanwhile:** the run is recorded `skipped` or `failed`, saying why.
   One cut off by quitting Trace is not made again: the agent that asked can send it again.
@@ -4108,6 +4109,8 @@ start and stop agents shows it under Needs you too, whether or not an assistant 
 - **Send as me** sends exactly the text shown as the person's own message, as if typed in the bot's chat: at the bot's own
   level, and not counted as a run. The bot is looked up again first: paused, turned off, another bot of that name, or at
   another level or on another agent than the card said by then, nothing is sent, and the person and the agent are told why.
+  All of it is looked at again just before the message goes out, when it waited for a free chat or for its chat to start
+  (`Bound` in `electron/services/bots/chats.ts`). One dropped then is said in the bot's chat and in the agent's channel.
 - **Cancel**, or no answer in 10 minutes, sends nothing. The same text to the same bot is not asked again for 10 minutes
   after a Cancel.
 - **One at a time** for each channel. The agent is told the outcome in its channel, in a message from Trace. What waits is
@@ -4117,7 +4120,8 @@ start and stop agents shows it under Needs you too, whether or not an assistant 
 **Tests:** `electron/services/bots/channel-messages.test.ts` (the opt-in, the project and a
 worktree of it, Ask, the limits, what it hands on, a bot changed while a message waits, a quit),
 `electron/services/cli/bot-tools.test.ts` (each tool, who is refused, long waits, hidden text and `@`, Send as me: yes, no, too late, another bot
-of that name, another level or agent, its chat open as a channel),
+of that name, another level or agent, its chat open as a channel), `electron/services/bots/chats.test.ts` (a Send as me that
+waited, its bot changed meanwhile),
 `scripts/channel-tools-smoke.cjs` (the tools over MCP) and `scripts/message-bots-smoke.cjs` (the real app with stand-in
 Claude Code and Codex: the setting, a message that asks before it writes, Send as me in the window, Cancel on a phone).
 Not tried: a real Claude Code, Codex or Gemini CLI channel messaging a real bot.

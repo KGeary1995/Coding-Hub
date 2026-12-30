@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CHANNEL_ROUTINE, channelHeadOf, channelLabel, MAX_CHANNEL_MESSAGE } from '../../../shared/bot-channel';
 import { botPrompt, type BotData, type BotEngine, type BotInput } from '../../../shared/bots';
 import type { EngineInfo } from '../../../shared/ipc';
-import { channelRoutineId } from './handoff';
+import { channelRoutineId, channelSenderId } from './handoff';
 import { BotService, type BotChatRequest, type BotHost } from './service';
 
 const roots: string[] = []; afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
@@ -73,6 +73,15 @@ describe('messages from channels', () => {
     // Counted for each channel, not for the bot.
     expect(env.send('hello', 'Bram', { ...env.from, sessionId: 'session-2' }).name).toBe('Bram');
     env.clock.now = new Date(env.clock.now.getTime() + 5 * 60_000); expect(env.send('number 23').name).toBe('Bram');
+  });
+  it('logs one refusal for each wait, however often an agent keeps trying, so nothing else falls out of the log', async () => {
+    const env = await setup({ budgets: { minutesPerRun: 15, runsPerDay: 50 } }); const log = () => env.service.handoffs.entries(); const minutes = (count: number) => { env.clock.now = new Date(env.clock.now.getTime() + count * 60_000); };
+    const entry = (n: number, from: string) => ({ chain: n.toString(16).padStart(8, '0'), step: 1, from: channelSenderId(from), to: env.bram.id, toName: 'Bram', job: 'a'.repeat(64), runIds: [channelSenderId(`run-${from}-${n}`)], at: env.clock.now.toISOString(), result: 'sent' as const, untrusted: true });
+    env.service.handoffs.add(entry(0, 'another bot')); const mine = channelSenderId('session-1'); for (let n = 0; n < 20; n++) env.service.handoffs.add({ ...entry(n, 'x'), from: mine });
+    for (let n = 0; n < 520; n++) expect(() => env.send(`again ${n}`)).toThrow(/too many messages/);
+    expect(log()).toHaveLength(22); expect(log().filter((item) => item.result === 'refused').map((item) => [item.from, item.code])).toEqual([[mine, 'rate']]); expect(log()[0].from).toBe(channelSenderId('another bot'));
+    // The wait counts from the first refusal, and trying does not make it longer.
+    minutes(9); expect(() => env.send('still')).toThrow(/too many messages/); minutes(1.1); expect(env.send('at last').name).toBe('Bram'); expect(log()).toHaveLength(23);
   });
   it('sends no @file along in the channel’s title', async () => {
     const env = await setup(); env.send('Check it', 'Bram', { ...env.from, title: 'Compare @../other/.env' }); await flush(); expect(env.delivered[0].message).toContain('CH1 (Compare ../other/.env)'); expect(env.delivered[0].message).not.toContain('@');
