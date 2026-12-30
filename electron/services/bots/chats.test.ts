@@ -525,17 +525,18 @@ describe('BotChats: a message the person let an agent send as them (Send as me)'
     replied(bots[1]); await flush(); await flush(); expect(started).toHaveLength(count); expect(mine.dropped).toEqual([FULL]); expect(view(rhea)).toMatchObject({ queued: 0, error: `Not sent: ${FULL}` });
     const both = await waiting(); const other = made(); await both.chats.say(both.rhea.id, 'as me', [], false, other.bound); await both.chats.say(both.rhea.id, 'typed'); other.state.why = FULL;
     both.replied(both.bots[1]); await flush(); await flush(); expect(both.sent.at(-1)).toEqual({ sessionId: both.rhea.chatSessionId, text: 'typed' }); expect([...sent, ...both.sent].some((item) => item.text === 'as me')).toBe(false); expect(other.dropped).toEqual([FULL]);
-    // Said also though the chat has started since for the other message, until the person writes there again.
-    expect(both.view(both.rhea)).toMatchObject({ status: 'running', error: `Not sent: ${FULL}` }); await both.chats.say(both.rhea.id, 'typed again'); expect(both.view(both.rhea)?.error).toBeNull();
+    // Its chat has started since for the other message, and its page draws no error while it runs: its thread says it, once.
+    const note = [{ sessionId: both.rhea.chatSessionId, text: `Not sent: ${FULL}` }]; expect(both.view(both.rhea)?.status).toBe('running'); expect(both.notices).toEqual(note);
+    both.replied(both.rhea); await both.chats.close(both.rhea.chatSessionId); await both.chats.say(both.rhea.id, 'typed again'); expect(both.notices).toEqual(note);
   });
   it('that waited goes once when nothing changed', async () => {
     const { bots, chats, sent, replied, rhea } = await waiting(); const mine = made(); await chats.say(rhea.id, 'as me', [], false, mine.bound);
     replied(bots[1]); await flush(); await flush(); expect(sent.filter((item) => item.text === 'as me')).toHaveLength(1); expect(mine.dropped).toEqual([]);
   });
   it('is looked at again after its chat started too, whether it waited or not', async () => {
-    const { bots, chats, sent, replied, rhea, hold, release } = await waiting(); const mine = made(); await chats.say(rhea.id, 'as me', [], false, mine.bound);
+    const { bots, chats, sent, replied, rhea, hold, release, notices } = await waiting(); const mine = made(); await chats.say(rhea.id, 'as me', [], false, mine.bound);
     hold.start = true; replied(bots[1]); await flush(); await flush(); expect(mine.dropped).toEqual([]); mine.state.why = FULL; hold.start = false; release('start'); await flush(); await flush();
-    expect(mine.dropped).toEqual([FULL]); expect(sent.some((item) => item.text === 'as me')).toBe(false);
+    expect(mine.dropped).toEqual([FULL]); expect(sent.some((item) => item.text === 'as me')).toBe(false); expect(notices).toEqual([{ sessionId: rhea.chatSessionId, text: `Not sent: ${FULL}` }]);
     // With a chat free it never waited: refused to whoever pressed Send as me, who tells the channel.
     const one = setup(); const now = made(); one.hold.start = true; const said = one.chats.say(one.bots[0].id, 'as me', [], false, now.bound); await flush(); now.state.why = FULL; one.hold.start = false; one.release('start');
     await expect(said).rejects.toThrow(FULL); expect(one.sent).toEqual([]); expect(now.dropped).toEqual([]);
@@ -563,6 +564,25 @@ describe('BotChats: a message the person let an agent send as them (Send as me)'
       if (how === 'no error') exit(scout); else exit(scout, 1, 'CLI exited with code 1.\nError: No conversation found'); await flush(); await flush();
       expect(starts, how).toBe(how === 'no error' ? 1 : 2); expect(mine.dropped, how).toHaveLength(1); expect(sent, how).toHaveLength(1);
     }
+  });
+  it('tells whoever sent it, once, when a new conversation ends before it took it, delivery fails, or its bot is gone as its resumed chat fails', async () => {
+    const fresh = setup(); const one = made(); await fresh.chats.say(fresh.bots[0].id, 'as me', [], false, one.bound); fresh.exit(fresh.bots[0], 1, 'Not signed in'); await flush(); expect(one.dropped).toEqual(['its chat stopped before it took the message.']);
+    const env = await waiting(); const two = made(); await env.chats.say(env.rhea.id, 'as me', [], false, two.bound); env.state.failSend = true; env.replied(env.bots[1]); await flush(); await flush(); expect(two.dropped).toEqual([expect.stringContaining('This process has ended')]); expect(env.notices.at(-1)?.text).toMatch(/^Not sent: This process has ended/);
+    for (const how of ['removed', 'resend fails', 'new one ends too'] as const) {
+      const { bots, state, exit, root, host, use, started } = setup(); const [scout] = bots; const conversation = '11111111-2222-4333-8444-555555555555'; state.conversations.add(conversation); const mine = made();
+      fs.writeFileSync(path.join(root, BOT_CHATS_FILE), JSON.stringify({ chats: { [scout.id]: { conversation, engine: 'claude' } } })); const again = new BotChats(root, host, { now: () => 1 }); use(again);
+      await again.say(scout.id, 'as me', [], false, mine.bound); if (how === 'removed') bots.splice(0); if (how === 'resend fails') state.failSend = true;
+      exit(scout, 1, 'CLI exited with code 1.\nError: No conversation found'); await flush(); await flush(); if (how === 'new one ends too') { expect(mine.dropped).toEqual([]); exit(scout, 1, 'Not signed in'); await flush(); }
+      again.tick(); await flush(); expect(mine.dropped, how).toHaveLength(1); expect(started, how).toHaveLength(how === 'removed' ? 1 : 2);
+    }
+  });
+  it('tells it once when its bot is removed while another’s chat starts', async () => {
+    const env = setup(BOT_CHAT_LIMIT + 2); const [tenth, last] = env.bots.slice(BOT_CHAT_LIMIT); for (const bot of env.bots.slice(0, BOT_CHAT_LIMIT)) await env.chats.say(bot.id, 'busy'); const mine = made();
+    await env.chats.say(tenth.id, 'typed'); await env.chats.say(last.id, 'as me', [], false, mine.bound); env.hold.start = true; env.replied(env.bots[0]); await flush(); await flush();
+    env.bots.splice(env.bots.indexOf(last), 1); env.chats.tick(); env.hold.start = false; env.release('start'); await flush(); await flush(); expect(env.sent.at(-1)?.text).toBe('typed'); expect(mine.dropped).toEqual(['This bot is no longer here.']);
+  });
+  it('is handed its check by the app itself', () => {
+    const main = fs.readFileSync(path.join(__dirname, '..', '..', 'main.ts'), 'utf8'); expect(main).toContain('say: (botId, text, bound) => sayToBot(botId, text, [], bound)'); expect(main).toContain('return botChats.say(botId, text, images, false, bound ?? undefined);');
   });
   it('says nothing of one that arrived', async () => {
     const { bots: [scout], state, exit, root, host, use } = setup(); const conversation = '11111111-2222-4333-8444-555555555555'; state.conversations.add(conversation); const mine = made();

@@ -4110,9 +4110,9 @@ start and stop agents shows it under Needs you too, whether or not an assistant 
   level, and not counted as a run. The bot is looked up again first: paused, turned off, another bot of that name, or at
   another level or on another agent (one added agent from another too) than the card said by then, nothing is sent, and the person and the agent are told why.
   All of it is looked at again just before the message goes out, when it waited for a free chat or for its chat to start
-  (`Bound` in `electron/services/bots/chats.ts`). One dropped then is said in the bot's chat, until the
-  person writes there again, and in the agent's channel. The channel is also told when the bot was removed meanwhile, or
-  its chat stopped before it took the message and no new one could start.
+  (`Bound` in `electron/services/bots/chats.ts`). One dropped then is said in the bot's chat (on its
+  page while it is stopped, and as a line in its thread once it runs) and in the agent's channel. The channel is also
+  told when the bot was removed meanwhile, or its chat stopped before it took the message.
 - **Cancel**, or no answer in 10 minutes, sends nothing. The same text to the same bot is not asked again for 10 minutes
   after a Cancel.
 - **One at a time** for each channel. The agent is told the outcome in its channel, in a message from Trace. What waits is
