@@ -8,6 +8,7 @@ import { BOT_CHAT_LIMIT, CONTINUE_REQUEST, type BotChatView } from '../../../sha
 import type { ChannelConfig } from '../../../shared/types';
 import { HubError } from '../cli/engine-adapter';
 import { BOT_CHATS_FILE, BotChats, exitReason, type BotChatsHost } from './chats';
+import { SendAsMe } from './send-as-me';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
@@ -524,6 +525,8 @@ describe('BotChats: a message the person let an agent send as them (Send as me)'
     replied(bots[1]); await flush(); await flush(); expect(started).toHaveLength(count); expect(mine.dropped).toEqual([FULL]); expect(view(rhea)).toMatchObject({ queued: 0, error: `Not sent: ${FULL}` });
     const both = await waiting(); const other = made(); await both.chats.say(both.rhea.id, 'as me', [], false, other.bound); await both.chats.say(both.rhea.id, 'typed'); other.state.why = FULL;
     both.replied(both.bots[1]); await flush(); await flush(); expect(both.sent.at(-1)).toEqual({ sessionId: both.rhea.chatSessionId, text: 'typed' }); expect([...sent, ...both.sent].some((item) => item.text === 'as me')).toBe(false); expect(other.dropped).toEqual([FULL]);
+    // Said also though the chat has started since for the other message, until the person writes there again.
+    expect(both.view(both.rhea)).toMatchObject({ status: 'running', error: `Not sent: ${FULL}` }); await both.chats.say(both.rhea.id, 'typed again'); expect(both.view(both.rhea)?.error).toBeNull();
   });
   it('that waited goes once when nothing changed', async () => {
     const { bots, chats, sent, replied, rhea } = await waiting(); const mine = made(); await chats.say(rhea.id, 'as me', [], false, mine.bound);
@@ -545,6 +548,33 @@ describe('BotChats: a message the person let an agent send as them (Send as me)'
       exit(scout, 1, 'CLI exited with code 1.\nError: No conversation found'); await flush(); await flush(); expect(started).toHaveLength(2);
       expect(sent.map((item) => item.text)).toEqual(why ? ['as me'] : ['as me', 'as me']); expect(mine.dropped).toEqual(why ? [FULL] : []);
     }
+  });
+  it('tells whoever sent it when its bot was removed and every chat stayed busy', async () => {
+    const env = await waiting(); const mine = made(); await env.chats.say(env.rhea.id, 'as me', [], false, mine.bound); env.bots.splice(env.bots.indexOf(env.rhea), 1);
+    env.chats.tick(); await flush(); expect(mine.dropped).toEqual(['This bot is no longer here.']); env.chats.tick(); await flush(); expect(mine.dropped).toHaveLength(1);
+  });
+  it('tells whoever sent it when its chat stopped before it took it, and no new one could start or none is made', async () => {
+    for (const how of ['no start', 'gone at once', 'no error'] as const) {
+      const { bots: [scout], state, runs, sent, exit, root, host, use } = setup(); const conversation = '11111111-2222-4333-8444-555555555555'; state.conversations.add(conversation); const mine = made(); let starts = 0;
+      fs.writeFileSync(path.join(root, BOT_CHATS_FILE), JSON.stringify({ chats: { [scout.id]: { conversation, engine: 'claude' } } }));
+      // `gone at once`: the new run has ended by the time the message would go to it.
+      const again = new BotChats(root, { ...host, start: async (...args) => { starts++; return host.start(...args); }, notice: () => { if (how === 'gone at once') runs.clear(); } }, { now: () => 1 }); use(again);
+      await again.say(scout.id, 'as me', [], false, mine.bound); expect(mine.dropped).toEqual([]); if (how === 'no start') state.failStart = new HubError('NO_CLI', 'Claude Code is not installed.');
+      if (how === 'no error') exit(scout); else exit(scout, 1, 'CLI exited with code 1.\nError: No conversation found'); await flush(); await flush();
+      expect(starts, how).toBe(how === 'no error' ? 1 : 2); expect(mine.dropped, how).toHaveLength(1); expect(sent, how).toHaveLength(1);
+    }
+  });
+  it('says nothing of one that arrived', async () => {
+    const { bots: [scout], state, exit, root, host, use } = setup(); const conversation = '11111111-2222-4333-8444-555555555555'; state.conversations.add(conversation); const mine = made();
+    fs.writeFileSync(path.join(root, BOT_CHATS_FILE), JSON.stringify({ chats: { [scout.id]: { conversation, engine: 'claude' } } })); const again = new BotChats(root, host, { now: () => 1 }); use(again);
+    await again.say(scout.id, 'as me', [], false, mine.bound); again.chatEvent({ sessionId: scout.chatSessionId, runId: again.list()[0].runId!, event: { type: 'ready', conversationId: conversation, model: 'fixture' } }); exit(scout, 1, 'CLI exited with code 1.\nCrashed'); await flush(); expect(mine.dropped).toEqual([]);
+  });
+  it('is the whole way: asked, sent with the person’s click, waiting, and not sent once the bot may do more than the card said', async () => {
+    const env = await waiting(); const told: string[] = []; const { rhea } = env; rhea.permissions = 'edits';
+    const asks = new SendAsMe({ bot: () => ({ bot: rhea, name: 'Rhea', takes: true }), open: () => false, say: (botId, text, bound) => env.chats.say(botId, text, [], false, bound), tell: (_id, text) => { told.push(text); }, asked: () => {}, changed: () => {} });
+    expect(asks.ask({ sessionId: 'me', label: 'CH1' }, { bot: rhea, name: 'Rhea', takes: true }, '/work/app', 'Go ahead.')).toBe('asked'); await asks.decide(asks.open()[0].id, true); expect(env.view(rhea)?.queued).toBe(1); expect(told).toHaveLength(1);
+    rhea.permissions = 'full'; env.replied(env.bots[1]); await flush(); await flush();
+    expect(env.sent.some((item) => item.text === 'Go ahead.')).toBe(false); expect(told[1]).toContain('did not reach it after all: Rhea is at Full access now, not Allow edits'); expect(env.view(rhea)?.error).toMatch(/^Not sent: Rhea is at Full access now/);
   });
   it('tells whoever sent it also when its bot was paused, moved or could not start', async () => {
     for (const [change, why] of [[(env) => { env.state.paused.set(env.rhea.id, 'Rhea is paused.'); }, 'Rhea is paused.'], [(env) => { env.state.folder = '/work/academy'; }, 'Rhea moved to another folder'], [(env) => { env.state.failStart = new HubError('NO_CLI', 'Claude Code is not installed.'); }, 'Claude Code is not installed.']] as [(env: Awaited<ReturnType<typeof waiting>>) => void, string][]) {

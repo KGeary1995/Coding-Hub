@@ -832,9 +832,9 @@ let botChats: BotChats | null = null;
 /** bot-chats.json could not be read, and no window has been told yet. */
 let botChatsUnread = false;
 /** The person's message to a bot from outside its page: a phone, or their Send as me (docs/bots.md, sections 22 and 26). */
-async function sayToBot(botId: string, text: string, images: import('../shared/chat').ChatImage[], bound?: Bound): Promise<{ queued?: true }> {
+async function sayToBot(botId: string, text: string, images: import('../shared/chat').ChatImage[], bound: Bound | null): Promise<{ queued?: true }> {
   if (!botChats) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.');
-  if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return botChats.say(botId, text, images, false, bound);
+  if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); return botChats.say(botId, text, images, false, bound ?? undefined);
 }
 /** Whether a session is a channel of the saved workspace (a bot's chat open as a tile is the window's, not the host's). */
 const inWorkspace = (sessionId: string) => { try { return Boolean(storage?.load()?.sessions.some((session) => session.id === sessionId)); } catch { return false; } };
@@ -2378,7 +2378,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
       return bots.store.bots().filter((bot) => bot.engine.engine !== 'gemini').map((bot) => { const chat = hosted.find((item) => item.botId === bot.id); const state = manager.chatState(bot.chatSessionId); const attention = remote?.attentionOf(bot.chatSessionId) ?? null;
         return { botId: bot.id, sessionId: bot.chatSessionId, running: Boolean(state), runId: state?.runId ?? null, busy: Boolean(state?.turnOpen), waiting: chat?.waiting?.message ?? attention, workspace: saved.has(bot.chatSessionId), queued: chat?.queued ?? 0, name: bot.name, ...(bots!.discordTeam(bot) ? { team: bots!.discordTeam(bot)!.name } : {}), engine: bot.engine.engine as 'claude' | 'codex' | 'custom', ...(bot.engine.engine === 'custom' ? { agentName: customAgents?.look(bot.engine.agent)?.name ?? bot.engine.agent } : {}) }; }); },
     botAsks: () => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return bots.data().bots.flatMap((bot) => { const asks = botAsks(bot); const team = asks ? bots!.discordTeam(bot)?.name : undefined; return asks ? [{ botId: bot.id, name: bot.name, ...(team ? { team } : {}), asks }] : []; }); },
-    botChatSay: (botId, text, images) => sayToBot(botId, text, images),
+    botChatSay: (botId, text, images) => sayToBot(botId, text, images, null),
     botChatName: (sessionId) => botChats?.nameOf(sessionId) ?? null,
     taskStatus: async (id, status) => { await setTaskStatus({ action: 'task-status', id, status }); },
     // A phone's task work (remote-server.ts): through the same Tasks service as the board, with the same checks; the window reads the board again.

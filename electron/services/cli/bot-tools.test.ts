@@ -133,6 +133,10 @@ describe('Send as me', () => {
       expect(() => bound.check()).not.toThrow(); change(env.state); expect(() => bound.check(), why).toThrow(why); bound.dropped(`Because ${why}`); expect(env.told.slice(1)).toEqual([['me', `[Message from Trace: not the person]\nYour message to Bram, which the person sent as their own, did not reach it after all: Because ${why}`]]);
     }
   });
+  it('tells one added agent from another, which are all the same kind to Trace', async () => {
+    const env = setup(); env.state.more = { engine: { engine: 'custom', agent: 'a1', model: '' } }; await ask(env); expect(env.asks.open()[0]).toMatchObject({ agent: 'An added agent' });
+    env.state.more = { engine: { engine: 'custom', agent: 'a2', model: '' } }; await expect(env.asks.decide(env.asks.open()[0].id, true)).rejects.toThrow(/runs another agent now/); expect(env.said).toEqual([]);
+  });
   it('is over after 10 minutes', async () => {
     vi.useFakeTimers(); const env = setup(); await ask(env); await vi.advanceTimersByTimeAsync(10 * 60_000 + 1); expect(env.asks.open()).toEqual([]); expect(env.said).toEqual([]); expect(env.told[0][1]).toContain('did not answer within 10 minutes');
   });
