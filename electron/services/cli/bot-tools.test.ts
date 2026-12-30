@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AT_FILE } from '../../../shared/at-file';
 import type { Bot } from '../../../shared/bots';
 import type { ChannelBot, ChannelRun } from '../bots/service';
 import type { Bound } from '../bots/chats';
@@ -12,10 +13,10 @@ const RUN = '11111111-1111-4111-8111-111111111111'; const SEAT = '22222222-2222-
 const made: ChannelTools[] = []; afterEach(() => { vi.useRealTimers(); for (const item of made.splice(0)) item.close(); });
 const bram = { id: 'b1', name: 'Bram', title: 'Builder', engine: { engine: 'claude', model: '' }, permissions: 'edits', chatSessionId: 'chat-b1' } as unknown as Bot;
 function setup(change: Partial<BotToolsHost> = {}, limited = false) {
-  const state = { takes: true as true | string, run: null as ChannelRun | null, working: false, waiting: null as string | null, on: true, id: 'b1', open: false, full: false, reads: true, looks: 0, limited, more: {} as Partial<Bot> }; const sent: unknown[][] = []; const told: [string, string][] = []; const said: string[][] = []; const alerts: string[] = []; const bounds: Bound[] = [];
+  const state = { takes: true as true | string, run: null as ChannelRun | null, working: false, waiting: null as string | null, on: true, id: 'b1', open: false, full: false, fails: '', reads: true, looks: 0, limited, more: {} as Partial<Bot> }; const sent: unknown[][] = []; const told: [string, string][] = []; const said: string[][] = []; const alerts: string[] = []; const bounds: Bound[] = [];
   const known = (): ChannelBot => ({ bot: { ...bram, id: state.id, ...state.more }, name: 'Bram', takes: state.takes });
   const bot = (_folder: string, name: string, reading = false) => { state.looks += 1; if (!state.reads) throw new HubError('BOT_TOOLS_REFUSED', 'Bram cannot be read from here.'); if (name !== 'Bram') throw new HubError('BOT_TOOLS_BOT', 'This project has no bot of that name.'); if (state.takes !== true && !reading) throw new HubError('BOT_TOOLS_REFUSED', `Bram cannot be messaged from here. ${state.takes}`); return known(); };
-  const asks = new SendAsMe({ bot, open: () => state.open, say: async (id, text, bound) => { said.push([id, text]); bounds.push(bound); return state.full ? { queued: true } : {}; }, tell: (sessionId, text) => { told.push([sessionId, text]); }, asked: (title) => { alerts.push(title); }, changed: () => {} });
+  const asks = new SendAsMe({ bot, open: () => state.open, say: async (id, text, bound) => { if (state.fails) throw new HubError('BOT_CHAT_STOPPED', state.fails); said.push([id, text]); bounds.push(bound); return state.full ? { queued: true } : {}; }, tell: (sessionId, text) => { told.push([sessionId, text]); }, asked: (title) => { alerts.push(title); }, changed: () => {} });
   const host: BotToolsHost = { botChat: (sessionId) => sessionId === bram.chatSessionId, folderOf: () => '/p/app', bots: () => [known()], bot, message: (...args) => { sent.push(args); return { name: 'Bram', ahead: 1 }; }, run: () => state.run, replies: (item, count) => [`${item.name}:${count}`], working: () => state.working, waiting: () => state.waiting, doing: () => null, askAsPerson: (from, target, folder, text) => asks.ask(from, target, folder, text), asking: (sessionId, id) => asks.asking(sessionId, id), ...change };
   const channels: ChannelSummary[] = [{ channel: 1, sessionId: 'me', name: 'Fix the login', engine: 'codex', running: true, waiting: null, folder: '/p/app' },
     // A bot's chat an earlier Trace saved as a channel.
@@ -129,9 +130,13 @@ describe('Send as me', () => {
   });
   it('has one that waits for a free chat looked at again as it goes out, and tells the channel when it did not go', async () => {
     for (const [change, why] of [[(state) => { state.more = { permissions: 'full' }; }, 'is at Full access now, not Allow edits as the card said'], [(state) => { state.more = { engine: { engine: 'codex', model: '' } } as Partial<Bot>; }, 'runs another agent now'], [(state) => { state.id = 'b2'; }, 'another bot now'], [(state) => { state.takes = 'It is paused.'; }, 'It is paused.'], [(state) => { state.open = true; }, 'open as a channel']] as [(state: ReturnType<typeof setup>['state']) => void, string][]) {
-      const env = setup(); env.state.full = true; await ask(env); await env.asks.decide(env.asks.open()[0].id, true); expect(env.told[0][1]).toContain('as soon as one of the bots’ chats is free'); const [bound] = env.bounds;
+      const env = setup(); env.state.full = true; await ask(env); await env.asks.decide(env.asks.open()[0].id, true); expect(env.told[0][1]).toContain('as soon as a chat is free for it'); const [bound] = env.bounds;
       expect(() => bound.check()).not.toThrow(); change(env.state); expect(() => bound.check(), why).toThrow(why); bound.dropped(`Because ${why}`); expect(env.told.slice(1)).toEqual([['me', `[Message from Trace: not the person]\nYour message to Bram, which the person sent as their own, did not reach it after all: Because ${why}`]]);
     }
+  });
+  it('names no file with @ to the asking agent in why it was not sent, which may be a line a CLI printed', async () => {
+    const late = setup(); late.state.full = true; await ask(late); await late.asks.decide(late.asks.open()[0].id, true); late.bounds[0].dropped('Error in @/etc/a'); expect(late.told[1][1]).toContain('Error in &#64;/etc/a'); expect(late.told[1][1]).not.toMatch(AT_FILE);
+    const now = setup(); await ask(now); now.state.fails = 'Error in @/etc/a'; await expect(now.asks.decide(now.asks.open()[0].id, true)).rejects.toThrow(); expect(now.told[0][1]).toContain('was not sent: Error in &#64;/etc/a'); expect(now.told[0][1]).not.toMatch(AT_FILE);
   });
   it('tells one added agent from another, which are all the same kind to Trace', async () => {
     const env = setup(); env.state.more = { engine: { engine: 'custom', agent: 'a1', model: '' } }; await ask(env); expect(env.asks.open()[0]).toMatchObject({ agent: 'An added agent' });

@@ -1,5 +1,6 @@
 import type { ConnectorAsk } from '../../../shared/connector';
 import { ENGINE_TITLE } from '../../../shared/engine-use';
+import { othersText } from '../../../shared/at-file';
 import { folderName } from '../../../shared/channel-name';
 import type { Bot, BotLevel } from '../../../shared/bots';
 import { HubError } from '../cli/engine-adapter';
@@ -39,9 +40,11 @@ export class SendAsMe {
       const to = this.to.get(ask.id); this.to.delete(ask.id); if (!to) return;
       if (result === 'declined') this.declined.set(to.same, Date.now() + DECLINED_MS);
       const what = result === 'done' ? `The person sent your message to ${to.name} as their own. ${ask.detail}` : result === 'declined' ? `The person chose not to send your message to ${to.name}. Do not ask again unless they tell you to.` : result === 'expired' ? `The person did not answer within 10 minutes, so your message to ${to.name} was not sent.` : `Your message to ${to.name} was not sent: ${ask.why || 'Trace could not do that.'}`;
-      host.tell(to.sessionId, `[Message from Trace: not the person]\n${what.trim()}`);
+      this.tell(to.sessionId, what.trim());
     });
   }
+  /** Why something was not sent can hold a line a CLI printed: no @file in it opens in the asking agent. */
+  private tell(sessionId: string, text: string) { this.host.tell(sessionId, `[Message from Trace: not the person]\n${othersText(text)}`); }
   /** What waits for the person, oldest first. */
   open(): ConnectorAsk[] { return this.asks.open(); }
   has(id: string) { return this.to.has(id); }
@@ -61,7 +64,7 @@ export class SendAsMe {
       if (this.host.open(now.bot)) throw new HubError('BOT_CHAT_OPEN', 'Its chat is open as a channel. Write to it there.');
     };
     const ask = this.asks.add({ assistant: from.sessionId, sessionId: from.sessionId, same, shown: { assistant: from.label, kind: 'bot', project: folderName(folder), channel: name, agent: engine === 'custom' ? 'An added agent' : ENGINE_TITLE[engine], account: null, level: LEVELS[level], full: level === 'full', state: null, text },
-      act: async () => { check(); return (await this.host.say(bot.id, text, { check, dropped: (why) => this.host.tell(from.sessionId, `[Message from Trace: not the person]\nYour message to ${name}, which the person sent as their own, did not reach it after all: ${why}`) })).queued ? 'It goes to it as soon as one of the bots’ chats is free.' : 'wait_for_bot waits for its answer.'; } }, false);
+      act: async () => { check(); return (await this.host.say(bot.id, text, { check, dropped: (why) => this.tell(from.sessionId, `Your message to ${name}, which the person sent as their own, did not reach it after all: ${why}`) })).queued ? 'It goes as soon as a chat is free for it.' : 'wait_for_bot waits for its answer.'; } }, false);
     this.to.set(ask.id, { sessionId: from.sessionId, botId: bot.id, name, same });
     this.host.asked(`${from.label} wants to send ${name} a message as you`, 'Read it in Trace, then choose Send as me or Cancel.', bot.id); return 'asked';
   }

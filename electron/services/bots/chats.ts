@@ -86,6 +86,7 @@ interface Turn { level: BotLevel; marker: string; strict?: boolean; discord?: tr
 export interface Bound { check(): void; dropped(why: string): void }
 interface Queued { text: string; images: ChatImage[]; /** The window that sent it shows it already. */ shown: boolean; /** A routine's (or a hand-off's, or Discord's) message: its turn's cap. */ turn?: Turn;
   /** The folder it was for: never sent to a run in another (its bot moved to another project meanwhile). */ cwd?: string; bound?: Bound }
+type RunConfig = { engine: string; model?: string; effort?: string; reasoningEffort?: string | null; permissions?: BotLevel; agentId?: string };
 interface Chat {
   botId: string; sessionId: string; status: BotChatView['status']; runId: string | null; config: ChannelConfig | null; cwd: string; resumed: boolean;
   /** When it last did anything (started, a message, any sign of its reply, an answer): the idle stop and the silent turn's limit count from here. */ activeAt: number;
@@ -381,7 +382,7 @@ export class BotChats {
         const state = this.host.state(chat.sessionId); if (!state) break; const item = lost.shift()!;
         // The new run is in another folder (its bot moved meanwhile): not sent there, and a run's turn ends now.
         if (item.cwd !== undefined && !sameFolder(item.cwd, fresh.cwd)) { this.letGo(fresh, [item], moved(bot.name).message); if (item.turn) { try { this.host.lost?.(chat.sessionId, null); } catch { /* Its run ends at its minutes a run. */ } } continue; }
-        try { item.bound?.check(); } catch (error) { this.letGo(fresh, [item], word(error, 'its bot changed meanwhile.')); continue; }
+        try { this.fits(fresh, item.bound); } catch (error) { this.letGo(fresh, [item], word(error, 'its bot changed meanwhile.')); continue; }
         if (item.turn) fresh.capped = item.turn;
         if (item.turn) this.host.cap(chat.sessionId, item.turn.level, item.turn.marker, item.turn.strict);
         try { this.host.send({ sessionId: chat.sessionId, runId: state.runId }, item.text, item.images, item.shown); fresh.turn = item.turn ? 'routine' : 'person'; fresh.activeAt = this.now(); this.track(fresh, item); }
@@ -400,7 +401,7 @@ export class BotChats {
    * What was sent to a run that has not named its conversation yet is kept: to send again should the one it resumed not
    * resume after all, and, for a Send as me, to say so when that run ends without having taken it.
    */
-  private track(chat: Chat, message: Queued) { if ((chat.resumed || message.bound) && !chat.readied && chat.first.length < BOT_CHAT_QUEUE) chat.first.push({ ...message, cwd: chat.cwd }); }
+  private track(chat: Chat, message: Queued) { if ((chat.resumed || message.bound) && !chat.readied && (message.bound || chat.first.length < BOT_CHAT_QUEUE)) chat.first.push({ ...message, cwd: chat.cwd }); }
   /** Stops a bot's chat (its conversation stays, to resume): a start under way is waited for first, so it is that run that stops. */
   async close(sessionId: string) {
     await this.starts.get(sessionId)?.catch(() => {});
@@ -463,7 +464,7 @@ export class BotChats {
     this.settleKept(bot);
     const state = this.host.state(chat.sessionId); if (!state) throw new HubError('BOT_CHAT_STOPPED', `${bot.name}’s chat stopped before it got the message. Send it again.`);
     // Its chat may have taken a while to start.
-    bound?.check(); this.post(chat, state.runId, { text: message, images, shown, ...(bound ? { bound } : {}) }); return {};
+    this.fits(chat, bound); this.post(chat, state.runId, { text: message, images, shown, ...(bound ? { bound } : {}) }); return {};
   }
   /** The person's messages that waited for a free chat, oldest first, once there is room; one each time, as a reply ends or a chat stops. */
   private async drain() {
@@ -482,10 +483,17 @@ export class BotChats {
         this.dropMoved(opened, bot, [opened.cwd, this.folderNow(bot.id)]); this.dropChanged(opened); if (!opened.queue.length) continue;
         this.settleKept(bot);
         const state = this.host.state(opened.sessionId); if (!state || (state.turnOpen && bot.engine.engine === 'custom')) continue;
+        // A Send as me waits on for the run its card spoke of: this one, mid-reply, is still on what its bot had before.
+        if (opened.queue[0].bound && this.outdated(opened, this.host.bots().find((item) => item.id === bot.id) ?? bot)) { this.refresh(); continue; }
         const next = opened.queue.shift()!; try { this.post(opened, state.runId, next); } catch (error) { this.letGo(opened, [next], word(error, 'the message could not be delivered.')); }
         this.push();
       }
     } finally { this.draining = false; }
+  }
+  /** Throws why a Send as me may not go into this run: its bot, or the run itself (still on its bot's earlier agent or level), is not what the card said. */
+  private fits(chat: Chat, bound: Bound | undefined) {
+    if (!bound) return; bound.check(); const bot = this.host.bots().find((item) => item.id === chat.botId);
+    if (bot && this.outdated(chat, bot)) throw new HubError('BOT_CHAT_OUTDATED', `${bot.name}’s chat still runs on the settings it had before they changed, so nothing was sent. Send it again once it has restarted.`);
   }
   /** Messages that waited and are not sent: the chat says why, and so does whoever a Send as me came from. */
   private letGo(chat: Chat, items: Queued[], why: string) {
@@ -578,17 +586,20 @@ export class BotChats {
     let bots = given; if (!bots) try { bots = this.host.bots(); } catch { return; }
     for (const chat of this.chats.values()) {
       if (chat.status !== 'running' || !chat.runId || !chat.config || this.stops.has(chat.sessionId)) continue;
-      const bot = bots.find((item) => item.id === chat.botId); if (!bot) continue; const config = chat.config as { engine: string; model?: string; effort?: string; reasoningEffort?: string | null; permissions?: BotLevel; agentId?: string };
-      let cwd = chat.cwd; try { cwd = this.host.folderOf(bot); } catch { /* As it runs. */ }
-      const level = config.permissions ?? 'ask';
-      const changed = config.engine !== bot.engine.engine || (config.model ?? '') !== bot.engine.model || (config.effort ?? config.reasoningEffort ?? undefined) !== bot.engine.effort || level !== bot.permissions || (bot.engine.engine === 'custom' && config.agentId !== bot.engine.agent) || !sameFolder(chat.cwd, cwd);
-      if (!changed) { chat.stale = false; continue; }
+      const bot = bots.find((item) => item.id === chat.botId); if (!bot) continue; const config = chat.config as RunConfig; const level = config.permissions ?? 'ask';
+      if (!this.outdated(chat, bot)) { chat.stale = false; continue; }
       const state = this.host.state(chat.sessionId); if (!state) continue;
       if (!state.turnOpen && !state.awaiting) { void this.end(chat); continue; }
       // Mid-reply: it stops when the reply ends. A lowered level is set on the running chat now, so what the reply does next, and a message sent meanwhile, is at the lower one.
       if (LEVEL_ORDER[bot.permissions] < LEVEL_ORDER[level] && config.engine === bot.engine.engine && chat.lowered !== bot.permissions) { try { this.host.setLevel?.({ sessionId: chat.sessionId, runId: state.runId }, bot.permissions); chat.lowered = bot.permissions; } catch { /* It stops at the reply's end. */ } }
       chat.stale = true;
     }
+  }
+  /** Whether the chat's run was started on another agent, model, level or folder than its bot has now. */
+  private outdated(chat: Chat, bot: Bot): boolean {
+    if (!chat.config) return false; const config = chat.config as RunConfig; const level = config.permissions ?? 'ask';
+    let cwd = chat.cwd; try { cwd = this.host.folderOf(bot); } catch { /* As it runs. */ }
+    return config.engine !== bot.engine.engine || (config.model ?? '') !== bot.engine.model || (config.effort ?? config.reasoningEffort ?? undefined) !== bot.engine.effort || level !== bot.permissions || (bot.engine.engine === 'custom' && config.agentId !== bot.engine.agent) || !sameFolder(chat.cwd, cwd);
   }
   /** Chats the runner kept that could not be taken up as Trace started: tried again, so none runs on unseen with no idle stop. */
   private async retake(bots: readonly Bot[]) {

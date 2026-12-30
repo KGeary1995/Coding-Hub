@@ -581,6 +581,31 @@ describe('BotChats: a message the person let an agent send as them (Send as me)'
     await env.chats.say(tenth.id, 'typed'); await env.chats.say(last.id, 'as me', [], false, mine.bound); env.hold.start = true; env.replied(env.bots[0]); await flush(); await flush();
     env.bots.splice(env.bots.indexOf(last), 1); env.chats.tick(); env.hold.start = false; env.release('start'); await flush(); await flush(); expect(env.sent.at(-1)?.text).toBe('typed'); expect(mine.dropped).toEqual(['This bot is no longer here.']);
   });
+  it('never goes into a reply still on its bot’s earlier agent or level, whatever the card says of the new one', async () => {
+    for (const change of [{ engine: { engine: 'codex', model: '' } }, { engine: { engine: 'codex', model: '' }, permissions: 'edits' }, { engine: { engine: 'claude', model: 'sonnet' } }, { permissions: 'ask' }] as Partial<Bot>[]) {
+      const { bots: [scout], chats, started, sent, replied } = setup(); scout.permissions = 'full'; await chats.say(scout.id, 'long job'); expect(started[0].config).toMatchObject({ engine: 'claude', permissions: 'full' });
+      Object.assign(scout, change); chats.refresh(); const mine = made(); await expect(chats.say(scout.id, 'as me', [], false, mine.bound)).rejects.toMatchObject({ code: 'BOT_CHAT_OUTDATED' }); expect(sent).toHaveLength(1);
+      // The person's own typing there still joins the reply they see.
+      await chats.say(scout.id, 'typed'); expect(sent.at(-1)?.text).toBe('typed');
+      replied(scout); await flush(); expect(await chats.say(scout.id, 'as me', [], false, mine.bound)).toEqual({}); expect(started).toHaveLength(2); expect(started[1].config).toMatchObject({ engine: scout.engine.engine, permissions: scout.permissions }); expect(sent.at(-1)?.text).toBe('as me');
+    }
+  });
+  it('that waits goes to the run on the new settings, not the one still replying on the old', async () => {
+    const env = await waiting(); const { rhea } = env; rhea.permissions = 'full'; await env.chats.say(rhea.id, 'typed'); const mine = made(); await env.chats.say(rhea.id, 'as me', [], false, mine.bound);
+    // Her chat starts for the first one; she is given another agent while it does, and the card had said that one.
+    env.hold.start = true; env.replied(env.bots[1]); await flush(); await flush(); Object.assign(rhea, { engine: { engine: 'codex', model: '' }, permissions: 'edits' }); env.hold.start = false; env.release('start'); await flush(); await flush();
+    expect(env.sent.at(-1)?.text).toBe('typed'); env.chats.refresh(); env.replied(env.bots[2]); await flush(); await flush(); expect(env.sent.some((item) => item.text === 'as me')).toBe(false);
+    env.replied(rhea); for (let n = 0; n < 6; n++) await flush(); env.chats.tick(); for (let n = 0; n < 6; n++) await flush();
+    expect(env.sent.filter((item) => item.text === 'as me')).toHaveLength(1); expect(env.started.at(-1)?.config).toMatchObject({ engine: 'codex', permissions: 'edits' }); expect(mine.dropped).toEqual([]);
+  });
+  it('tells every channel that waited on the bot, once each, and its thread once; /clear takes what was not said yet', async () => {
+    const env = await waiting(); const [one, two] = [made(), made()]; await env.chats.say(env.rhea.id, 'one', [], false, one.bound); await env.chats.say(env.rhea.id, 'two', [], false, two.bound); one.state.why = two.state.why = FULL;
+    env.replied(env.bots[1]); await flush(); await flush(); expect([one.dropped, two.dropped]).toEqual([[FULL], [FULL]]); await env.chats.say(env.rhea.id, 'typed'); expect(env.notices.map((item) => item.text)).toEqual([`Not sent: ${FULL}`]);
+    const next = await waiting(); const mine = made(); await next.chats.say(next.rhea.id, 'as me', [], false, mine.bound); mine.state.why = FULL; next.replied(next.bots[1]); await flush(); await flush(); await next.chats.newConversation(next.rhea.id); await next.chats.say(next.rhea.id, 'typed'); expect(next.notices).toEqual([]);
+  });
+  it('tells of every one a run ended without taking, however many', async () => {
+    const { bots: [scout], chats, exit } = setup(); const all = Array.from({ length: 7 }, made); for (const one of all) await chats.say(scout.id, 'as me', [], false, one.bound); exit(scout, 1, 'Not signed in'); await flush(); expect(all.map((one) => one.dropped.length)).toEqual([1, 1, 1, 1, 1, 1, 1]);
+  });
   it('is handed its check by the app itself', () => {
     const main = fs.readFileSync(path.join(__dirname, '..', '..', 'main.ts'), 'utf8'); expect(main).toContain('say: (botId, text, bound) => sayToBot(botId, text, [], bound)'); expect(main).toContain('return botChats.say(botId, text, images, false, bound ?? undefined);');
   });
