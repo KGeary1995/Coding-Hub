@@ -11,8 +11,8 @@ export const CHANNEL_ROUTINE = 'Messages from channels';
 export const MAX_CHANNEL_MESSAGE = MAX_JOB_CHARS;
 /** How many messages from channels may wait for one bot. */
 export const MAX_CHANNEL_WAITING = 5;
-/** A channel as Trace names it to a bot and in a run's record: its number and title, with nothing in it that could end the line it stands in. */
-export const channelLabel = (channel: number, name: string) => { const title = name.replace(/[[\]<>\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).trim(); return title ? `CH${channel} (${title})` : `CH${channel}`; };
+/** A channel as Trace names it to a bot and in a run's record: its number and title, with nothing in it that could end the line it stands in, and no @, which an agent would open as a file unasked (the text's own are refused). */
+export const channelLabel = (channel: number, name: string) => { const title = name.replace(/[[\]<>@\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).trim(); return title ? `CH${channel} (${title})` : `CH${channel}`; };
 /** What fired such a run, as its record says; `channelHeadOf` reads it back. */
 export const channelTrigger = (label: string, chain: string) => `message from ${label}, chain ${chain}`;
 /** The first line of the message, which tells the bot (and Trace, holding that turn at Ask) that a channel's agent sent it. */

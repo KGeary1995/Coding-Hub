@@ -4067,11 +4067,14 @@ bots as the others can.
 | `list_bots` | The project's bots: name, title, agent, what it is doing, whether it waits for the person, and whether it takes messages (or why not) |
 | `message_bot` | Sends a message (2,000 characters at most). With `as_person`, asks the person to send it as theirs (26.4) |
 | `read_bot` | The bot's last replies (1 to 20) in its chat, also while it is paused. For a bot on an added agent, whose chat Trace does not keep, only what its runs answered, and the tool says so |
-| `wait_for_bot` | Waits (30 minutes at most) for the answer to what this channel sent, and gives it; says when the bot waits for the person, or that nothing is under way |
+| `wait_for_bot` | Waits (10 minutes unless told, 30 at most) for the answer to what this channel sent, and gives it; says when the bot waits for the person, or that nothing is under way |
 
 Claude Code, Codex and Gemini CLI run the three that only look without asking, as `list_channels` (`LOOK_ONLY_TOOLS`), and
 ask before `message_bot` (Claude Code not at Full access). A channel started before the update gets them when it restarts,
-and says so (`shared/new-at-start.ts`). Refused to anything that is not a channel (a bot's own chat, also one an earlier
+and says so (`shared/new-at-start.ts`). **Long waits** (this and `wait_for_channel`): Trace sends a space each minute, as the
+server's request would otherwise give up after 5, and each CLI is given a limit past the longest wait
+(`CHANNEL_TOOL_SECONDS`: Claude Code's `timeout`, Codex's `tool_timeout_sec`, Gemini CLI's `timeoutSeconds` in Trace's
+plugin); an added agent keeps its own. Refused to anything that is not a channel (a bot's own chat, also one an earlier
 Trace saved as a channel, and a Round Table seat), and to a channel an assistant outside Trace may control: otherwise the
 connector would reach bots through it.
 
@@ -4083,7 +4086,7 @@ connector would reach bots through it.
   (`botPrompt`).
 - **What cannot be seen is left out**, for this and Send as me alike (`electron/services/cli/shown-text.ts`, shared with the
   connector): hidden Unicode characters and terminal codes. A message that names a file with `@` is refused, as an agent
-  would open that file without asking.
+  would open that file without asking, and an `@` in the channel's title is left out.
 - **Always at Ask** (`capTurn`), whatever the bot's own level: what it may not do by itself waits for the person in its
   chat and under Needs you. The run counts as outside text (sections 12.1, 14.6 and 16).
 - **Limits:** each counts as one of the bot's runs a day; at most 5 from channels wait for one bot; the same text from the
@@ -4096,8 +4099,8 @@ connector would reach bots through it.
 ### 26.4 Send as me
 
 "Tell Bram yes" is the person's own answer, so an agent's message cannot carry it. With `as_person` the agent asks, and
-Trace shows the person a card over whatever page is open, with the whole text, long gaps closed up so its end is in sight, the bot and how much it may do: **Send as
-me** or **Cancel** (`electron/services/bots/send-as-me.ts`; the card is the connector's, `AssistantAsks`). A phone that may
+Trace shows the person a card over whatever page is open, with the whole text, long gaps closed up so its end is in
+sight, the bot and how much it may do: **Send as me** or **Cancel** (`electron/services/bots/send-as-me.ts`; the card is the connector's, `AssistantAsks`). A phone that may
 start and stop agents shows it under Needs you too, whether or not an assistant is connected. No tool can press it.
 
 - **Send as me** sends exactly the text shown as the person's own message, as if typed in the bot's chat: at the bot's own
@@ -4111,7 +4114,7 @@ start and stop agents shows it under Needs you too, whether or not an assistant 
 
 **Tests:** `electron/services/bots/channel-messages.test.ts` (the opt-in, the project and a
 worktree of it, Ask, the limits, what it hands on, a bot changed while a message waits, a quit),
-`electron/services/cli/bot-tools.test.ts` (each tool, who is refused, hidden text and `@`, Send as me: yes, no, too late, another bot
+`electron/services/cli/bot-tools.test.ts` (each tool, who is refused, long waits, hidden text and `@`, Send as me: yes, no, too late, another bot
 of that name, another level or agent, its chat open as a channel),
 `scripts/channel-tools-smoke.cjs` (the tools over MCP) and `scripts/message-bots-smoke.cjs` (the real app with stand-in
 Claude Code and Codex: the setting, a message that asks before it writes, Send as me in the window, Cancel on a phone).

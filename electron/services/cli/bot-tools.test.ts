@@ -19,7 +19,7 @@ function setup(change: Partial<BotToolsHost> = {}, limited = false) {
   const channels: ChannelSummary[] = [{ channel: 1, sessionId: 'me', name: 'Fix the login', engine: 'codex', running: true, waiting: null, folder: '/p/app' },
     // A bot's chat an earlier Trace saved as a channel.
     { channel: 2, sessionId: bram.chatSessionId, name: 'Bram', engine: 'claude', running: true, waiting: null, folder: '/p/app' }];
-  const tools = new ChannelTools({ enabled: () => state.on, channels: () => channels, sessionOf: (id) => id === RUN ? 'me' : id === SEAT ? 'seat' : id === OWN ? bram.chatSessionId : null, replies: () => [], send: async () => {}, limits: () => limited ? () => true : null }); made.push(tools); tools.bots = host;
+  const tools = new ChannelTools({ enabled: () => state.on, channels: () => channels, sessionOf: (id) => id === RUN ? 'me' : id === SEAT ? 'seat' : id === OWN ? bram.chatSessionId : null, replies: () => [], send: async () => {}, limits: () => limited ? () => true : null }, 20); made.push(tools); tools.bots = host;
   return { state, sent, told, said, alerts, asks, tools, run: (action: 'bot-list' | 'bot-message' | 'bot-read' | 'bot-wait', body: unknown, id = RUN) => tools.run(id, action, body) };
 }
 
@@ -52,6 +52,14 @@ describe('the bot tools', () => {
     const env = setup(); await env.tools.start(); const url = env.tools.register(RUN)!; const post = async (route: string) => { const answer = await fetch(`${url}/${route}`, { method: 'POST', body: '{}' }); return { status: answer.status, body: await answer.json() as Record<string, unknown> }; };
     expect((await post('tools')).body).toMatchObject({ channels: true, bots: true }); expect((await post('bot-list')).status).toBe(200);
     env.state.on = false; expect((await post('tools')).body).toMatchObject({ bots: false }); expect((await post('bot-list')).status).toBe(409);
+  });
+  it('keeps a long wait’s request alive, with its answer or its refusal at the end', async () => {
+    const env = setup(); await env.tools.start(); const url = env.tools.register(RUN)!; const wait = () => fetch(`${url}/bot-wait`, { method: 'POST', body: JSON.stringify({ bot: 'Bram' }) });
+    // Answered at once: a refusal keeps its own status.
+    env.state.takes = 'It is paused.'; env.state.run = null; expect((await wait()).status).toBe(200); expect((await fetch(`${url}/bot-wait`, { method: 'POST', body: JSON.stringify({ bot: 'Nobody' }) })).status).toBe(409);
+    env.state.run = { going: true, result: 'running', note: 'n', reply: null }; const response = await wait(); expect(response.status).toBe(200); expect(env.state.run.going).toBe(true);
+    env.state.run = { going: false, result: 'done', note: 'n', reply: 'All good.' }; const text = await response.text(); expect(text).toMatch(/^ +\{/); expect(JSON.parse(text)).toMatchObject({ outcome: 'done', reply: 'All good.' });
+    env.state.run = { going: true, result: 'running', note: 'n', reply: null }; const broken = await wait(); Object.defineProperty(env.state, 'run', { get: () => { throw new HubError('BOT_TOOLS_REFUSED', 'It is gone.'); } }); expect(broken.status).toBe(200); expect(await broken.json()).toEqual({ error: 'It is gone.' });
   });
   it('waits for what it sent and gives the answer, or says the bot waits for the person, or that nothing is under way', async () => {
     const env = setup(); expect(await env.run('bot-wait', { bot: 'Bram' })).toEqual({ bot: 'Bram', outcome: 'idle' });

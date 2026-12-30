@@ -53,7 +53,8 @@ export class ChannelTools {
   tasks: TaskToolsHost | null = null;
   /** The bot tools' host, set once the bots are loaded; until then they are not listed. */
   bots: BotToolsHost | null = null;
-  constructor(private host: ChannelToolsHost) {}
+  /** `alive`: how often a wait under way sends something, before the asking server's request gives up (Node: 5 minutes without an answer, or between two parts of it). */
+  constructor(private host: ChannelToolsHost, private alive = 60_000) {}
   private tasksOn() { return this.tasks?.enabled() === true; }
 
   /** Listens on loopback, on `port` (the one it had last time) when free, so agents still running from before reach it. */
@@ -96,7 +97,8 @@ export class ChannelTools {
   private settle(sessionId: string, outcome: WaitOutcome) { const set = this.waiters.get(sessionId); if (!set) return; this.waiters.delete(sessionId); for (const done of set) done(outcome); }
 
   private async handle(request: http.IncomingMessage, response: http.ServerResponse) {
-    const answer = (status: number, body: unknown) => { if (response.headersSent) return; response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(body)); };
+    let beat: NodeJS.Timeout | undefined; response.on('close', () => clearInterval(beat));
+    const answer = (status: number, body: unknown) => { clearInterval(beat); if (response.writableEnded) return; if (!response.headersSent) response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(body)); };
     const match = /^\/channels\/([0-9a-f-]{36})\/([0-9a-f]{64})\/(list|read|send|wait|tools|task-list|task-add|task-update|bot-list|bot-message|bot-read|bot-wait)$/.exec(request.url ?? '');
     const token = match && this.runs.get(match[1]);
     if (request.method !== 'POST' || !match || !token || !timingSafeEqual(token, Buffer.from(match[2], 'hex'))) { request.resume(); answer(404, { error: 'Not found.' }); return; }
@@ -109,6 +111,8 @@ export class ChannelTools {
       // Turned off since the run started: its tools stop working at once.
       if (action.startsWith('task-')) { if (!this.tasksOn()) throw new HubError('TASK_TOOLS_OFF', 'Task tools are off. The person can turn them on in Trace: Settings → Agents → Let agents read and update Tasks.'); }
       else if (!this.host.enabled()) throw new HubError('CHANNEL_TOOLS_OFF', 'Channel tools are off. The person can turn them on in Trace: Settings → Agents → Let agents see and message other channels.');
+      // A space now and then, which JSON allows before its value. A refusal after one can no longer be a 409: the server reads `error`.
+      if (action === 'wait' || action === 'bot-wait') beat = setInterval(() => { if (!response.headersSent) response.writeHead(200, { 'Content-Type': 'application/json' }); response.write(' '); }, this.alive);
       answer(200, await this.run(match[1], action as Exclude<Action, 'tools'>, body));
     } catch (error) { answer(error instanceof HubError ? 409 : 400, { error: error instanceof HubError ? error.message : error instanceof z.ZodError ? `Invalid request: ${error.issues.slice(0, 3).map((issue) => `${issue.path.length ? `${issue.path.join('.')}: ` : ''}${issue.message}`).join('; ')}` : 'The request could not be read.' }); }
   }

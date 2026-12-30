@@ -132,7 +132,7 @@ import { restartRefusal, updateRefusal, type RemoteGate } from './services/updat
 import { dropControlNote, dropStartNote, saveControlNote, takeControlNote } from './services/remote/trace-control-note';
 import { hiddenStartWindow, relaunchArgs } from './relaunch-args';
 import { closingQuits, holdsQuit, neverHeldBack, quitOutcome } from './quit-plan';
-import { codexChannelToolsArgs } from './services/hub/channel-address';
+import { CHANNEL_TOOL_SECONDS, codexChannelToolsArgs } from './services/hub/channel-address';
 import { ScreenShare } from './services/remote/screen-share';
 import { MAX_DISPLAYS, SCREEN_PORT, SCREEN_SERVICE_PATH, SCREEN_SERVICE_PORT, type TraceStartStatus } from '../shared/screen';
 import { PlanLimitsService } from './services/hub/plan-limits';
@@ -756,7 +756,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     if (config.engine === 'claude' && info.supportsMcpConfig) {
       try {
         const folder = path.join(storageRoot, 'channel-tools'); fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
-        const file = path.join(folder, `${run.runId}.mcp.json`); fs.writeFileSync(file, JSON.stringify({ mcpServers: { 'trace-channels': server } }), { mode: 0o600 }); channelToolFiles.set(run.runId, file);
+        const file = path.join(folder, `${run.runId}.mcp.json`); fs.writeFileSync(file, JSON.stringify({ mcpServers: { 'trace-channels': { ...server, timeout: CHANNEL_TOOL_SECONDS * 1000 } } }), { mode: 0o600 }); channelToolFiles.set(run.runId, file);
         if (launch.args.at(-2) === '--mcp-config') launch.args.push(file); else launch.args.push('--mcp-config', file);
       } catch { channelTools.unregister(run.runId); }
     } else if (config.engine === 'codex' && info.supportsConfig) {

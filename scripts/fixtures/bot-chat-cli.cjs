@@ -66,7 +66,7 @@ if (ENGINE === 'codex' && args[0] === 'exec' && args.includes('--ephemeral') && 
       if (!found) fs.writeFileSync(file, JSON.stringify({ type: 'session_meta', timestamp: now.toISOString(), payload: { id: thread, cwd: process.cwd() } }) + '\n');
       out({ id: message.id, result: { thread: { id: thread }, model: 'fixture-model', approvalPolicy: 'on-request', sandbox: { type: 'workspaceWrite' } } });
     } else if (method === 'turn/start') {
-      const text = (params.input ?? []).filter((part) => part.type === 'text').map((part) => part.text).join(' '); log({ type: 'recv', text });
+      const text = (params.input ?? []).filter((part) => part.type === 'text').map((part) => part.text).join(' '); log({ type: 'recv', text, approval: params.approvalPolicy, sandbox: params.sandboxPolicy?.type });
       const id = `turn-${++turn}`; const item = `item-${turn}`; const answer = /The person asks the team:\s*handoff Tess verify file review/.test(text) && text.includes('You lead this team')
         ? 'Tess takes it.\nHandoff: Tess: verify file review' : `Reply ${turn} to: ${text}`;
       keep({ type: 'message', role: 'user', content: [{ type: 'input_text', text }] });

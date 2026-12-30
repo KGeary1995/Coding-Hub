@@ -11,6 +11,8 @@
 - **What differs by agent.** Channels running Claude Code, Codex and Gemini can all do this. A Gemini bot has no chat in Trace, so it cannot take messages.
 - **Assistants outside Trace stay out.** A channel that a connected assistant, such as Duet or Dot, may control cannot message bots.
 
+- **Long waits work.** An agent waiting for a bot, or for another channel, can wait up to 30 minutes. Until now a wait for another channel failed after 5.
+
 Channels that were running before the update get this once you restart them; Trace says which.
 
 **A linked Mac's screen**

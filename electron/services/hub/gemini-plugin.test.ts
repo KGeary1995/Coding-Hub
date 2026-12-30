@@ -22,7 +22,7 @@ describe('Trace’s plugin for Gemini (agy)', () => {
     expect(read(path.join(folder, 'plugin.json'))).toEqual({ name: 'trace' });
     expect(read(path.join(folder, 'mcp_config.json'))).toEqual({ mcpServers: {
       memory: { command: '/app/Trace.exe', args: ['/app/memory-server.js'], env: { ELECTRON_RUN_AS_NODE: '1' } },
-      channels: { command: '/app/Trace.exe', args: ['/app/channel-server.js'], env: { ELECTRON_RUN_AS_NODE: '1' } } } });
+      channels: { command: '/app/Trace.exe', args: ['/app/channel-server.js'], timeoutSeconds: 1900, env: { ELECTRON_RUN_AS_NODE: '1' } } } });
     expect(fs.readFileSync(path.join(folder, 'rules', 'AGENTS.md'), 'utf8')).toBe(GEMINI_RULE); expect(GEMINI_RULE).toMatch(/^---\ntrigger: always_on\n---\n/);
     expect(fs.readFileSync(path.join(root, 'mcp_config.json'), 'utf8')).toBe('{"mcpServers":{"mine":{"command":"x"}}}');
     // Already current: nothing is written again.
@@ -37,6 +37,11 @@ describe('Trace’s plugin for Gemini (agy)', () => {
     expect(config.mcpServers.memory).toEqual({ command: '/app/Trace.exe', args: ['/app/memory-server.js'], env: { ELECTRON_RUN_AS_NODE: '1', EXTRA: 'kept' } });
     expect(config.mcpServers.channels.args).toEqual(['/app/channel-server.js']); expect(config.mcpServers.added).toEqual({ command: 'y' }); expect(config.other).toBe(true);
     expect(read(path.join(folder, 'plugin.json'))).toEqual({ name: 'trace', author: 'Trace' });
+  });
+  it('gives the channel tools of a plugin from before their time limit, and keeps one the person set', () => {
+    const root = temp(); installGeminiPlugin(programs, root); const file = path.join(root, 'plugins', 'trace', 'mcp_config.json'); const set = (value?: number) => { const config = read(file); if (value === undefined) delete config.mcpServers.channels.timeoutSeconds; else config.mcpServers.channels.timeoutSeconds = value; fs.writeFileSync(file, JSON.stringify(config)); };
+    set(); expect(installGeminiPlugin(programs, root)).toBe(true); expect(read(file).mcpServers.channels.timeoutSeconds).toBe(1900); expect(read(file).mcpServers.memory).not.toHaveProperty('timeoutSeconds');
+    set(-1); expect(installGeminiPlugin(programs, root)).toBe(false); installGeminiPlugin({ ...programs, executable: '/new/Trace.exe' }, root); expect(read(file).mcpServers.channels).toMatchObject({ command: '/new/Trace.exe', timeoutSeconds: -1 });
   });
   it('refuses a file it cannot read, saying which, and leaves it as it was', () => {
     const root = temp(); const folder = path.join(root, 'plugins', 'trace'); fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(path.join(folder, 'mcp_config.json'), '{ broken');

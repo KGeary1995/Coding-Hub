@@ -35,7 +35,8 @@ const ROUTES: Record<string, string> = { list_channels: 'list', read_channel: 'r
 async function call(route: string, args: unknown) {
   const response = await fetch(`${base}/${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args ?? {}) });
   const value = await response.json().catch(() => ({ error: 'Trace gave no answer.' })) as { error?: string };
-  if (!response.ok) throw new Error(value.error ?? 'Trace refused the request.');
+  // A long wait is answered before it ends (channel-tools.ts), so its refusal comes in the answer.
+  if (!response.ok || typeof value.error === 'string') throw new Error(value.error ?? 'Trace refused the request.');
   return value;
 }
 

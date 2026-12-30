@@ -12,7 +12,9 @@ export function channelToolsAddress(env: NodeJS.ProcessEnv, read: (file: string)
   // Unreadable (its run ended and Trace removed it): not an address, so the server says so and exits.
   try { return read(file).trim() || 'unreadable'; } catch { return 'unreadable'; }
 }
-/** Codex's --config arguments for the server: its program, and the file that holds the address (TOML strings, as JSON writes them). */
+/** How long each CLI lets one of these tools take, in seconds: past the longest wait (30 minutes), whatever its own limit is. */
+export const CHANNEL_TOOL_SECONDS = 1900;
+/** Codex's --config arguments for the server: its time limit, its program, and the file that holds the address (TOML strings, as JSON writes them). */
 export function codexChannelToolsArgs(command: string, args: readonly string[], addressFile: string): string[] {
-  return ['--config', `mcp_servers.trace-channels.command=${JSON.stringify(command)}`, '--config', `mcp_servers.trace-channels.args=${JSON.stringify(args)}`, '--config', `mcp_servers.trace-channels.env={ELECTRON_RUN_AS_NODE="1",CODING_HUB_CHANNEL_TOOLS_FILE=${JSON.stringify(addressFile)}}`];
+  return ['--config', `mcp_servers.trace-channels.tool_timeout_sec=${CHANNEL_TOOL_SECONDS}`, '--config', `mcp_servers.trace-channels.command=${JSON.stringify(command)}`, '--config', `mcp_servers.trace-channels.args=${JSON.stringify(args)}`, '--config', `mcp_servers.trace-channels.env={ELECTRON_RUN_AS_NODE="1",CODING_HUB_CHANNEL_TOOLS_FILE=${JSON.stringify(addressFile)}}`];
 }

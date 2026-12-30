@@ -17,7 +17,7 @@ describe('Codex\'s arguments for the channel-tools server', () => {
   it('name the file that holds the address, never the address itself (a command line is readable by other accounts)', () => {
     const args = codexChannelToolsArgs('C:\\Program Files\\Trace\\Trace.exe', ['C:\\app\\channel-server.js'], 'C:\\Users\\me\\.coding-hub\\channel-tools\\run.address');
     expect(args.join(' ')).not.toContain('CODING_HUB_CHANNEL_TOOLS_URL'); expect(args.join(' ')).not.toMatch(/[0-9a-f]{64}|127\.0\.0\.1/);
-    expect(args).toEqual(['--config', 'mcp_servers.trace-channels.command="C:\\\\Program Files\\\\Trace\\\\Trace.exe"', '--config', 'mcp_servers.trace-channels.args=["C:\\\\app\\\\channel-server.js"]',
+    expect(args).toEqual(['--config', 'mcp_servers.trace-channels.tool_timeout_sec=1900', '--config', 'mcp_servers.trace-channels.command="C:\\\\Program Files\\\\Trace\\\\Trace.exe"', '--config', 'mcp_servers.trace-channels.args=["C:\\\\app\\\\channel-server.js"]',
       '--config', 'mcp_servers.trace-channels.env={ELECTRON_RUN_AS_NODE="1",CODING_HUB_CHANNEL_TOOLS_FILE="C:\\\\Users\\\\me\\\\.coding-hub\\\\channel-tools\\\\run.address"}']);
   });
 });

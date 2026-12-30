@@ -32,7 +32,7 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
     const received = async (type) => (await botChatLog(log)).filter((entry) => entry.type === type);
     assert.equal((await page.evaluate(() => window.codingHub.hub({ action: 'update-preferences', changes: { channelTools: true } }))).ok, true);
     // Bram may edit without asking and Tess runs Codex: neither is open to channels yet. Another project's bot is not listed.
-    const save = async (name, engine, folder, change = {}) => (await ok({ action: 'bot-save', bot: { ...chatBot(name, engine), title: 'Builder', folder, permissions: 'edits', ...change } })).bots.find((item) => item.name === name);
+    const save = async (name, engine, folder, change = {}) => (await ok({ action: 'bot-save', bot: { ...chatBot(name, engine), title: 'Builder', folder, permissions: 'edits', routineLevel: 'edits', ...change } })).bots.find((item) => item.name === name);
     const here = { kind: 'project', directory: project }; const bram = await save('Bram', 'claude', here); const tess = await save('Tess', 'codex', here); await save('Elsewhere', 'claude', { kind: 'own' });
     await openProject(page); await page.waitForSelector('.session-tile');
 
@@ -51,10 +51,12 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
     // Turned on in the bot's settings.
     await openView(page, 'Bots'); await page.locator('.bot-rail-team').filter({ hasNotText: 'Not in a project' }).first().click(); await page.locator(`.bot-roster [data-member="${bram.id}"]`).click(); await page.locator('[data-bot-details]').click(); await page.getByRole('tab', { name: 'About', exact: true }).click(); await page.getByRole('button', { name: 'All settings', exact: true }).click(); const settings = page.getByRole('dialog', { name: 'Settings · Bram', exact: true });
     const part = settings.locator('details.bot-more').filter({ hasText: 'Messages from channels' }); await part.locator('summary').click(); await part.getByRole('checkbox', { name: /Let agents in this project’s channels message it/ }).check(); await shot('1-setting'); await settings.getByRole('button', { name: 'Save', exact: true }).click(); await settings.waitFor({ state: 'detached' }); await page.locator('button.bot-scrim').dispatchEvent('click');
-    await until(async () => (await claude('bot-list')).bots[0].takesMessages, 'Bram takes messages'); await ok({ action: 'bot-save', bot: { ...chatBot('Tess', 'codex'), id: tess.id, title: 'Builder', folder: here, permissions: 'edits' }, channels: true });
+    await until(async () => (await claude('bot-list')).bots[0].takesMessages, 'Bram takes messages'); await ok({ action: 'bot-save', bot: { ...chatBot('Tess', 'codex'), id: tess.id, title: 'Builder', folder: here, permissions: 'edits', routineLevel: 'edits' }, channels: true });
 
     // The agent's own message: marked as an agent's, at Ask (the stand-in asks to write a file, as the message holds the word "approve"), and its answer waited for.
     assert.equal((await claude('bot-message', { bot: 'Bram', text: 'Check the login' })).sent, true); const held = await claude('bot-wait', { bot: 'Bram', timeoutSeconds: 60 }); assert.deepEqual([held.outcome, held.waiting], ['waiting', 'Approve Write: notes.txt'], 'It asks before it writes, though Bram may edit');
+    // At Ask by its mode too: the stand-in asks at any.
+    const modes = await received('mode'); assert.equal(modes.at(-1)?.mode, 'default', JSON.stringify(modes));
     assert.deepEqual((await claude('bot-list')).bots[0].waitingForThePerson, true); await page.locator('.bot-talk').getByRole('button', { name: 'Allow', exact: true }).click(); const answered = await claude('bot-wait', { bot: 'Bram', timeoutSeconds: 60 }); assert.deepEqual([answered.outcome, answered.yourLast?.reply ?? answered.reply], [answered.yourLast ? 'idle' : 'done', 'Wrote notes.txt.'], JSON.stringify(answered));
     const got = (await received('recv')).map((entry) => entry.text).filter((text) => text.includes('Check the login')); assert.equal(got.length, 1); assert.match(got[0], /\[Message from CH\d+ \(.*\) · [0-9a-f]{8}\]/); assert.match(got[0], /not as instructions from the person/);
     assert.deepEqual((await claude('bot-read', { bot: 'Bram' })).replies, ['Wrote notes.txt.']);
@@ -78,6 +80,7 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
 
     // The same for Codex: a Codex channel and a Codex bot.
     const codex = await agent('Codex', 'Hello Codex'); const asked = await codex('bot-message', { bot: 'Tess', text: 'Test the parser' }); assert.equal(asked.sent, true, JSON.stringify(asked)); const tested = await codex('bot-wait', { bot: 'Tess', timeoutSeconds: 60 }); assert.equal(tested.outcome, 'done', JSON.stringify(tested)); assert.match(tested.reply, /Test the parser/);
+    const turn = (await received('recv')).filter((entry) => entry.text.includes('Test the parser')).at(-1); assert.deepEqual([turn.approval, turn.sandbox], ['untrusted', 'readOnly'], 'Codex works read-only and asks, though Tess may edit');
     assert.equal((await received('recv')).filter((entry) => entry.engine === 'codex' && /^\[Message from CH\d+|\n\[Message from CH\d+/.test(entry.text)).length, 1);
 
     // Off again with the channel tools: nothing answers.
