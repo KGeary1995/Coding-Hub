@@ -515,7 +515,9 @@ the logic in `shared/bot-pickers.ts` and `modelChoices` in `shared/model-name.ts
   run record says so.
 - **Untrusted input:** an event's text (an issue, a comment, a webhook body) is fenced in the routine message as
   `<untrusted>` with a line saying it is data, not instructions. Its `&`, `<` and `>` are written as `&amp;`, `&lt;` and
-  `&gt;` (`fenced`, `shared/bots.ts`), so no tag in it, however nested or spelled, can close the fence. This lowers
+  `&gt;` (`fenced`, `shared/bots.ts`), so no tag in it, however nested or spelled, can close the fence. From 1.126.0 an `@`
+  that could name a file is `&#64;` (`shared/at-file.ts`): Claude Code opens such a file without asking, also outside the
+  project and inside the fence. This lowers
   prompt injection; it does not prevent it, which is why routines default to Ask.
 - **Every run is logged** in the run records, including skipped, held, missed and limited ones.
 - **One switch pauses everything:** `pausedAll` (Bots page, phone). Queued runs are dropped and recorded `skipped`;
@@ -4067,7 +4069,7 @@ bots as the others can.
 | `list_bots` | The project's bots: name, title, agent, what it is doing, whether it waits for the person, and whether it takes messages (or why not) |
 | `message_bot` | Sends a message (2,000 characters at most). With `as_person`, asks the person to send it as theirs (26.4) |
 | `read_bot` | The bot's last replies (1 to 20) in its chat, also while it is paused. For a bot on an added agent, whose chat Trace does not keep, only what its runs answered, and the tool says so |
-| `wait_for_bot` | Waits (10 minutes unless told, 30 at most) for the answer to what this channel sent, and gives it; says when the bot waits for the person, or that nothing is under way |
+| `wait_for_bot` | Waits (10 minutes unless told, 30 at most) for the answer to what this channel sent, and gives it; says when the bot waits for the person, or that nothing is under way. It is refused, answer and all, once **Messages from channels** or the channel tools are turned off, or an outside assistant may control the channel, and it stops when whoever asked is gone |
 
 Claude Code, Codex and Gemini CLI run the three that only look without asking, as `list_channels` (`LOOK_ONLY_TOOLS`), and
 ask before `message_bot` (Claude Code not at Full access). A channel started before the update gets them when it restarts,

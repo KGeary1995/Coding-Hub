@@ -4,7 +4,8 @@ import { channelLabel, MAX_CHANNEL_MESSAGE } from '../../../shared/bot-channel';
 import { ENGINE_TITLE } from '../../../shared/engine-use';
 import type { ChannelBot, ChannelRun } from '../bots/service';
 import { HubError } from './engine-adapter';
-import { AT_FILE, AT_FILE_REFUSED, seen, seenClose } from './shown-text';
+import { AT_FILE } from '../../../shared/at-file';
+import { AT_FILE_REFUSED, seen, seenClose } from './shown-text';
 
 /**
  * The bot tools (served by the channel tools' MCP server, under the same setting; docs/bots.md, section 26): an agent in
@@ -40,10 +41,11 @@ const listSchema = z.object({}).strict();
 const messageSchema = z.object({ bot, text: z.string().trim().min(1).max(MAX_CHANNEL_MESSAGE), as_person: z.boolean().default(false) }).strict();
 const readSchema = z.object({ bot, replies: z.number().int().min(1).max(20).default(1) }).strict();
 const waitSchema = z.object({ bot, timeoutSeconds: z.number().int().min(1).max(1800).default(600) }).strict();
-/** How often a wait looks: a run may end in several ways (its reply, a pause, Stop, a timeout), and this sees them all. */
-const LOOK_MS = 500;
+/** How often a wait looks, in its first minute and after: a run may end in several ways (its reply, a pause, Stop, a timeout), and this sees them all. */
+const LOOK_MS = 500; const LATER_LOOK_MS = 2000;
 
-export async function runBotTool(host: BotToolsHost, caller: { runId: string; sessionId: string; channel: number; name: string }, action: BotAction, body: unknown): Promise<unknown> {
+/** `still`: throws once a wait may not go on (the tools turned off, the channel shared with an assistant, its agent gone). */
+export async function runBotTool(host: BotToolsHost, caller: { runId: string; sessionId: string; channel: number; name: string }, action: BotAction, body: unknown, still: () => void = () => {}): Promise<unknown> {
   const folder = host.folderOf(caller.runId); if (!folder) throw new HubError('BOT_TOOLS_FOLDER', 'Trace cannot tell which project this channel works in.');
   if (action === 'bot-list') {
     listSchema.parse(body);
@@ -63,8 +65,10 @@ export async function runBotTool(host: BotToolsHost, caller: { runId: string; se
     return { sent: false, asked: true, bot: target.name, message: `The person is shown your text, with Send as me and Cancel. Only they can send it, as their own message to ${target.name}. You are told in your channel what they chose.` };
   }
   if (action === 'bot-read') { const request = readSchema.parse(body); const target = host.bot(folder, request.bot, true); return { bot: target.name, replies: host.replies(target.bot, request.replies), ...(target.bot.engine.engine === 'custom' ? { note: 'It runs an added agent, whose chat Trace does not keep: these are its answers to its runs (messages from channels, routines, jobs), not to what the person wrote to it.' } : {}) }; }
-  const request = waitSchema.parse(body); const target = host.bot(folder, request.bot, true); const until = Date.now() + request.timeoutSeconds * 1000; let own = false; let worked = false;
+  const request = waitSchema.parse(body); const target = host.bot(folder, request.bot, true); const since = Date.now(); const until = since + request.timeoutSeconds * 1000; let own = false; let worked = false;
   for (;;) {
+    // Looked at again each time: turned off meanwhile, its answer is no longer this channel's to read.
+    still(); if (host.bot(folder, request.bot, true).bot.id !== target.bot.id) throw new HubError('BOT_TOOLS_REFUSED', `${target.name} is another bot now.`);
     if (host.asking(caller.sessionId, target.bot.id)) return { bot: target.name, outcome: 'waiting', waiting: 'The person has not answered Send as me yet. You are told in your channel when they do.' };
     const run = host.run(target.bot.id, caller.sessionId); const working = host.working(target.bot); const waiting = host.waiting(target.bot); const ended = run && { note: run.note, ...(run.reply ? { reply: run.reply } : {}) };
     // This channel's own message: how it went, and the answer.
@@ -73,6 +77,6 @@ export async function runBotTool(host: BotToolsHost, caller: { runId: string; se
     // Nothing under way: a turn the person's message began just ended (read_bot reads it), or there was none to wait for.
     if (!run?.going && !working) return worked ? { bot: target.name, outcome: 'turn-ended' } : { bot: target.name, outcome: 'idle', ...(run ? { yourLast: { outcome: run.result, ...ended } } : {}) };
     if (Date.now() >= until) return { bot: target.name, outcome: 'timeout', ...(run?.going ? { note: run.note } : {}) };
-    own ||= Boolean(run?.going); worked = true; await new Promise((resolve) => setTimeout(resolve, Math.min(LOOK_MS, Math.max(1, until - Date.now()))));
+    own ||= Boolean(run?.going); worked = true; await new Promise((resolve) => setTimeout(resolve, Math.min(Date.now() - since < 60_000 ? LOOK_MS : LATER_LOOK_MS, Math.max(1, until - Date.now()))));
   }
 }

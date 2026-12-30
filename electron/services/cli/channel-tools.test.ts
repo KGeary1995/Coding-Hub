@@ -4,7 +4,7 @@ import { ChannelTools, type ChannelSummary, type ChannelToolsHost } from './chan
 const tools: ChannelTools[] = [];
 afterEach(() => { for (const item of tools.splice(0)) item.close(); });
 const RUN = '11111111-1111-4111-8111-111111111111';
-function setup(extra: Partial<ChannelToolsHost> = {}) {
+function setup(extra: Partial<ChannelToolsHost> = {}, alive?: number) {
   const sent: [string, string][] = []; let on = true;
   const channels: ChannelSummary[] = [
     { channel: 1, sessionId: 'me', name: 'Claude Code', engine: 'claude', running: true, waiting: null, folder: '/p' },
@@ -14,7 +14,7 @@ function setup(extra: Partial<ChannelToolsHost> = {}) {
     { channel: 5, sessionId: 'shell', name: 'Terminal', engine: 'shell', running: true, waiting: null, folder: '/p' },
   ];
   const host: ChannelToolsHost = { enabled: () => on, channels: () => channels, sessionOf: (runId) => runId === RUN ? 'me' : null, replies: (sessionId, count) => [`${sessionId}:${count}`], send: async (sessionId, text) => { sent.push([sessionId, text]); }, ...extra };
-  const item = new ChannelTools(host); tools.push(item);
+  const item = new ChannelTools(host, alive); tools.push(item);
   return { item, sent, off: () => { on = false; } };
 }
 
@@ -29,12 +29,15 @@ describe('channel tools', () => {
     expect(await item.run(RUN, 'send', { channel: 2, text: 'Review the diff' })).toEqual({ sent: true, channel: 2 });
     expect(sent).toEqual([['other', '[Message from CH1 (Claude Code): an agent, not the person]\nReview the diff']]);
     await expect(item.run(RUN, 'send', { channel: 1, text: 'x' })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_SELF' });
+    // A file named with @, which the other agent would open unasked: an address is fine.
+    for (const text of ['Read @/etc/hosts', '@../other/.env', 'a\n@"/a b"', '(@x)']) await expect(item.run(RUN, 'send', { channel: 2, text }), text).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_AT_SIGN' });
+    expect(await item.run(RUN, 'send', { channel: 2, text: 'Mail me@example.com' })).toEqual({ sent: true, channel: 2 }); expect(sent).toHaveLength(2);
     await expect(item.run(RUN, 'send', { channel: 4, text: 'x' })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_STOPPED' });
     await expect(item.run(RUN, 'send', { channel: 3, text: 'x' })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_WAITING' });
     // A shell would run the text as commands.
     await expect(item.run(RUN, 'send', { channel: 5, text: 'touch here' })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_TERMINAL' });
     await expect(item.run(RUN, 'send', { channel: 9, text: 'x' })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_CHANNEL' });
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(2);
   });
   it('answers at once when the message is held while the person types there, and tells the sender in its own channel if it is dropped', async () => {
     const sent: [string, string][] = []; let drop: ((reason: string) => void) | undefined;
@@ -42,6 +45,12 @@ describe('channel tools', () => {
     expect(await item.run(RUN, 'send', { channel: 2, text: 'Review the diff' })).toMatchObject({ sent: false, held: true, channel: 2, message: expect.stringMatching(/The person is typing in CH2/) });
     drop!('The channel stopped before the person finished typing there.'); await Promise.resolve();
     expect(sent[1]).toEqual(['me', '[Message from Trace: not the person]\nYour message to CH2 (Codex) was not delivered. The channel stopped before the person finished typing there.']);
+  });
+  it('brings no file named with @ along in a channel’s title: not the sender’s in a message, nor the other’s in Trace’s note', async () => {
+    const titled = (sessionId: string, channel: number, name: string): ChannelSummary => ({ channel, sessionId, name, engine: 'claude', running: true, waiting: null, folder: '/p' }); let drop: ((reason: string) => void) | undefined;
+    const { item, sent } = setup({ channels: () => [titled('me', 1, 'Fix @/etc/hosts'), titled('other', 2, 'Read @../.env')], send: async (sessionId, text, dropped) => { sent.push([sessionId, text]); drop ??= dropped; return 'held'; } });
+    await item.run(RUN, 'send', { channel: 2, text: 'Review it' }); drop!('It stopped.'); await Promise.resolve(); expect(sent.map(([to]) => to)).toEqual(['other', 'me']);
+    expect(sent[0][1]).toMatch(/^\[Message from CH1 \(Fix .*etc\/hosts\)/); expect(sent[1][1]).toMatch(/Your message to CH2 \(Read /); for (const [, text] of sent) expect(text).not.toContain('@');
   });
   it('says why a message is held: an approval it waits on is not the person typing', async () => {
     const { item } = setup({ send: async () => 'held', heldFor: () => 'approval' });
@@ -67,6 +76,16 @@ describe('channel tools', () => {
     await expect(item.run(RUN, 'send', { channel: 2, text: 'x' })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_WAITING' });
     item.onSessionEvent({ type: 'answered', sessionId: 'other', runId: 'r', at: '' });
     expect(await item.run(RUN, 'send', { channel: 2, text: 'x' })).toEqual({ sent: true, channel: 2 });
+  });
+  it('tells nothing once a wait ends if the tools were turned off meanwhile, or an outside assistant came to control the channel', async () => {
+    const ends = (item: ChannelTools) => item.onSessionEvent({ type: 'answered', sessionId: 'other', runId: 'r', at: '', finished: true });
+    const first = setup(); const off = first.item.run(RUN, 'wait', { channel: 2, timeoutSeconds: 5 }); await Promise.resolve(); first.off(); ends(first.item); await expect(off).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_OFF' });
+    let limited = false; const second = setup({ limits: () => limited ? () => false : null }); const apart = second.item.run(RUN, 'wait', { channel: 2, timeoutSeconds: 5 }); await Promise.resolve(); limited = true; ends(second.item); await expect(apart).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_SHARED' });
+  });
+  it('keeps a long wait’s request alive until the other agent’s turn ends', async () => {
+    const { item } = setup({}, 20); await item.start(); const url = item.register(RUN)!;
+    const response = await fetch(`${url}/wait`, { method: 'POST', body: JSON.stringify({ channel: 2, timeoutSeconds: 10 }) }); expect(response.status).toBe(200);
+    item.onSessionEvent({ type: 'answered', sessionId: 'other', runId: 'r', at: '', finished: true }); const text = await response.text(); expect(text).toMatch(/^ +\{/); expect(JSON.parse(text)).toEqual({ channel: 2, outcome: 'turn-ended' });
   });
   it('answers only a run\'s own secret address, and only while turned on', async () => {
     const { item, off } = setup(); await item.start();

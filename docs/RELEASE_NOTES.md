@@ -10,10 +10,13 @@
 - **Send as me.** When you tell an agent to pass something on, such as "tell Bram yes", Trace shows you the exact text with **Send as me** and **Cancel**. Only your click sends it, as your own message, and nothing hidden can travel with it. A phone that may start and stop agents shows it too.
 - **What differs by agent.** Channels running Claude Code, Codex and Gemini can all do this. A Gemini bot has no chat in Trace, so it cannot take messages.
 - **Assistants outside Trace stay out.** A channel that a connected assistant, such as Duet or Dot, may control cannot message bots.
-
-- **Long waits work.** An agent waiting for a bot, or for another channel, can wait up to 30 minutes. Until now a wait for another channel failed after 5.
+- **Long waits work.** An agent waiting for a bot, or for another channel, can wait up to 30 minutes. Until now a wait for another channel failed after 5. Turning the setting off ends a wait too: nothing more is told.
 
 Channels that were running before the update get this once you restart them; Trace says which.
+
+**Files named with @**
+
+- **Text from others can no longer make an agent open a file.** Claude Code opens a file written as `@file` without asking, even one outside the project. A GitHub comment, a webhook, a task title or another agent's message could have used that. Bots now get such an `@` in a form that opens nothing, and a message from one channel to another that names a file this way is refused. This is the same for Claude Code, Codex and Gemini. What you type yourself works as before.
 
 **A linked Mac's screen**
 

@@ -768,8 +768,8 @@ export class BotService {
   runReplies(botId: string, count: number): string[] { return this.store.runs(botId).flatMap((run) => run.summary?.trim() ? [run.summary.trim()] : []).slice(-count); }
   /** What a bot is running now, by name. */
   doing(bot: Bot): string | null { return this.doingOf(bot, this.store.runs(bot.id)).doing?.routine ?? null; }
-  /** Which channel's session sent each run, until Trace quits: what `channelRun` answers by. */
-  private channelRuns = new Map<string, string>();
+  /** Which channel's session sent each run, until Trace quits: what `channelRun` answers by. `going`: its note while it is under way, so a wait reads no history. */
+  private channelRuns = new Map<string, { from: string; botId: string; going: { result: BotRun['result']; note: string } | null }>();
   /**
    * A message from the agent in a channel (`from`: its session, its number and title): queued as a run of the bot's, under
    * hand-offs' own limits (length, 20 in 5 minutes a sender, then 10 minutes off; its hand-offs count from step 1), and
@@ -789,13 +789,15 @@ export class BotService {
     try { this.handoffs.add({ ...entry, result: 'sent' }); } catch { refuse('Trace could not write its hand-off log, so it cannot keep the limits.'); }
     const label = channelLabel(from.channel, from.title); const ahead = this.queue.filter((item) => item.botId === bot.id).length + (this.active.has(bot.id) ? 1 : 0);
     const item = this.enqueue(bot, this.routineOf(bot, channelRoutineId(bot.id))!, this.now(), channelTrigger(label, chain), message, false, undefined, undefined, undefined, { from: from.sessionId, label, chain })!;
-    this.channelRuns.set(item.id, from.sessionId); for (const old of [...this.channelRuns.keys()].slice(0, -200)) this.channelRuns.delete(old);
+    this.channelRuns.set(item.id, { from: from.sessionId, botId: bot.id, going: { result: 'queued', note: 'Waiting for its turn.' } }); for (const old of [...this.channelRuns.keys()].slice(0, -200)) this.channelRuns.delete(old);
     try { this.handoffs.queued(ref, item.id); } catch { /* Only for a catch-up, which these have none of. */ }
     void this.pump().catch(() => {}); return { name: called, ahead };
   }
   /** What became of the last message a channel sent this bot (since Trace started), or null for none. */
   channelRun(botId: string, sessionId: string): ChannelRun | null {
-    const ids = [...this.channelRuns].filter(([, from]) => from === sessionId).map(([id]) => id); const run = this.store.runs(botId).filter((item) => ids.includes(item.id)).at(-1); if (!run) return null;
+    const last = [...this.channelRuns].filter(([, item]) => item.from === sessionId && item.botId === botId).at(-1); if (!last) return null;
+    if (last[1].going) return { going: true, ...last[1].going, reply: null };
+    const run = this.store.runs(botId).find((item) => item.id === last[0]); if (!run) return null;
     return { going: run.result === 'queued' || run.result === 'running', result: run.result, note: run.note, reply: run.summary ?? null };
   }
   /** Adds a sentence to a run's note (what was told, a hand-off). */
@@ -2143,6 +2145,7 @@ export class BotService {
     // runner may still report (collect).
     if (!LIVE.has(next.result)) { delete next.details; delete next.folderMark; if (next.note !== RUNNER_LOST_NOTE) delete next.outside; }
     try { this.store.putRun(next); } catch { /* Storage unwritable: nothing more can be kept. */ }
+    const asked = this.channelRuns.get(item.id); if (asked) asked.going = LIVE.has(next.result) ? { result: next.result, note: next.note } : null;
     // Persist starts beyond the 200 display records. Panel reservations are idempotent by run ID.
     if (change.startedAt && (next.trigger === PANEL_TRIGGER || next.routineId !== roomRoutineId(next.botId) || countsToday(item.room))) { try { this.store.countStart(next.botId, next.id, change.startedAt); } catch { /* Counted from its record while that is kept. */ } }
     if (item.routineId === roomRoutineId(item.botId)) this.roomRecord(item, next);

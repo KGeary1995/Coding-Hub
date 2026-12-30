@@ -20,5 +20,7 @@ describe('routineMessage', () => {
   });
   it('keeps the text readable: the entities stand for what was sent', () => {
     expect(inside(routineMessage(routine, 'webhook', '{"a":"x < y && y > z"}'))).toBe('{"a":"x &lt; y &amp;&amp; y &gt; z"}');
+    // Claude Code opens a file named with @ unasked, inside the fence too: an entity opens nothing, and an address stays as it is.
+    expect(inside(routineMessage(routine, 'github', 'See @/etc/hosts, @../x,\n@"/a b" (@me) or me@example.com'))).toBe('See &#64;/etc/hosts, &#64;../x,\n&#64;"/a b" (&#64;me) or me@example.com');
   });
 });

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const readline = require('node:readline');
 const { spawn } = require('node:child_process');
 const { ChannelTools } = require('../dist-electron/electron/services/cli/channel-tools.js');
+const { HubError } = require('../dist-electron/electron/services/cli/engine-adapter.js');
 const { eachServers } = require('./lib/kit-servers.cjs');
 
 eachServers(async (servers, which) => {
@@ -12,7 +13,7 @@ eachServers(async (servers, which) => {
     enabled: () => on, sessionOf: (runId) => runId === RUN ? 'me' : null, replies: (sessionId, count) => [`last ${count} of ${sessionId}`],
     channels: () => [{ channel: 1, sessionId: 'me', name: 'Planner', engine: 'claude', running: true, waiting: null, folder: '/p' }, { channel: 2, sessionId: 'builder', name: 'Builder', engine: 'codex', running: true, waiting: null, folder: '/p' }],
     send: async (sessionId, text) => { sent.push([sessionId, text]); },
-  });
+  }, 20);
   await tools.start(); const url = tools.register(RUN);
   const child = spawn(require('electron'), [servers.channels], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', CODING_HUB_CHANNEL_TOOLS_URL: url }, stdio: ['pipe', 'pipe', 'pipe'] });
   const pending = new Map(); let next = 0;
@@ -45,7 +46,9 @@ eachServers(async (servers, which) => {
     tools.bots = { botChat: () => false, folderOf: () => '/p', bots: () => [known], bot: () => known, message: (folder, name, from, text) => { told.push([folder, name, from.channel, text]); return { name, ahead: 0 }; }, run: () => null, replies: () => ['Checked.'], working: () => false, waiting: () => null, doing: () => null, askAsPerson: (from, target, folder, text) => { told.push(['as the person', from.label, text]); return 'asked'; }, asking: () => false };
     const bots = ['list_bots', 'message_bot', 'read_bot', 'wait_for_bot']; assert.deepEqual((await names()).slice(4), bots); assert.deepEqual((await tool('list_bots', {})).value.bots, [{ name: 'Bram', title: 'Builder', agent: 'Claude Code', takesMessages: true }]);
     assert.equal((await tool('message_bot', { bot: 'Bram', text: 'Check it.' })).value.sent, true); assert.equal((await tool('message_bot', { bot: 'Bram', text: 'Yes.', as_person: true })).value.sent, false); assert.deepEqual(told, [['/p', 'Bram', 1, 'Check it.'], ['as the person', 'CH1 (Planner)', 'Yes.']]);
-    assert.deepEqual((await tool('read_bot', { bot: 'Bram' })).value.replies, ['Checked.']); assert.equal((await tool('wait_for_bot', { bot: 'Bram' })).value.outcome, 'idle'); tasksOn = true;
+    assert.deepEqual((await tool('read_bot', { bot: 'Bram' })).value.replies, ['Checked.']); assert.equal((await tool('wait_for_bot', { bot: 'Bram' })).value.outcome, 'idle');
+    // Refused after the wait's request was kept alive (its status is sent by then): still a refusal, in its words.
+    let looks = 0; tools.bots.run = () => { if (looks++) throw new HubError('BOT_TOOLS_REFUSED', 'Bram is gone.'); return { going: true, result: 'running', note: 'n', reply: null }; }; const refused = await tool('wait_for_bot', { bot: 'Bram' }); assert.deepEqual(refused, { error: true, value: 'Bram is gone.' }); tasksOn = true;
     on = false; const off = await tool('list_channels', {}); assert.equal(off.error, true); assert.match(off.value, /Channel tools are off/);
     assert.deepEqual(await names(), ['list_tasks', 'add_task', 'update_task']);
     tasksOn = false; assert.deepEqual(await names(), []); const tasksOff = await tool('list_tasks', {}); assert.equal(tasksOff.error, true); assert.match(tasksOff.value, /Task tools are off/);
