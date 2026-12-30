@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { askedQuestions, type ChatEnvelope, type ChatEvent, type ChatImage, MISSED_NOTE_LENGTH, MISSED_NOTES, type MissedNotes, type RoundTableState, type StopBy } from '../../../shared/chat';
+import { atNoted, othersText } from '../../../shared/at-file';
 import { HubError } from '../cli/engine-adapter';
 import type { PermissionLevel, SeatEngine } from '../../../shared/types';
 import { apply, type Finding, findingsFor, makeRoomForFinding, MAX_FINDINGS, parseAnswers, parseFindings, unreadLines, unreadNotice } from '../../../shared/findings';
@@ -274,7 +275,7 @@ export class RoundTables {
   /** The brief a seat gets with its next message, if it has not had it; a newcomer's carries the latest messages too. */
   private intro(table: Table, seat: Seat) {
     if (seat.briefed) return '';
-    seat.briefed = true; const recent = seat.newcomer ? (this.recent.get(table.lead.runId) ?? []).slice(-RECENT).join('\n\n') : ''; seat.newcomer = false;
+    seat.briefed = true; const recent = seat.newcomer ? othersText((this.recent.get(table.lead.runId) ?? []).slice(-RECENT).join('\n\n')) : ''; seat.newcomer = false;
     return `${this.brief(table, seat)}\n\n${recent ? `You are joining a conversation already under way. The latest messages:\n\n${recent}\n\n` : ''}`;
   }
 
@@ -425,20 +426,20 @@ export class RoundTables {
   private endDirect(table: Table) {
     const direct = table.direct; if (!direct) return; table.direct = null;
     const answers = direct.seats.map((seat) => `${this.nameOf(table, seat)} answered:\n\n${cut(seat.answer || '(no answer)')}`).join('\n\n');
-    const note = `[Trace Round Table · while you waited] The person wrote to ${this.whom(table, direct.seats)} only:\n\n${cut(direct.text)}\n\n${answers}`;
+    const note = `[Trace Round Table · while you waited] The person wrote to ${this.whom(table, direct.seats)} only:\n\n${cut(direct.text)}\n\n${othersText(answers)}`;
     for (const seat of table.seats) if (!direct.seats.includes(seat)) seat.missed = [...(seat.missed ?? []), keepNote(note)].slice(-MISSED);
   }
   /** The newcomers' summary of a conversation under way, given with their first message (catchUp). */
   private joinNote(table: Table, summary: string) {
-    const recent = table.recent.slice(-RECENT).join('\n\n');
-    for (const seat of table.seats) if (seat !== table.lead && !seat.briefed) seat.missed = [keepNote(`You are joining a conversation already under way. ${this.nameOf(table, table.lead)}'s summary:\n\n${summary}${recent ? `\n\nThe latest messages:\n\n${recent}` : ''}`)];
+    const recent = othersText(table.recent.slice(-RECENT).join('\n\n'));
+    for (const seat of table.seats) if (seat !== table.lead && !seat.briefed) seat.missed = [keepNote(`You are joining a conversation already under way. ${this.nameOf(table, table.lead)}'s summary:\n\n${othersText(summary)}${recent ? `\n\nThe latest messages:\n\n${recent}` : ''}`)];
   }
   /**
    * The lead's summary failed or was stopped: what it wrote is no summary and is not passed on. The newcomers get the
    * latest messages from before it with their next message, and are told the summary could not be written.
    */
   private noSummary(table: Table) {
-    table.summaryFailed = false; const recent = table.recent.slice(-RECENT).join('\n\n');
+    table.summaryFailed = false; const recent = othersText(table.recent.slice(-RECENT).join('\n\n'));
     for (const seat of table.seats) if (seat !== table.lead && !seat.briefed) seat.missed = [keepNote(`You are joining a conversation already under way. ${this.nameOf(table, table.lead)} could not write a summary of it for you${table.halted ? ' (it was stopped)' : ''}.${recent ? ` The latest messages:\n\n${recent}` : ''}`)];
   }
   /** What a seat missed (endDirect), given once, before its next message. */
@@ -616,7 +617,7 @@ export class RoundTables {
       const summary = seat.answer || '(no summary)';
       // Stopped after the summary was complete: it goes with their next message, and nobody is started.
       if (table.halted) { this.joinNote(table, summary); table.lead.answer = null; table.phase = 'idle'; this.publish(table); return; }
-      const recent = table.recent.slice(-RECENT).join('\n\n');
+      const recent = othersText(table.recent.slice(-RECENT).join('\n\n'));
       table.phase = 'answering'; table.round = table.rounds; table.over = true;
       // The summary is no answer: the review record must not read it (a FINDING line in it would become a finding).
       table.lead.answer = null;
@@ -624,7 +625,7 @@ export class RoundTables {
       const joining = table.seats.filter((each) => each !== table.lead && !each.briefed);
       for (const each of joining) { each.briefed = true; each.newcomer = false; each.busy = true; }
       for (const each of joining) {
-        this.host.send(each.runId, `${this.brief(table, each)}\n\nYou are joining a conversation already under way. ${this.nameOf(table, table.lead)}'s summary:\n\n${summary}\n\nThe latest messages:\n\n${recent}\n\nSay briefly that you are caught up and anything you would add. Wait for the person's next message before changing anything.`, []);
+        this.host.send(each.runId, `${this.brief(table, each)}\n\nYou are joining a conversation already under way. ${this.nameOf(table, table.lead)}'s summary:\n\n${othersText(summary)}\n\nThe latest messages:\n\n${recent}\n\nSay briefly that you are caught up and anything you would add. Wait for the person's next message before changing anything.`, []);
       }
       this.publish(table); return;
     }
@@ -648,10 +649,10 @@ export class RoundTables {
   /** What the other seats last said, as one seat is shown it. */
   private relayed(table: Table, to: Seat, given: Map<Seat, string | null>) {
     const names = this.names(table);
-    return table.seats.filter((other) => other !== to).map((other) => {
+    return othersText(table.seats.filter((other) => other !== to).map((other) => {
       let answer = cut(given.get(other) || '(no answer)'); if (AGREES.test(answer)) answer = 'AGREE (nothing to add)';
       return `${names.get(other)} answered:\n\n${answer}`;
-    }).join('\n\n');
+    }).join('\n\n'));
   }
   /** After all answered: pass each the others' answers for the next round; or, the discussion over, have the driver do the work; or stop. */
   private discuss(table: Table) {
@@ -671,7 +672,7 @@ export class RoundTables {
     for (const each of table.seats) {
       const relayed = this.relayed(table, each, given);
       const intro = this.intro(table, each);
-      const waiting = findingsFor(table.findings, each === table.driver ? 'driver' : 'reviewer');
+      const waiting = atNoted(findingsFor(table.findings, each === table.driver ? 'driver' : 'reviewer'));
       this.host.send(each.runId, `${intro}${this.catchUp(each)}[Trace Round Table · round ${table.round} of ${table.rounds}] ${relayed}\n\n${waiting ? `${waiting}\n\n` : ''}Reply briefly: agree, disagree or add what is missing. If you fully agree and have nothing to add, reply with exactly AGREE.`, []);
     }
     this.publish(table);
@@ -689,7 +690,7 @@ export class RoundTables {
     table.act = false; table.phase = 'acting'; this.roles(table); this.snapshot(table);
     for (const seat of table.seats) { seat.answer = null; seat.text = ''; }
     driver.busy = true;
-    const waiting = findingsFor(table.findings, 'driver');
+    const waiting = atNoted(findingsFor(table.findings, 'driver'));
     this.host.send(driver.runId, `${intro}${this.catchUp(driver)}[Trace Round Table · the discussion is over: ${how}] ${relayed}${waiting ? `${waiting}\n\n` : ''}Now carry out what the person asked. You may change files again. You do this alone: ${this.whom(table, table.seats.filter((seat) => seat !== driver))} ${table.seats.length === 2 ? 'has' : 'have'} no turn now, so do any part the discussion gave to ${table.seats.length === 2 ? 'it' : 'them'} yourself, or say plainly that it was not done. Go by the whole conversation: use what the others said where they are right, and say in a line where you chose otherwise and why. If nothing is left to do (the person only asked a question, say), give the answer you reached in a few lines instead. End with a short summary of what you changed.`, []);
     this.publish(table);
   }
@@ -708,7 +709,7 @@ export class RoundTables {
       table.act = false; table.phase = 'acting'; table.stage = 'parts'; this.roles(table); this.snapshot(table);
       for (const seat of table.seats) { seat.answer = null; seat.text = ''; seat.failed = false; seat.busy = true; }
       for (const seat of table.seats) {
-        const relayed = table.agreed ? '' : `${this.relayed(table, seat, given)}\n\n`; const waiting = findingsFor(table.findings, seat === table.driver ? 'driver' : 'reviewer'); const lead = seat === table.driver;
+        const relayed = table.agreed ? '' : `${this.relayed(table, seat, given)}\n\n`; const waiting = atNoted(findingsFor(table.findings, seat === table.driver ? 'driver' : 'reviewer')); const lead = seat === table.driver;
         this.host.send(seat.runId, `${this.intro(table, seat)}${this.catchUp(seat)}[Trace Round Table · the discussion is over: ${how}] ${relayed}${waiting ? `${waiting}\n\n` : ''}Now do the part of the work that is yours by the discussion, and only that. You may change files again${lead ? ', in the project folder' : `, only in your own copy of the project: ${seat.cwd}`}. ${this.whom(table, table.seats.filter((other) => other !== seat))} ${table.seats.length === 2 ? 'does its part' : 'do theirs'} at the same time, and you do not see each other's changes yet. ${lead
           ? `When everyone has finished, Trace gives you their work to combine, so leave their parts to them; if you were asked for a closing line about the whole task, keep it for then. If there is nothing to do (the person only asked a question, say), give the answer you reached in a few lines instead.`
           : `Put what matters in files Git does not ignore or in your reply: only those reach ${this.nameOf(table, table.driver)}, who combines the work. Do not commit. If no part is yours, change nothing and reply with exactly NO PART.`} End with a short summary: what you did, what you found, the files you changed and anything left undone.`, []);
@@ -739,7 +740,7 @@ export class RoundTables {
       table.stage = 'combining'; this.roles(table); this.snapshot(table);
       for (const seat of table.seats) { seat.answer = null; seat.text = ''; }
       driver.busy = true;
-      this.host.send(driver.runId, `[Trace Round Table · everyone has finished their part] ${parts}\n\nNow combine the work: bring what the others did into the project folder with your own, and make one result of it. ${any ? `Each commit is in this repository but on no branch, and holds only that agent's changes: git show <commit> shows them, git show <commit>:<path> one file. Bring the changes over yourself; leave the branches as they are. ` : ''}${shared.length ? `More than one agent changed ${shared.slice(0, FILES_NAMED).join(', ')}: keep what each meant. ` : ''}Check that it works together, do what was left undone or say plainly that it was not done, and say in a line where you left something out and why. The others have no turn now. End with a short summary for the person of what everyone did.`, []);
+      this.host.send(driver.runId, `[Trace Round Table · everyone has finished their part] ${othersText(parts)}\n\nNow combine the work: bring what the others did into the project folder with your own, and make one result of it. ${any ? `Each commit is in this repository but on no branch, and holds only that agent's changes: git show <commit> shows them, git show <commit>:<path> one file. Bring the changes over yourself; leave the branches as they are. ` : ''}${shared.length ? `More than one agent changed ${shared.slice(0, FILES_NAMED).join(', ')}: keep what each meant. ` : ''}Check that it works together, do what was left undone or say plainly that it was not done, and say in a line where you left something out and why. The others have no turn now. End with a short summary for the person of what everyone did.`, []);
       this.publish(table);
     });
   }

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { detectSetup } from '../repository/worktree-setup';
+import { othersText } from '../../../shared/at-file';
 import type { AutoCheckStatus } from '../../../shared/auto-checks';
 import { hostEnvironment, nodeScriptCommand } from '../cli/discovery';
 import { npmCLI } from '../repository/project-checks';
@@ -129,7 +130,7 @@ export class AutoChecks {
         const output = (advice ? advice + '\n\n' : '') + failureText(failed.output);
         const handOver = !to || state.fixes >= MAX_FIXES || !this.deps.canMessage(to);
         this.deps.publish({ folder, sessionId: shown, state: 'failed', command: failed.check.label, summary: !to ? `${failed.check.label} failed, and no agent's turn here changed the files: over to you.` : handOver ? `${failed.check.label} failed${state.fixes >= MAX_FIXES ? ` after ${MAX_FIXES} fixes by the agent` : ''}: over to you.` : `${failed.check.label} failed: sent to the agent to fix.`, output, at: new Date().toISOString() });
-        if (to && !handOver) { state.fixes++; await this.deps.send(to, `[Trace checks] \`${failed.check.label}\` failed after your changes. Fix the cause, then end your turn (Trace checks again).\n\n${output}`).catch(() => {}); }
+        if (to && !handOver) { state.fixes++; await this.deps.send(to, `[Trace checks] \`${failed.check.label}\` failed after your changes. Fix the cause, then end your turn (Trace checks again).\n\n${othersText(output)}`).catch(() => {}); }
         return;
       }
       // Not a failure to send the agent (none of its checks failed), nor a pass: the person looks at what keeps writing.

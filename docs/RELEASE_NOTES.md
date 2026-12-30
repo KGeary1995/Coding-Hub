@@ -16,7 +16,9 @@ Channels that were running before the update get this once you restart them; Tra
 
 **Files named with @**
 
-- **Text from others can no longer make an agent open a file.** Claude Code opens a file written as `@file` without asking, even one outside the project. A GitHub comment, a webhook, a task title or another agent's message could have used that. Bots now get such an `@` in a form that opens nothing, and a message from one channel to another that names a file this way is refused. This is the same for Claude Code, Codex and Gemini. What you type yourself works as before.
+- **Text from others can no longer make an agent open a file.** Claude Code opens a file written as `@file` without asking, even one outside the project. A comment on GitHub, a failing check's log or another agent's answer could have used that. Trace now passes such an `@` on in a form that opens nothing: to bots, to a channel whose checks or pull request failed, and between the agents at a Round Table.
+- **Agents and plugins cannot send one either.** A message to another channel, or a task they add, that names a file this way is refused.
+- **What you type yourself works as before.** All of this is the same for Claude Code, Codex and Gemini.
 
 **A linked Mac's screen**
 

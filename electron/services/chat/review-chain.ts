@@ -1,4 +1,5 @@
 import { late, MAX_FINAL_ROUNDS, type ChainStep, type ChatEnvelope, type ChatImage, type PlanChallenge, type RoundTableState, type SavedChain } from '../../../shared/chat';
+import { atEscaped, atNoted } from '../../../shared/at-file';
 import { HubError } from '../cli/engine-adapter';
 import { apply, type Finding, findingsFor, makeRoomForFinding, MAX_FINDINGS, parseAnswers, parseChallengeAnswers, parseChallenges, parseFindings, unreadLines, unreadNotice } from '../../../shared/findings';
 import { allowAtFull, checkTable, checkWaiting, cut, instructionsFor, isEdit, KEEP_IMAGES, KEPT_IMAGES_LOST, keptWaiting, agentName, leadFirst, list, settings, type SeatInput, type TableHost } from './round-table';
@@ -226,7 +227,7 @@ export class ReviewChains {
     const intro = seat.briefed ? '' : `${this.brief(chain, seat)}\n\n`; seat.briefed = true;
     // The files' state before a turn, for record(); the other steps' answers are never recorded there, so they skip the hash.
     chain.turnStart = this.host.stateOf && RECORDED.includes(step) ? this.host.stateOf(chain.cwd).catch(() => null) : null;
-    this.host.send(seat.runId, `${intro}${text}${extra}`, pictures);
+    this.host.send(seat.runId, `${intro}${atNoted(text)}${extra}`, pictures);
     this.publish(chain);
   }
   /**
@@ -280,42 +281,42 @@ export class ReviewChains {
     if (chain.revision !== null) return `[Step: plan, revised] The person asks you to revise the plan:\n\n${chain.revision}\n\nWrite the whole plan again, as numbered steps, with the files to change and how to check the result. End with the line PLAN READY.`;
     if (chain.replan !== null) {
       const open = findingsFor(chain.findings, 'driver');
-      return `[Step: plan again, after the final review] The person wrote after the final review; their follow-up is at the end of the task. The task:\n\n${chain.task}\n\nYour plan so far:\n\n${cut(chain.plan)}\n\nThe builder's latest report:\n\n${cut(chain.report)}\n\n${open ? `${open}\n\n` : ''}${chain.replan ? `${this.finalReview(chain, this.planner(chain)) ?? 'The final review'} asked for changes:\n\n${chain.replan}\n\n` : ''}Read what you need in the project, then write the whole plan again for what is still to do (the follow-up, and anything left from before): numbered steps, the files to change, and how to check the result. Do not change files. End with the line PLAN READY.`;
+      return `[Step: plan again, after the final review] The person wrote after the final review; their follow-up is at the end of the task. The task:\n\n${chain.task}\n\nYour plan so far:\n\n${atEscaped(cut(chain.plan))}\n\nThe builder's latest report:\n\n${atEscaped(cut(chain.report))}\n\n${open ? `${open}\n\n` : ''}${chain.replan ? `${this.finalReview(chain, this.planner(chain)) ?? 'The final review'} asked for changes:\n\n${atEscaped(chain.replan)}\n\n` : ''}Read what you need in the project, then write the whole plan again for what is still to do (the follow-up, and anything left from before): numbered steps, the files to change, and how to check the result. Do not change files. End with the line PLAN READY.`;
     }
     return `[Step: plan] The task:\n\n${chain.task}\n\nRead what you need in the project, then write a plan the builder can follow: numbered steps, the files to change, and how to check the result. Do not change files. End with the line PLAN READY.`;
   }
   /** A challenger after the first is shown the challenges already raised, so it does not raise them again. */
   private challengePrompt(chain: Chain, seat: Seat) {
     const earlier = this.having(chain, 'challenge').filter((other, index, all) => index < all.indexOf(seat));
-    const raised = earlier.length && chain.challenges.length ? `Already raised by ${list(earlier.map((other) => this.called(chain, other)))} (do not raise these again):\n${chain.challenges.map((challenge) => `${challenge.id} (${challenge.severity}): ${challenge.text}`).join('\n')}\n\n` : '';
-    return `[Step: challenge the plan] The task:\n\n${chain.task}\n\nThe planner's plan:\n\n${cut(chain.plan)}\n\n${raised}Read what you need in the project, but change nothing and write no plan of your own. Challenge the plan: requirements it misses, a simpler approach, and cases where it would fail. Report each on its own line as "CHALLENGE high|medium|low — the challenge" (Trace numbers them C1, C2, …). If you have none, end with the line NO CHALLENGES.`;
+    const raised = earlier.length && chain.challenges.length ? `Already raised by ${list(earlier.map((other) => this.called(chain, other)))} (do not raise these again):\n${chain.challenges.map((challenge) => `${challenge.id} (${challenge.severity}): ${atEscaped(challenge.text)}`).join('\n')}\n\n` : '';
+    return `[Step: challenge the plan] The task:\n\n${chain.task}\n\nThe planner's plan:\n\n${atEscaped(cut(chain.plan))}\n\n${raised}Read what you need in the project, but change nothing and write no plan of your own. Challenge the plan: requirements it misses, a simpler approach, and cases where it would fail. Report each on its own line as "CHALLENGE high|medium|low — the challenge" (Trace numbers them C1, C2, …). If you have none, end with the line NO CHALLENGES.`;
   }
   private answerPrompt(chain: Chain) {
-    const challengers = this.having(chain, 'challenge'); const lines = chain.challenges.map((challenge) => `${challenge.id} (${challenge.severity}): ${challenge.text}`).join('\n');
+    const challengers = this.having(chain, 'challenge'); const lines = chain.challenges.map((challenge) => `${challenge.id} (${challenge.severity}): ${atEscaped(challenge.text)}`).join('\n');
     const who = challengers.length === 1 ? capital(this.called(chain, challengers[0])) : 'The challengers';
     return `[Step: answer the challenges] ${who} challenged your plan:\n${lines}\n\nAnswer each on its own line as "ACCEPTED C<n>" or "REJECTED C<n> — why". Then write the whole plan again, with what you accepted worked in, as numbered steps with the files to change and how to check the result. End with the line PLAN READY.`;
   }
-  private buildPrompt(chain: Chain) { return `[Step: implement] The task:\n\n${chain.task}\n\nThe approved plan:\n\n${cut(chain.plan)}\n\nImplement it. When you are done, report the files you changed and how you checked the result.`; }
+  private buildPrompt(chain: Chain) { return `[Step: implement] The task:\n\n${chain.task}\n\nThe approved plan:\n\n${atEscaped(cut(chain.plan))}\n\nImplement it. When you are done, report the files you changed and how you checked the result.`; }
   /** A reviewer after the first in a round is shown the open findings, so it does not report them again. */
   private reviewPrompt(chain: Chain, seat: Seat) {
     const check = findingsFor(chain.findings, 'reviewer');
     const open = this.having(chain, 'review').indexOf(seat) > 0 ? chain.findings.filter((finding) => finding.status === 'open' && !finding.duplicateOf) : [];
     const reported = open.length ? `Open findings already in the record (do not report these again):\n${open.map((finding) => `${finding.id} (${finding.severity}${finding.evidence ? `, ${finding.evidence}` : ''}): ${finding.text}`).join('\n')}\n\n` : '';
-    return `[Step: review, round ${chain.reviewRound} of ${Math.max(chain.rounds, chain.reviewRound)}] The task:\n\n${chain.task}\n\nThe plan:\n\n${cut(chain.plan)}\n\nThe builder's report:\n\n${cut(chain.report)}\n\n${check ? `${check}\n\n` : ''}${reported}Review the changes in the files. Report each problem on its own line as "FINDING high|medium|low path:line — the problem" (Trace numbers them). If you find nothing wrong, end with the line NO FINDINGS.`;
+    return `[Step: review, round ${chain.reviewRound} of ${Math.max(chain.rounds, chain.reviewRound)}] The task:\n\n${chain.task}\n\nThe plan:\n\n${atEscaped(cut(chain.plan))}\n\nThe builder's report:\n\n${atEscaped(cut(chain.report))}\n\n${check ? `${check}\n\n` : ''}${atEscaped(reported)}Review the changes in the files. Report each problem on its own line as "FINDING high|medium|low path:line — the problem" (Trace numbers them). If you find nothing wrong, end with the line NO FINDINGS.`;
   }
   private fixPrompt(chain: Chain) {
     const open = findingsFor(chain.findings, 'driver');
-    const final = chain.verdict === 'changes' && chain.note ? `${this.finalReview(chain, chain.builder) ?? 'The final review'} asks for changes:\n\n${chain.note}` : '';
+    const final = chain.verdict === 'changes' && chain.note ? `${this.finalReview(chain, chain.builder) ?? 'The final review'} asks for changes:\n\n${atEscaped(chain.note)}` : '';
     return `[Step: fix${final ? ', after the final review' : ''}] ${[final, open].filter(Boolean).join('\n\n')}\n\nThen report what you changed.`;
   }
   private finalPrompt(chain: Chain) {
     const final = this.finalSeat(chain)!; const own = final === this.planner(chain) ? 'your' : 'the'; const challengers = this.having(chain, 'challenge');
     const record = chain.findings.length ? chain.findings.map((finding) => `${finding.id} (${finding.severity}, ${finding.status}): ${finding.text}${finding.response ? ` · builder: ${finding.response}` : ''}${finding.check ? ` · reviewer: ${finding.check}` : ''}`).join('\n') : 'No findings.';
     const whose = challengers.length === 1 ? `${capital(this.called(chain, challengers[0]))}'s` : 'The';
-    const challenges = chain.challenges.length ? `\n\n${whose} challenges to the plan:\n${chain.challenges.map((challenge) => `${challenge.id} (${challenge.severity}, ${challenge.answer ?? 'not answered'}): ${challenge.text}${challenge.reason ? ` · ${challenge.reason}` : ''}`).join('\n')}` : '';
-    return `[Step: final review${chain.finalRound ? `, again after changes (${chain.finalRound} of ${Math.max(FINAL_ROUNDS, chain.finalRound)})` : ''}] The task:\n\n${chain.task}\n\n${capital(own)} plan:\n\n${cut(chain.plan)}\n\nThe builder's latest report:\n\n${cut(chain.report)}\n\nThe review record:\n${record}${challenges}\n\nCheck the finished work in the files against the task, ${own} plan and the findings. End with the line APPROVED, or CHANGES NEEDED: and what to change.`;
+    const challenges = chain.challenges.length ? `\n\n${whose} challenges to the plan:\n${chain.challenges.map((challenge) => `${challenge.id} (${challenge.severity}, ${challenge.answer ?? 'not answered'}): ${atEscaped(challenge.text)}${challenge.reason ? ` · ${atEscaped(challenge.reason)}` : ''}`).join('\n')}` : '';
+    return `[Step: final review${chain.finalRound ? `, again after changes (${chain.finalRound} of ${Math.max(FINAL_ROUNDS, chain.finalRound)})` : ''}] The task:\n\n${chain.task}\n\n${capital(own)} plan:\n\n${atEscaped(cut(chain.plan))}\n\nThe builder's latest report:\n\n${atEscaped(cut(chain.report))}\n\nThe review record:\n${atEscaped(record)}${challenges}\n\nCheck the finished work in the files against the task, ${own} plan and the findings. End with the line APPROVED, or CHANGES NEEDED: and what to change.`;
   }
-  private finalFixPrompt(chain: Chain) { const final = this.finalSeat(chain); return `[Step: changes from the final review] ${final ? capital(this.called(chain, final)) : 'The final review'} asks for changes:\n\n${chain.note}\n\nMake them, then report what you changed.`; }
+  private finalFixPrompt(chain: Chain) { const final = this.finalSeat(chain); return `[Step: changes from the final review] ${final ? capital(this.called(chain, final)) : 'The final review'} asks for changes:\n\n${atEscaped(chain.note)}\n\nMake them, then report what you changed.`; }
 
   /**
    * Seats the table led by the builder `leadRunId`: the other seats with their duties (legacySeats for a table as before

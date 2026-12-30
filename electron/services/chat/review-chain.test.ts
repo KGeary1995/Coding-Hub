@@ -330,6 +330,10 @@ describe('hierarchy Round Table', () => {
 
 describe('a follow-up once the final review is reached goes back to the planner', () => {
   const builderTurns = (sent: { runId: string }[], from: number) => sent.slice(from).filter((item) => item.runId === BUILDER).length;
+  it('asks the planner again without a name with @ from the final review', async () => {
+    const { chains, sent, reply } = await atFinal(); chains.send(BUILDER, 'Also add a header.', []); await reply(PLANNER, 'CHANGES NEEDED: see @/etc/hosts');
+    expect(sent.at(-1)!.text).toContain('Your final review asked for changes:\n\nsee &#64;/etc/hosts');
+  });
   it('a message during the final review, then CHANGES NEEDED: the planner plans again, with the request', async () => {
     const { chains, sent, reply, last } = await atFinal();
     chains.send(BUILDER, 'Also add a header.', []); expect(last().waiting).toBe('Also add a header.'); const before = sent.length;

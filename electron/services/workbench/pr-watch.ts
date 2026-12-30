@@ -1,5 +1,6 @@
 import os from 'node:os';
 import { z } from 'zod';
+import { atEscaped, othersText } from '../../../shared/at-file';
 import type { Task } from '../../../shared/workbench';
 import type { ManagedWorktree } from '../../../shared/project-tools';
 import { HubError } from '../cli/engine-adapter';
@@ -107,7 +108,7 @@ export class PullRequestWatch {
       const what = review.state === 'APPROVED' ? 'approved' : review.state === 'CHANGES_REQUESTED' ? 'asked for changes to' : 'commented on';
       told.push(`New review: ${review.author} ${what} the pull request for ${quote(task.title)}.`);
       // Changes asked by someone with a say in the repository go to the agent too; anyone else's words stay with the person.
-      if (review.state === 'CHANGES_REQUESTED' && review.trusted && task.sessionId && this.deps.channel(task.sessionId) === 'ready') await this.deps.send(task.sessionId, `[Trace] ${review.author} asked for changes to the pull request for your task ${quote(task.title)} (${task.pullRequest}):\n\n${review.body.trim().slice(0, 3000) || '(no comment; see the review on GitHub)'}\n\nMake the changes, commit them and push to branch ${pr.branch} (never force).`).catch(() => {});
+      if (review.state === 'CHANGES_REQUESTED' && review.trusted && task.sessionId && this.deps.channel(task.sessionId) === 'ready') await this.deps.send(task.sessionId, `[Trace] ${atEscaped(review.author)} asked for changes to the pull request for your task ${atEscaped(quote(task.title))} (${task.pullRequest}):\n\n${othersText(review.body.trim().slice(0, 3000)) || '(no comment; see the review on GitHub)'}\n\nMake the changes, commit them and push to branch ${pr.branch} (never force).`).catch(() => {});
     }
     const failed = pr.checks.filter((check) => check.bucket === 'fail'); const pending = pr.checks.some((check) => check.bucket === 'pending');
     if (failed.length) {
@@ -125,7 +126,8 @@ export class PullRequestWatch {
       const channel = task.sessionId ? this.deps.channel(task.sessionId) : 'stopped';
       if (channel === 'ready') {
         const excerpt = await this.deps.excerpt(task.pullRequest!, failed[0]).catch(() => null);
-        await this.deps.send(task.sessionId!, `[Trace] Checks failed on the pull request for your task ${quote(task.title)} (${task.pullRequest}): ${list(failed.map((check) => check.name))}.${running}${excerpt ? `\n\nFrom the log of ${failed[0].name}:\n${excerpt}` : ''}\n\nFind the cause and fix it, run the checks here if you can, then commit and push to branch ${pr.branch} (never force).`);
+        // What GitHub shows is others' text, and this goes with nobody pressing Send. The branch is this task's own, by its exact name.
+        await this.deps.send(task.sessionId!, `[Trace] Checks failed on the pull request for your task ${atEscaped(quote(task.title))} (${task.pullRequest}): ${atEscaped(list(failed.map((check) => check.name)))}.${running}${excerpt ? `\n\nFrom the log of ${atEscaped(failed[0].name)}:\n${othersText(excerpt)}` : ''}\n\nFind the cause and fix it, run the checks here if you can, then commit and push to branch ${pr.branch} (never force).`);
         this.once(item, key); told.push(`Checks failed: ${list(failed.map((check) => check.name))} on ${quote(task.title)}. Its channel was asked to fix them.`);
       // Waiting on an approval: said at a later look, once it can be read.
       } else if (channel === 'stopped') {

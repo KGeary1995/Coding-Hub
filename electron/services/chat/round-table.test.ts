@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { AT_FILE, AT_NOTE } from '../../../shared/at-file';
 import type { ChatEnvelope, ChatEvent } from '../../../shared/chat';
 import { chatRequestSchema } from '../../../shared/schemas';
 import { allowAtFull, KEEP_IMAGES, RoundTables, type TableHost } from './round-table';
@@ -51,6 +52,12 @@ describe('Round Table', () => {
     next.say(CLAUDE, 'Port 8080.'); next.done(CLAUDE); next.say(CODEX, 'Agreed.'); next.done(CODEX);
     const toCodex = next.sent.filter((item) => item.runId === CODEX).map((item) => item.text).join(' | ');
     expect(toCodex).toContain('Port 8080.'); expect(toCodex).not.toContain('Unasked words');
+  });
+  it('passes no answer on that names a file with @, in the discussion, the record or the work, and leaves the person’s own as written', () => {
+    const { tables, sent, say, done } = setup(); tables.open(1, CLAUDE, CODEX, 'claude', 1); tables.send(CLAUDE, 'Look at @src/a.ts', []); expect(sent).toHaveLength(2); for (const { text } of sent) expect(text).toContain('Look at @src/a.ts');
+    say(CLAUDE, 'As @/etc/hosts says.'); done(CLAUDE); say(CODEX, 'FINDING high src/a.ts:1 — see @/etc/passwd'); done(CODEX); say(CLAUDE, 'Mail me@example.com or @x.'); done(CLAUDE); say(CODEX, 'Or @~/.ssh/config.'); done(CODEX);
+    expect(sent).toHaveLength(5); for (const { text } of sent.slice(2)) { expect(text).not.toMatch(AT_FILE); expect(text).toContain(AT_NOTE); }
+    expect(sent[2].text).toContain('see &#64;/etc/passwd'); expect(sent[3].text).toContain('As &#64;/etc/hosts says.'); expect(sent[4].text).toContain('Or &#64;~/.ssh/config.');
   });
   it('sends the person’s message to both, then each the other’s answer, for the set number of rounds', () => {
     const { tables, sent, modes, say, done, last } = setup();

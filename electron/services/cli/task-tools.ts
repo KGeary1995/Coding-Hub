@@ -3,6 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { Task } from '../../../shared/workbench';
 import { HubError } from './engine-adapter';
+import { plainText } from './shown-text';
 
 /**
  * Task tools (served by the channel tools' MCP server, behind their own setting): an agent can read its project's tasks,
@@ -41,7 +42,9 @@ export async function runTaskTool(host: TaskToolsHost, caller: TaskCaller, actio
   if (action === 'task-list') { const request = listSchema.parse(body); return { folder, tasks: mine().filter((task) => !request.status || task.status === request.status).map(shown) }; }
   if (action === 'task-add') {
     const request = addSchema.parse(body);
-    const task = await host.add({ title: request.title, ...(request.details ? { details: request.details } : {}), directory: folder, notes: caller.name ? `Added by the agent in ${caller.label} (${caller.name}).` : 'Added by an agent.' });
+    // The person may send it to an agent's channel as it is, so it is held to what a message there is (send_to_channel).
+    const title = plainText(request.title, 150, 'TASK_TOOLS'); const details = request.details && plainText(request.details, 2000, 'TASK_TOOLS');
+    const task = await host.add({ title, ...(details ? { details } : {}), directory: folder, notes: caller.name ? `Added by the agent in ${caller.label} (${caller.name}).` : 'Added by an agent.' });
     host.changed(); return { task: shown(task) };
   }
   const request = updateSchema.parse(body);

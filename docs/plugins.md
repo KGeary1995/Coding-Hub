@@ -87,9 +87,9 @@ What it may call depends on the `permissions` its manifest declares, shown at in
 | Permission | Allows |
 |---|---|
 | `channels.read` | list channels and their state, read a channel's last replies |
-| `channels.send` | send a channel a message (marked as from the plugin; refused while it waits for your approval) |
+| `channels.send` | send a channel a message (marked as from the plugin; refused while it waits for your approval and, from 1.126.0, when the text has an `@` that is not inside an address, which an agent would open as a file) |
 | `channels.control` | start, stop and add channels |
-| `tasks` | read the task board, add a task |
+| `tasks` | read the task board, add a task (with no such `@` either) |
 | `notify` | show a notice in Trace (and a desktop alert) |
 
 A call outside the declared permissions is refused. Turning a plugin off stops its programs and makes its address stop

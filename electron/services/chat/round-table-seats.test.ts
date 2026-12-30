@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { AT_FILE } from '../../../shared/at-file';
 import type { ChatEnvelope, ChatEvent } from '../../../shared/chat';
 import { chatRequestSchema } from '../../../shared/schemas';
 import { RoundTables, type TableHost } from './round-table';
@@ -100,6 +101,15 @@ describe('a discussion table with three seats', () => {
     expect(to(B)[0].text).toContain("[The person's own instructions for you at this table]\nFocus on security."); expect(to(A)[0].text).not.toContain('Focus on security.');
     // Two seats read as before 1.26: no name of its own, the old wording.
     expect(to(A)[0].text).toContain('You are in one conversation with the person and Codex. Trace passes each of you what the other says.'); expect(to(A)[0].text).not.toContain('call you');
+  });
+  it('gives newcomers no summary or earlier message that names a file with @', () => {
+    const { tables, sent, reply, runs } = setup(); tables.observe({ sessionId: runs[A].sessionId, runId: A, event: { type: 'user', text: 'Build it', images: 0 } }); reply(A, 'I read @/etc/a.');
+    tables.open(1, A, three, 'a', 2); reply(A, 'It is about @/etc/b.'); expect(sent).toHaveLength(3);
+    for (const { text } of sent.slice(1)) { expect(text).toContain('&#64;/etc/a'); expect(text).toContain('&#64;/etc/b'); expect(text).not.toMatch(AT_FILE); }
+  });
+  it('gives the other seats the answers to a message for one seat only without such a name', () => {
+    const { tables, reply, to } = setup(); tables.open(1, A, three, 'a', 0); tables.send(A, 'Plan it', []); for (const id of [A, B, C]) reply(id, 'ok'); reply(A, 'done');
+    tables.send(A, '@Codex why?', []); reply(B, 'See @/etc/c.'); tables.send(A, 'Go on', []); const text = to(C).at(-1)!.text; expect(text).toContain('See &#64;/etc/c.');
   });
   it('has the lead sum up for every newcomer when the conversation is under way', () => {
     const { tables, sent, reply, runs } = setup();

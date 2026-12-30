@@ -1,3 +1,4 @@
+import { atEscaped, atNoted } from '../../shared/at-file';
 import type { Session } from '../../shared/types';
 import { channelsOf } from './workspace-store';
 
@@ -18,9 +19,10 @@ export function reviewChannels(sessions: Session[], root: string): { session: Se
 
 /** One message with every comment: where each is, the code it is on, and what the person said. */
 export function reviewMessage(comments: ReviewComment[]): string {
-  const where = (comment: ReviewComment) => `${comment.path}${comment.line === null ? '' : ` line ${comment.line}${comment.removed ? ' (removed line)' : ''}`}`;
-  const code = (comment: ReviewComment) => comment.code.trim() ? ` \`${comment.code.trim().slice(0, 200)}\`` : '';
-  return [`Review comments on your changes (${comments.length === 1 ? 'one comment' : `${comments.length} comments`}, from Changes in Trace):`, '',
+  const where = (comment: ReviewComment) => `${atEscaped(comment.path)}${comment.line === null ? '' : ` line ${comment.line}${comment.removed ? ' (removed line)' : ''}`}`;
+  const code = (comment: ReviewComment) => comment.code.trim() ? ` \`${atEscaped(comment.code.trim().slice(0, 200))}\`` : '';
+  // The code may be anyone's; the note is the person's own.
+  return atNoted([`Review comments on your changes (${comments.length === 1 ? 'one comment' : `${comments.length} comments`}, from Changes in Trace):`, '',
     ...comments.flatMap((comment, index) => [`${index + 1}. ${where(comment)}:${code(comment)}`, ...comment.note.trim().split(/\r?\n/).map((line) => `   ${line}`)]),
-    '', 'Make these changes, or say why not.'].join('\n');
+    '', 'Make these changes, or say why not.'].join('\n'));
 }

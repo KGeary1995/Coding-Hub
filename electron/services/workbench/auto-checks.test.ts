@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AT_FILE, AT_NOTE } from '../../../shared/at-file';
 import type { AutoCheckStatus } from '../../../shared/auto-checks';
 const files = vi.hoisted(() => ({ state: null as string | null }));
 /** What the folder's files are (repositoryState): null, as outside Git, unless a test sets it. */
@@ -36,13 +37,13 @@ describe('the checks a project defines', () => {
 
 describe('automatic checks after a turn', () => {
   /** `changed`: what each channel's snapshots say its last turn did to the files (TurnSnapshots.turnChanged). */
-  function setup(results: boolean[], options: { canMessage?: boolean; enabled?: boolean; changed?: Record<string, boolean | null> } = {}) {
+  function setup(results: boolean[], options: { canMessage?: boolean; enabled?: boolean; changed?: Record<string, boolean | null>; output?: string } = {}) {
     const folder = project({ 'package.json': pkg({ typecheck: 'tsc', test: 'vitest' }) });
     const statuses: AutoCheckStatus[] = []; const sent: string[] = []; const ran: string[] = []; const to: string[] = [];
     const changed = options.changed;
     const checks = new AutoChecks({ enabled: () => options.enabled !== false, canMessage: () => options.canMessage !== false, send: async (id, text) => { to.push(id); sent.push(text); }, publish: (status) => statuses.push(status),
       ...(changed ? { turnChanged: async (id: string) => changed[id] ?? null } : {}),
-      run: async (check: AutoCheck) => { ran.push(check.label); return { passed: results.shift() ?? true, output: `${check.label} output` }; } });
+      run: async (check: AutoCheck) => { ran.push(check.label); return { passed: results.shift() ?? true, output: options.output ?? `${check.label} output` }; } });
     return { folder, checks, statuses, sent, ran, to };
   }
   const settle = () => vi.advanceTimersByTimeAsync(6000);
@@ -62,6 +63,10 @@ describe('automatic checks after a turn', () => {
     checks.turnEnded('s1', folder); await settle();
     expect(ran).toEqual(['npm run typecheck', 'npm test']); expect(sent).toEqual([]);
     expect(statuses.at(-1)).toMatchObject({ sessionId: 's1', state: 'passed', summary: 'Checks passed: npm run typecheck, npm test' });
+  });
+  it('names no file with @ from a check’s output to the agent, and shows the person the output as it is', async () => {
+    vi.useFakeTimers(); const output = "Error: Cannot find module '@/etc/hosts' (me@example.com)"; const { folder, checks, statuses, sent } = setup([false], { output }); checks.turnEnded('s1', folder); await settle();
+    expect(sent[0]).toContain("Cannot find module '&#64;/etc/hosts' (me@example.com)"); expect(sent[0]).toContain(AT_NOTE); expect(sent[0]).not.toMatch(AT_FILE); expect(statuses.at(-1)?.output).toContain("'@/etc/hosts'");
   });
   it('sends a failure to the agent and stops at the first failing check', async () => {
     vi.useFakeTimers(); const { folder, checks, statuses, sent, ran } = setup([false]);

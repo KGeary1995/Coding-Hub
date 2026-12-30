@@ -1,3 +1,5 @@
+import { atEscaped } from './at-file';
+
 /**
  * A Round Table's review record: each problem the reviewer reports, with its evidence, what the driver did about it, and
  * whether the reviewer checked it. Agents write fixed one-line forms, which Trace reads; anything else stays conversation.
@@ -135,8 +137,8 @@ export function findingsFor(findings: Finding[], role: 'driver' | 'reviewer'): s
   const reopened = (finding: Finding) => finding.status === 'open' && (finding.check || finding.response) ? `, reopened: ${finding.check || 'no reason given'}${finding.response ? `; your earlier answer: ${finding.response}` : ''}` : '';
   const lines = waiting.map((finding) => `${finding.id} (${finding.severity}${finding.evidence ? `, ${finding.evidence}` : ''}${finding.status !== 'open' ? `, ${finding.status}: ${finding.response || 'no reason given'}` : reopened(finding)}): ${finding.text}`);
   return role === 'driver'
-    ? `Open findings, waiting for you. Answer each on its own line as "FIXED F<n>: what you changed" or "DECLINED F<n>: why":\n${lines.join('\n')}`
-    : `Findings the driver answered, waiting for your check. Check each, then answer on its own line "VERIFIED F<n>" or "REOPENED F<n>: why":\n${lines.join('\n')}`;
+    ? `Open findings, waiting for you. Answer each on its own line as "FIXED F<n>: what you changed" or "DECLINED F<n>: why":\n${atEscaped(lines.join('\n'))}`
+    : `Findings the driver answered, waiting for your check. Check each, then answer on its own line "VERIFIED F<n>" or "REOPENED F<n>: why":\n${atEscaped(lines.join('\n'))}`;
 }
 
 const CHALLENGE = headed('CHALLENGE');

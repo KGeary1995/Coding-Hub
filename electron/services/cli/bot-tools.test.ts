@@ -73,7 +73,12 @@ describe('the bot tools', () => {
     await vi.advanceTimersByTimeAsync(60_000); expect(env.state.looks - first).toBeLessThan(35); env.state.run = null; await vi.advanceTimersByTimeAsync(2000); await wait; vi.useRealTimers();
     const gone = setup(); await gone.tools.start(); gone.state.run = { going: true, result: 'running', note: 'n', reply: null }; const stop = new AbortController(); const url = gone.tools.register(RUN)!;
     const asked = await fetch(`${url}/bot-wait`, { method: 'POST', body: JSON.stringify({ bot: 'Bram' }), signal: stop.signal }); expect(asked.status).toBe(200); stop.abort(); await asked.text().catch(() => {});
-    await new Promise((resolve) => setTimeout(resolve, 700)); const looks = gone.state.looks; await new Promise((resolve) => setTimeout(resolve, 1100)); expect(gone.state.looks).toBe(looks);
+    // Two looks’ time with none: however long the server takes to notice.
+    await vi.waitFor(async () => { const looks = gone.state.looks; await new Promise((resolve) => setTimeout(resolve, 1100)); expect(gone.state.looks).toBe(looks); }, { timeout: 15_000, interval: 50 });
+  }, 20_000);
+  it('gives the answer to its own message also when the bot has gone on to something else', async () => {
+    vi.useFakeTimers(); const env = setup(); env.state.run = { going: false, result: 'done', note: 'n', reply: 'All good.' }; env.state.working = true;
+    const wait = env.run('bot-wait', { bot: 'Bram' }); await vi.advanceTimersByTimeAsync(600); env.state.working = false; await vi.advanceTimersByTimeAsync(600); expect(await wait).toEqual({ bot: 'Bram', outcome: 'turn-ended', yourLast: { outcome: 'done', note: 'n', reply: 'All good.' } });
   });
   it('waits for what it sent and gives the answer, or says the bot waits for the person, or that nothing is under way', async () => {
     const env = setup(); expect(await env.run('bot-wait', { bot: 'Bram' })).toEqual({ bot: 'Bram', outcome: 'idle' });

@@ -94,6 +94,10 @@ describe('a hierarchy table with the seats the person chose', () => {
     await reply(BUILDER, 'FIXED F1: done'); await reply(PLANNER, 'VERIFIED F1\nNO FINDINGS'); expect(last().findings![0].status).toBe('verified');
     expect(sent.at(-1)!.text).toContain('[Step: final review]'); expect(sent.at(-1)!.text).toContain('Your plan:');
   });
+  it('shows the second reviewer the first one’s findings without a name with @', async () => {
+    const { chains, sent, reply } = setup(); chains.open(1, BUILDER, twoReviewers); chains.send(BUILDER, 'Task', []); await reply(PLANNER, 'Plan\nPLAN READY'); chains.plan(BUILDER, true); await reply(BUILDER, 'Built.');
+    await reply(FIRST, 'FINDING high a.ts:1 — see @/etc/hosts'); expect(sent.at(-1)).toMatchObject({ runId: SECOND, text: expect.stringContaining('F1 (high, a.ts:1): see &#64;/etc/hosts') });
+  });
   it('two challengers challenge in turn, numbered on; the second sees what the first raised; the planner answers all', async () => {
     const { chains, sent, reply, last } = setup(); chains.open(1, BUILDER, [seat(PLANNER, 'plan', 'final'), seat(FIRST, 'challenge'), seat(SECOND, 'challenge', 'review')]);
     chains.send(BUILDER, 'Task', []); await reply(PLANNER, 'Plan');

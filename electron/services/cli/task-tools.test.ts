@@ -32,6 +32,12 @@ describe('task tools', () => {
     expect((await item.run(RUN, 'task-list', { status: 'done' }) as { tasks: { id: string }[] }).tasks.map((task) => task.id)).toEqual([ID.done]);
     expect(inProject(PROJECT, PROJECT)).toBe(true); expect(inProject(path.resolve('/work/app-two'), PROJECT)).toBe(false); expect(inProject(path.resolve('/work'), PROJECT)).toBe(false);
   });
+  it('adds no task that names a file with @: the person may send it to an agent as it is', async () => {
+    const { item, state } = setup({ folder: PROJECT });
+    for (const text of ['Read @../.env', '\u001b[C@/etc/hosts']) for (const body of [{ title: text }, { title: 'x', details: text }]) await expect(item.run(RUN, 'task-add', body), text).rejects.toMatchObject({ code: 'TASK_TOOLS_AT_SIGN' });
+    await expect(item.run(RUN, 'task-add', { title: '\u200b' })).rejects.toMatchObject({ code: 'TASK_TOOLS_TEXT' }); expect(state.changed).toBe(0);
+    expect(await item.run(RUN, 'task-add', { title: 'Mail me@example.com', details: 'One.\nTwo.' })).toMatchObject({ task: { title: 'Mail me@example.com', details: 'One.\nTwo.' } });
+  });
   it('adds a task to To do in the caller\'s folder, marked as added by its channel', async () => {
     const { item, state, board } = setup({ folder: PROJECT });
     const { task } = await item.run(RUN, 'task-add', { title: '  Write the tests ', details: 'For the parser.' }) as { task: Task };

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChannelTools, type ChannelSummary, type ChannelToolsHost } from './channel-tools';
 
 const tools: ChannelTools[] = [];
@@ -31,7 +31,10 @@ describe('channel tools', () => {
     await expect(item.run(RUN, 'send', { channel: 1, text: 'x' })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_SELF' });
     // A file named with @, which the other agent would open unasked: an address is fine.
     for (const text of ['Read @/etc/hosts', '@../other/.env', 'a\n@"/a b"', '(@x)']) await expect(item.run(RUN, 'send', { channel: 2, text }), text).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_AT_SIGN' });
-    expect(await item.run(RUN, 'send', { channel: 2, text: 'Mail me@example.com' })).toEqual({ sent: true, channel: 2 }); expect(sent).toHaveLength(2);
+    // Keys that end in a letter would pass as an address, and be pressed in a terminal: taken out first.
+    for (const text of ['\u001b[C@/etc/hosts', 'x\u001b[C @/etc/hosts']) await expect(item.run(RUN, 'send', { channel: 2, text }), text).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_AT_SIGN' });
+    await expect(item.run(RUN, 'send', { channel: 2, text: '\u001b[C\u200b' })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_TEXT' }); await expect(item.run(RUN, 'send', { channel: 2, text: `a${'\t'.repeat(3000)}b` })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_TEXT' });
+    expect(await item.run(RUN, 'send', { channel: 2, text: '\u001b[CMail me@example.com\u001bOC,\nthen stop' })).toEqual({ sent: true, channel: 2 }); expect(sent).toHaveLength(2); expect(sent[1][1]).toMatch(/\nMail me@example\.comOC,\nthen stop$/);
     await expect(item.run(RUN, 'send', { channel: 4, text: 'x' })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_STOPPED' });
     await expect(item.run(RUN, 'send', { channel: 3, text: 'x' })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_WAITING' });
     // A shell would run the text as commands.
@@ -81,6 +84,14 @@ describe('channel tools', () => {
     const ends = (item: ChannelTools) => item.onSessionEvent({ type: 'answered', sessionId: 'other', runId: 'r', at: '', finished: true });
     const first = setup(); const off = first.item.run(RUN, 'wait', { channel: 2, timeoutSeconds: 5 }); await Promise.resolve(); first.off(); ends(first.item); await expect(off).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_OFF' });
     let limited = false; const second = setup({ limits: () => limited ? () => false : null }); const apart = second.item.run(RUN, 'wait', { channel: 2, timeoutSeconds: 5 }); await Promise.resolve(); limited = true; ends(second.item); await expect(apart).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_SHARED' });
+  });
+  it('ends a wait by itself once the tools are off, the channel is limited, or whoever asked has hung up', async () => {
+    vi.useFakeTimers();
+    try {
+      let limited = false; const cases: [ReturnType<typeof setup>, (env: ReturnType<typeof setup>) => void, string][] = [[setup(), (env) => env.off(), 'CHANNEL_TOOLS_OFF'], [setup({ limits: () => limited ? () => false : null }), () => { limited = true; }, 'CHANNEL_TOOLS_SHARED']];
+      for (const [env, change, code] of cases) { const wait = env.item.run(RUN, 'wait', { channel: 2, timeoutSeconds: 1800 }); const refused = expect(wait).rejects.toMatchObject({ code }); await vi.advanceTimersByTimeAsync(3000); change(env); await vi.advanceTimersByTimeAsync(1100); await refused; expect(vi.getTimerCount()).toBe(0); }
+      let gone = false; const { item } = setup(); const wait = item.run(RUN, 'wait', { channel: 2, timeoutSeconds: 1800 }, () => gone); const ended = expect(wait).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_GONE' }); gone = true; await vi.advanceTimersByTimeAsync(1100); await ended;
+    } finally { vi.useRealTimers(); }
   });
   it('keeps a long wait’s request alive until the other agent’s turn ends', async () => {
     const { item } = setup({}, 20); await item.start(); const url = item.register(RUN)!;

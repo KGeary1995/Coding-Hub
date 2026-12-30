@@ -131,6 +131,9 @@ describe('the plugin API', () => {
     await expect(full.api.run(full.plugin, 'channels.send', { channel: 2, text: 'x' })).rejects.toMatchObject({ code: 'PLUGIN_API_WAITING' });
     await full.api.run(full.plugin, 'channels.stop', { channel: 1 }); await full.api.run(full.plugin, 'channels.add', { engine: 'codex' }); await full.api.run(full.plugin, 'tasks.add', { title: 'Fix it', channel: 1 }); await full.api.run(full.plugin, 'notify', { title: 'Hi' });
     expect(full.calls).toEqual(['send s1 [Message from the plugin Board: not the person]\nBuild it', 'stop s1', 'add codex false', 'task Fix it', 'notify Board: Hi']);
+    // A file named with @, which an agent would open unasked, also after a terminal code that ends in a letter; an address is fine.
+    for (const text of ['Read @/etc/hosts', '\u001b[C@/etc/hosts']) for (const [op, body] of [['channels.send', { channel: 1, text }], ['tasks.add', { title: text }], ['tasks.add', { title: 'x', details: text }]] as const) await expect(full.api.run(full.plugin, op, body), text).rejects.toMatchObject({ code: 'PLUGIN_API_AT_SIGN' });
+    expect(full.calls).toHaveLength(5); await full.api.run(full.plugin, 'channels.send', { channel: 1, text: '\u001b[CMail me@example.com' }); expect(full.calls[5]).toMatch(/\nMail me@example\.com$/);
     await expect(full.api.run(full.plugin, 'files.delete', {})).rejects.toMatchObject({ code: 'PLUGIN_API_OP' });
   });
   it('answers only a plugin\'s own secret address', async () => {

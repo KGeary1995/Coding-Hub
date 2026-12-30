@@ -75,7 +75,7 @@ export async function runBotTool(host: BotToolsHost, caller: { runId: string; se
     if (own && run && !run.going) return { bot: target.name, outcome: run.result, ...ended };
     if (waiting && (run?.going || working)) return { bot: target.name, outcome: 'waiting', waiting };
     // Nothing under way: a turn the person's message began just ended (read_bot reads it), or there was none to wait for.
-    if (!run?.going && !working) return worked ? { bot: target.name, outcome: 'turn-ended' } : { bot: target.name, outcome: 'idle', ...(run ? { yourLast: { outcome: run.result, ...ended } } : {}) };
+    if (!run?.going && !working) return { bot: target.name, outcome: worked ? 'turn-ended' : 'idle', ...(run ? { yourLast: { outcome: run.result, ...ended } } : {}) };
     if (Date.now() >= until) return { bot: target.name, outcome: 'timeout', ...(run?.going ? { note: run.note } : {}) };
     own ||= Boolean(run?.going); worked = true; await new Promise((resolve) => setTimeout(resolve, Math.min(Date.now() - since < 60_000 ? LOOK_MS : LATER_LOOK_MS, Math.max(1, until - Date.now()))));
   }

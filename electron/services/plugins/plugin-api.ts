@@ -6,6 +6,7 @@ import type { PluginPermission, PluginSummary } from '../../../shared/plugins';
 import type { ChannelSummary, WaitOutcome } from '../cli/channel-tools';
 import { HubError } from '../cli/engine-adapter';
 import { heldNote, type HoldReason } from '../cli/drafts';
+import { plainText } from '../cli/shown-text';
 
 /**
  * The plugin API (docs/plugins.md, section 3): a loopback address per plugin, with its secret, that its programs (and
@@ -87,7 +88,7 @@ export class PluginApi {
         const found = target(); if (!found.running) throw new HubError('PLUGIN_API_STOPPED', `CH${found.channel} is not running.`);
         // Its Enter would answer the approval it waits for: that is the person's to answer.
         if (found.waiting) throw new HubError('PLUGIN_API_WAITING', `CH${found.channel} is waiting for the person to answer: ${found.waiting}.`);
-        const delivery = await this.host.send(found.sessionId, `[Message from the plugin ${plugin.name}: not the person]\n${String(request.text)}`);
+        const delivery = await this.host.send(found.sessionId, `[Message from the plugin ${plugin.name}: not the person]\n${plainText(String(request.text), 8000, 'PLUGIN_API')}`);
         // Held while the person is typing there (drafts.ts): answered at once, not after up to 60 s.
         if (delivery === 'held') return { sent: false, held: true, channel: found.channel, message: `${heldNote(this.host.heldFor?.(found.sessionId) ?? 'typing', `CH${found.channel}`)} It is dropped if CH${found.channel} stops first.` };
         return { sent: true, channel: found.channel };
@@ -95,7 +96,7 @@ export class PluginApi {
       case 'channels.start': case 'channels.stop': { const found = target(); await this.host.control(found.sessionId, op === 'channels.start' ? 'start' : 'stop'); return { channel: found.channel, [op === 'channels.start' ? 'started' : 'stopped']: true }; }
       case 'channels.add': await this.host.add(request.engine as 'claude', request.chat as boolean); return { added: true };
       case 'tasks.list': return { tasks: this.host.tasks() };
-      case 'tasks.add': { const sessionId = request.channel === undefined ? null : target().sessionId; return this.host.addTask(String(request.title), request.details as string | undefined, sessionId); }
+      case 'tasks.add': { const sessionId = request.channel === undefined ? null : target().sessionId; const details = String(request.details ?? '').trim(); return this.host.addTask(plainText(String(request.title), 150, 'PLUGIN_API'), details ? plainText(details, 2000, 'PLUGIN_API') : undefined, sessionId); }
       case 'notify': this.host.notify(`${plugin.name}: ${String(request.title)}`, String(request.body)); return { shown: true };
     }
   }

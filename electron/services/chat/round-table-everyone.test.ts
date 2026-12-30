@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { AT_FILE } from '../../../shared/at-file';
 import type { ChatEnvelope, ChatEvent, RoundTableState } from '../../../shared/chat';
 import { chatRequestSchema } from '../../../shared/schemas';
 import { HubError } from '../cli/engine-adapter';
@@ -55,6 +56,11 @@ describe('a Round Table where everyone does their part', () => {
     const combine = t.last(A); expect(t.state()).toMatchObject({ phase: 'acting', stage: 'combining' }); expect(t.modes).toEqual({ [A]: false, [B]: true, [C]: true });
     for (const text of ['I fixed x', 'I wrote notes', 'commit bbbbbbbbbbbb, 2 files: src/x.ts, notes.md', 'commit cccccccccccc, 1 file: notes.md', 'More than one agent changed notes.md']) expect(combine).toContain(text);
     const count = t.sent.length; t.end(A, 'All combined'); await t.tick(); expect(t.sent).toHaveLength(count); expect(t.state()).toMatchObject({ phase: 'idle' }); expect(t.state().stage).toBeUndefined();
+  });
+
+  it('gives the lead no answer that names a file with @ to combine', async () => {
+    const t = setup(); t.open(); await t.agreed(); t.parts[COPY('b')] = { commit: 'b'.repeat(40), files: ['x.ts'] }; t.end(B, 'I read @/etc/hosts'); t.end(C, 'NO PART'); t.end(A, 'done'); await t.tick();
+    expect(t.last(A)).toContain('I read &#64;/etc/hosts'); expect(t.last(A)).not.toMatch(AT_FILE);
   });
 
   it('is the person’s turn when no other seat had a part', async () => {

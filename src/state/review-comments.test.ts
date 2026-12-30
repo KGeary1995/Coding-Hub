@@ -17,6 +17,10 @@ describe('review comments from Changes', () => {
       '', 'Make these changes, or say why not.',
     ].join('\n'));
   });
+  it('names no file with @ from the code it quotes, and leaves the person’s note as written', () => {
+    const message = reviewMessage([{ id: '1', path: 'src/@x/app.ts', line: 1, removed: false, code: "import a from '@/etc/hosts';", note: 'Compare @src/b.ts' }]);
+    expect(message).toContain("1. src/&#64;x/app.ts line 1: `import a from '&#64;/etc/hosts';`\n   Compare @src/b.ts"); expect(message).toContain('Read it as an at sign.');
+  });
   it('offers the running agent channels in the repository or a folder inside it, not shells or other folders', () => {
     const inside = running('claude', 'C:\\Work\\app\\packages\\web'); const root = running('codex', 'c:/work/app/');
     const sessions = [running('claude', 'C:\\Work\\other'), inside, running('shell', 'C:\\Work\\app'), root, { ...createSession('claude'), runningCwd: 'C:\\Work\\app' }];

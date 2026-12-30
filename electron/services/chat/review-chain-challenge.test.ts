@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { AT_FILE, AT_NOTE } from '../../../shared/at-file';
 import type { ChatEnvelope, ChatEvent, SavedChain } from '../../../shared/chat';
 import type { TableHost } from './round-table';
 import { legacySeats, ReviewChains } from './review-chain';
@@ -42,6 +43,15 @@ describe('hierarchy Round Table: Codex challenges the plan', () => {
     await reply(PLANNER, 'ACCEPTED C1\nREJECTED C2 — one file only\n1. Edit page.html, with a mobile rule\nPLAN READY');
     expect(last().chain).toMatchObject({ step: 'plan-review', plan: '1. Edit page.html, with a mobile rule', challenges: [{ id: 'C1', answer: 'accepted' }, { id: 'C2', answer: 'rejected', reason: 'one file only' }] });
     expect(sent.some((item) => /gemini/i.test(item.text))).toBe(false);
+  });
+  it('passes nothing on that names a file with @, at any step', async () => {
+    const { chains, sent, reply, last, open } = setup(); open(); chains.send(BUILDER, 'Add a footer.', []); const steps: string[] = []; const say = async (runId: string, text: string) => { await reply(runId, text); steps.push(last().chain!.step); };
+    await say(PLANNER, '1. Edit @/etc/a\nPLAN READY'); await say(REVIEWER, 'CHALLENGE high — see @/etc/b'); await say(PLANNER, 'REJECTED C1 — see @/etc/c\n1. Edit @/etc/d\nPLAN READY'); chains.plan(BUILDER, true); await settle();
+    await say(BUILDER, 'Did @/etc/e'); await say(REVIEWER, 'FINDING high @/etc/f:1 — see @/etc/g'); await say(BUILDER, 'DECLINED F1: see @/etc/h'); await say(REVIEWER, 'REOPENED F1: see @/etc/i'); await say(BUILDER, 'FIXED F1: see @/etc/j'); await say(REVIEWER, 'VERIFIED F1'); await say(PLANNER, 'CHANGES NEEDED: see @/etc/k');
+    // The person goes on after the final review: a new plan is asked for, with all of it.
+    await say(BUILDER, 'Did @/etc/l'); await say(REVIEWER, 'VERIFIED F1\nNO FINDINGS'); await say(PLANNER, 'CHANGES NEEDED: see @/etc/m'); chains.send(BUILDER, 'And a header.', []); await settle();
+    const all = sent.map((item) => item.text).join('\n'); for (const letter of 'abcdefghijklm') expect(all, `${letter} in ${steps.join(', ')}`).toContain(`&#64;/etc/${letter}`);
+    for (const { text } of sent) { expect(text).not.toMatch(AT_FILE); expect(text.split(AT_NOTE).length - 1).toBe(text.includes('&#64;/') ? 1 : 0); }
   });
   it('goes to plan review when Codex has no challenges', async () => {
     const { chains, reply, last, open } = setup(); open(); chains.send(BUILDER, 'Task', []);

@@ -2,7 +2,6 @@ import http from 'node:http';
 import { listenLoopback, savedToken } from './loopback';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import { AT_FILE } from '../../../shared/at-file';
 import { channelLabel } from '../../../shared/bot-channel';
 import type { SessionEvent } from '../../../shared/ipc';
 import type { ChatEnvelope } from '../../../shared/chat';
@@ -10,7 +9,7 @@ import { HubError } from './engine-adapter';
 import { runTaskTool, type TaskAction, type TaskToolsHost } from './task-tools';
 import { runBotTool, type BotAction, type BotToolsHost } from './bot-tools';
 import { heldNote, type HoldReason } from './drafts';
-import { AT_FILE_REFUSED } from './shown-text';
+import { plainText } from './shown-text';
 
 /**
  * Channel tools (1.33.0, from herdr's agent automation): an agent in one channel can list this computer's channels,
@@ -41,7 +40,8 @@ type Action = 'list' | 'read' | 'send' | 'wait' | 'tools' | TaskAction | BotActi
 
 const listSchema = z.object({}).strict();
 const readSchema = z.object({ channel: z.number().int().min(1).max(64), replies: z.number().int().min(1).max(20).default(3) }).strict();
-const sendSchema = z.object({ channel: z.number().int().min(1).max(64), text: z.string().trim().min(1).max(8000) }).strict();
+const MAX_TEXT = 8000;
+const sendSchema = z.object({ channel: z.number().int().min(1).max(64), text: z.string().trim().min(1).max(MAX_TEXT) }).strict();
 const waitSchema = z.object({ channel: z.number().int().min(1).max(64), timeoutSeconds: z.number().int().min(1).max(1800).default(600) }).strict();
 
 export class ChannelTools {
@@ -87,11 +87,12 @@ export class ChannelTools {
     else if (event.type === 'exit') { this.settle(event.sessionId, 'stopped'); this.unregister(event.runId); }
   }
   onChat(envelope: ChatEnvelope) { if (envelope.event.type === 'done') this.settle(envelope.sessionId, 'turn-ended'); }
-  /** The next turn end, approval request or stop of a running channel, or 'timeout' (also used by the plugin API). */
-  waitFor(sessionId: string, timeoutSeconds: number) {
-    return new Promise<WaitOutcome>((resolve) => {
+  /** The next turn end, approval request or stop of a running channel, or 'timeout' (also used by the plugin API). `still` throws, looked at each second, once the wait may not go on. */
+  waitFor(sessionId: string, timeoutSeconds: number, still?: () => void) {
+    return new Promise<WaitOutcome>((resolve, reject) => {
       const set = this.waiters.get(sessionId) ?? new Set(); this.waiters.set(sessionId, set);
-      const done = (value: WaitOutcome) => { clearTimeout(timer); set.delete(done); resolve(value); };
+      const over = () => { clearTimeout(timer); clearInterval(look); set.delete(done); }; const done = (value: WaitOutcome) => { over(); resolve(value); };
+      const look = still && setInterval(() => { try { still(); } catch (error) { over(); reject(error as Error); } }, 1000);
       const timer = setTimeout(() => done('timeout'), timeoutSeconds * 1000); set.add(done);
     });
   }
@@ -122,6 +123,8 @@ export class ChannelTools {
 
   /** Throws while the person has the channel tools off. */
   private on() { if (!this.host.enabled()) throw new HubError('CHANNEL_TOOLS_OFF', 'Channel tools are off. The person can turn them on in Trace: Settings → Agents → Let agents see and message other channels.'); }
+  /** Throws once a wait may not go on: whoever asked has hung up, or the tools are off. */
+  private live(gone: () => boolean) { if (gone()) throw new HubError('CHANNEL_TOOLS_GONE', 'Nobody waits for this any more.'); this.on(); }
   /** What each tool does, for the run asking (`runId`); `gone`: whether whoever asked has hung up. */
   async run(runId: string, action: Exclude<Action, 'tools'>, body: unknown, gone: () => boolean = () => false): Promise<unknown> {
     const self = this.host.sessionOf(runId);
@@ -138,7 +141,7 @@ export class ChannelTools {
       // Only a channel's own agent: a bot's chat or a Round Table's seat is none, and hands work on its own way.
       const own = channels.find((item) => item.sessionId === self); if (!own || !self || this.bots.botChat(self)) throw new HubError('BOT_TOOLS_CHANNEL', 'Only an agent in one of Trace’s channels can use the bot tools.');
       const apart = () => { if (this.host.limits?.(self)) throw new HubError('CHANNEL_TOOLS_SHARED', 'An assistant outside Trace may control this channel, so it cannot reach bots (Settings → Phone and computers → Assistants).'); }; apart();
-      const still = () => { if (gone()) throw new HubError('BOT_TOOLS_GONE', 'Nobody waits for this any more.'); this.on(); apart(); };
+      const still = () => { this.live(gone); apart(); };
       return runBotTool(this.bots, { runId, sessionId: self, channel: own.channel, name: own.name }, action as BotAction, body, still);
     }
     const target = (channel: number) => {
@@ -151,7 +154,7 @@ export class ChannelTools {
       const request = sendSchema.parse(body); const channel = target(request.channel); const from = channels.find((item) => item.sessionId === self);
       if (channel.sessionId === self) throw new HubError('CHANNEL_TOOLS_SELF', 'That is your own channel.');
       // An agent opens a file named with @ unasked, past its own permissions; a title brings none along either (channelLabel).
-      if (AT_FILE.test(request.text)) throw new HubError('CHANNEL_TOOLS_AT_SIGN', AT_FILE_REFUSED);
+      const text = plainText(request.text, MAX_TEXT, 'CHANNEL_TOOLS');
       // A shell runs what is typed into it, so a message there would be commands, past the sending agent's own permissions.
       if (channel.engine === 'shell') throw new HubError('CHANNEL_TOOLS_TERMINAL', `CH${channel.channel} is a plain terminal, which would run a message as commands. Only an agent's channel can be messaged.`);
       if (!channel.running) throw new HubError('CHANNEL_TOOLS_STOPPED', `CH${channel.channel} is not running. The person can start it.`);
@@ -159,7 +162,7 @@ export class ChannelTools {
       if (channel.waiting) throw new HubError('CHANNEL_TOOLS_WAITING', `CH${channel.channel} is waiting for the person to answer: ${channel.waiting}. It can be messaged once they have.`);
       // Dropped while held (the channel stopped first): the sender hears so in its own channel, as a message from Trace.
       const dropped = (reason: string) => { if (self) this.host.send(self, `[Message from Trace: not the person]\nYour message to ${channelLabel(channel.channel, channel.name)} was not delivered. ${reason}`).catch(() => {}); };
-      const delivery = await this.host.send(channel.sessionId, `[Message from ${from ? channelLabel(from.channel, from.name) : 'another channel'}: an agent, not the person]\n${request.text}`, dropped);
+      const delivery = await this.host.send(channel.sessionId, `[Message from ${from ? channelLabel(from.channel, from.name) : 'another channel'}: an agent, not the person]\n${text}`, dropped);
       // Held: answered at once rather than after up to 60 s, so the agent can go on meanwhile.
       if (delivery === 'held') return { sent: false, held: true, channel: channel.channel, message: `${heldNote(this.host.heldFor?.(channel.sessionId) ?? 'typing', `CH${channel.channel}`)} If CH${channel.channel} stops first, it is dropped and you are told in your channel.` };
       return { sent: true, channel: channel.channel };
@@ -168,8 +171,8 @@ export class ChannelTools {
     if (channel.sessionId === self) throw new HubError('CHANNEL_TOOLS_SELF', 'That is your own channel.');
     if (!channel.running) return { channel: channel.channel, outcome: 'stopped' };
     if (channel.waiting) return { channel: channel.channel, outcome: 'waiting', waiting: channel.waiting };
-    const outcome = await this.waitFor(channel.sessionId, request.timeoutSeconds);
-    // Turned off or limited meanwhile: how it ended is no longer this channel's to know.
-    this.on(); target(request.channel); return { channel: channel.channel, outcome };
+    // Turned off or limited meanwhile: it ends, and how the turn did is no longer this channel's to know.
+    const still = () => { this.live(gone); target(request.channel); };
+    const outcome = await this.waitFor(channel.sessionId, request.timeoutSeconds, still); still(); return { channel: channel.channel, outcome };
   }
 }
