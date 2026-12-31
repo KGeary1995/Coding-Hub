@@ -20,11 +20,12 @@ import { typedKeys } from './typing';
 import type RFB from '@novnc/novnc';
 import type { ChannelEngine, SeatEngine } from '../shared/types';
 import { BOT_CHAT_LIMIT, type RemoteBotChat } from '../shared/bot-chat';
-import { PAIRING_PREFIX, START_TEXT, type RemoteStart, type RemoteStartModels, type ChannelTranscript, type RemoteChannel, type RemoteChannelFactsMap, type RemoteChannelChange, type RemoteMe, type RemoteProject, type RemoteTask, type RunContext } from '../shared/remote';
+import { PAIRING_PREFIX, START_TEXT, type RemoteStart, type ChannelTranscript, type RemoteChannel, type RemoteChannelFactsMap, type RemoteChannelChange, type RemoteMe, type RemoteProject, type RemoteTask, type RunContext } from '../shared/remote';
 import { defaultReasoningLabel, effortChoices, effortFor, effortLabel, LIVE_NOTE, modelLabel } from '../shared/model-name';
 import { previewLabel } from '../shared/app-preview';
 import { addChannel, changeChannel, channelSettings, projects, startModels, chat, control, meOn, whoAmI, activeTarget, alertReplies, alertsNow, alertsSupported, startWork, makeCopy, aside, openRoundTable, roundTables, undoTurn, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
 import { draftStore } from './drafts';
+import { StartModels } from './start-models';
 import { OwnCopies, type AskedCopy } from './copies';
 import { joinMessages } from '../shared/attached-files';
 import { betweenTurns } from '../shared/channel-state';
@@ -535,29 +536,30 @@ function addSheet() {
   /** What its chat starts with, from what the agent lists on the computer; hidden while it lists none (an older Trace, an agent signed out). */
   const model = h('select', { aria: { label: 'Model' } }); const effort = h('select', { aria: { label: 'Reasoning effort' } });
   const modelField = h('label', { className: 'field', hidden: true }, 'Model', model); const effortField = h('label', { className: 'field', hidden: true }, 'Reasoning effort', effort);
-  let offered: RemoteStartModels = { models: [] }; let listing: Promise<unknown> = Promise.resolve(); let asked = 0;
   /** Chosen on this sheet, so another project's list does not take it back. */ const picked: ReturnType<typeof lastModels> = {};
-  const chosenKind = () => agents.find(({ kind }) => agentKey(kind) === agent.value)?.kind; const modelsKey = () => `${activeTarget().id ?? ''}|${agent.value}`;
+  const chosenKind = () => agents.find(({ kind }) => agentKey(kind) === agent.value)?.kind; const modelsKey = () => `${models.computer ?? ''}|${agent.value}`;
   const fillEfforts = (wanted = effort.value) => {
     const engine = chosenKind()?.engine; const has = !modelField.hidden && (engine === 'claude' || engine === 'codex'); effortField.hidden = !has; if (!has) { effort.replaceChildren(); return; }
-    const levels = effortChoices(engine!, offered.models, model.value, offered.defaults);
-    effort.replaceChildren(h('option', { value: '' }, defaultReasoningLabel(offered.models, model.value, engine === 'claude' && model.value && model.value !== offered.defaults?.model ? undefined : offered.defaults)), ...levels.map((level) => h('option', { value: level }, effortLabel(level) || level)));
+    const levels = effortChoices(engine!, models.found.models, model.value, models.found.defaults);
+    effort.replaceChildren(h('option', { value: '' }, defaultReasoningLabel(models.found.models, model.value, engine === 'claude' && model.value && model.value !== models.found.defaults?.model ? undefined : models.found.defaults)), ...levels.map((level) => h('option', { value: level }, effortLabel(level) || level)));
     effort.value = levels.includes(wanted) ? wanted : '';
   };
+  const models = new StartModels(() => {
+    const { found } = models; const last = picked[modelsKey()] ?? lastModels()[modelsKey()]; modelField.hidden = !found.models.length;
+    model.replaceChildren(h('option', { value: '' }, `Default${found.defaults?.model ? ` (${modelLabel(found.defaults.model)})` : ''}`), ...found.models.map((item) => h('option', { value: item.id }, item.name)));
+    model.value = found.models.some((item) => item.id === last?.model) ? last!.model! : ''; fillEfforts(last?.effort ?? '');
+  });
   const listModels = () => {
-    const kind = chosenKind(); const turn = ++asked; const key = modelsKey(); modelField.hidden = true; fillEfforts(); if (!kind || !me?.starts) return;
-    const directory = chosenFolder(places, folder.value);
-    listing = startModels({ engine: kind.engine as RemoteStart['engine'], ...(kind.agent ? { agent: kind.agent } : {}), ...(directory ? { directory } : {}) }).catch((): RemoteStartModels => ({ models: [] })).then((found) => {
-      if (turn !== asked) return; offered = found; modelField.hidden = !found.models.length; const last = picked[key] ?? lastModels()[key];
-      model.replaceChildren(h('option', { value: '' }, `Default${found.defaults?.model ? ` (${modelLabel(found.defaults.model)})` : ''}`), ...found.models.map((item) => h('option', { value: item.id }, item.name)));
-      model.value = found.models.some((item) => item.id === last?.model) ? last!.model! : ''; fillEfforts(last?.effort ?? '');
-    });
+    const kind = chosenKind(); const directory = chosenFolder(places, folder.value);
+    models.ask(activeTarget().id ?? '', kind && me?.starts ? () => startModels({ engine: kind.engine as RemoteStart['engine'], ...(kind.agent ? { agent: kind.agent } : {}), ...(directory ? { directory } : {}) }) : null);
   };
   /** In the project's folder or a copy of its own (a worktree): offered for a project in a Git repository, by a Trace that makes one. */
   const place = h('select', { aria: { label: 'Where it works' } }, h('option', { value: 'here' }, 'Project folder'), h('option', { value: 'copy' }, 'Its own copy')); if (localStorage.getItem(LAST_PLACE) === 'copy') place.value = 'copy';
   const placeField = h('label', { className: 'field', hidden: true }, 'Where it works', place);
   const placeHelp = h('p', { className: 'dim', hidden: true }, 'A copy (a Git worktree) never touches the files another channel is changing. It starts from the last commit, without changes not committed yet, and can take a few minutes to make.');
   const showPlace = () => { placeField.hidden = !places.find((item) => item.directory === folder.value)?.copy; placeHelp.hidden = placeField.hidden || place.value !== 'copy'; };
+  /** The computer's projects, then the models for the one chosen. */
+  const listProjects = () => models.after(projects().then((listed) => { places = listed; folder.replaceChildren(...folderOptions(listed).map((item) => h('option', { value: item.value }, item.label))); folder.value = listed.find((item) => item.open)?.directory ?? listed[0]?.directory ?? ''; folderField.hidden = listed.length < 2; showPlace(); listModels(); }));
   /** The folder the channel works in, its copy (OwnCopies) made first when that was chosen; `making` hears that it will take a while. */
   const where = async (target: Target, making: () => void, channel?: string): Promise<{ directory?: string; note?: string; copy?: AskedCopy }> => {
     const directory = chosenFolder(places, folder.value); if (placeHelp.hidden) return { directory };
@@ -581,9 +583,10 @@ function addSheet() {
     // The computer the phone is on now: it may go over to another while a copy is made there.
     const target = activeTarget(); let copy: AskedCopy | undefined;
     try {
-      // Pressed before the models arrived: the ones chosen last time still count.
-      for (let seen: unknown; seen !== listing;) { seen = listing; await listing; }
-      const wanted = modelField.hidden ? {} : { ...(model.value ? { model: model.value } : {}), ...(effort.value ? { effort: effort.value } : {}) }; const key = `${target.id ?? ''}|${agent.value}`; const listed = !modelField.hidden;
+      // Pressed before the models arrived, it waits: the ones chosen last time still count. Gone over to another computer
+      // by itself while the sheet was open, the phone asks again: the project and model are not that one's.
+      if (!await models.isOf(target.id ?? '')) { listProjects(); await models.settled(); throw Object.assign(new Error(`This phone is on ${target.name ?? homeName() ?? 'another computer'} now. Check the project and the model, then press Start again.`), { status: 409 }); }
+      const wanted = modelField.hidden ? {} : { ...(model.value ? { model: model.value } : {}), ...(effort.value ? { effort: effort.value } : {}) }; const key = modelsKey(); const listed = !modelField.hidden;
       const made = await where(target, () => { go.textContent = 'Making its copy…'; }, id); const { directory, note } = made; copy = made.copy; if (copy) copy.channel = id; go.textContent = 'Starting…';
       // The agent is told of a setup that did not finish, unless the request leaves no room for it.
       const told = note ? joinMessages(words, note) : words;
@@ -616,7 +619,7 @@ function addSheet() {
   const body = h('div', { className: 'add-body' }, ...(starts ? [work, h('details', { className: 'add-empty' }, h('summary', {}, 'Add an empty channel instead'), ...empty)] : [folderField, ...empty]));
   const sheet = h('div', { className: 'copy-sheet add-sheet', aria: { role: 'dialog', modal: 'true', label: 'New channel' } }, h('div', { className: 'copy-bar' }, h('strong', {}, starts ? 'Start work' : 'New channel'), h('button', { className: 'icon small', type: 'button', onclick: () => close() }, 'Close')), body);
   close = openSheet(sheet, () => dictation.current?.());
-  listing = projects().then((listed) => { places = listed; folder.replaceChildren(...folderOptions(listed).map((item) => h('option', { value: item.value }, item.label))); folder.value = listed.find((item) => item.open)?.directory ?? listed[0]?.directory ?? ''; folderField.hidden = listed.length < 2; showPlace(); listModels(); });
+  listProjects();
 }
 /** The + itself, at the thumb. */
 function addButton() { return h('div', { id: 'add-wrap', className: 'add-wrap', hidden: !me?.canRun }, h('button', { id: 'add-channel', className: 'fab', type: 'button', aria: { label: 'New channel', haspopup: 'dialog' }, onclick: () => addSheet() }, '+')); }

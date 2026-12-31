@@ -371,7 +371,7 @@ else if (args.startsWith('serve --bg --https=443')) {
     // The model and effort it starts with, before there is a chat: what each agent lists on the computer, and none kept from another agent.
     const model = adding.getByLabel('Model', { exact: true }); const effort = adding.getByLabel('Reasoning effort', { exact: true });
     // Gemini CLI counts as not installed in these tests, so it lists none and neither is asked.
-    const who = adding.getByLabel('Agent', { exact: true }); await who.selectOption({ label: 'Gemini' }); await model.waitFor({ state: 'hidden' }); assert.equal(await effort.isVisible(), false);
+    const who = adding.getByLabel('Agent', { exact: true }); const asked = phone.waitForResponse((response) => response.url().includes('/api/start-models?engine=gemini')); await who.selectOption({ label: 'Gemini' }); assert.deepEqual((await (await asked).json()).models, []); await phone.waitForTimeout(100); await model.waitFor({ state: 'hidden' }); assert.equal(await effort.isVisible(), false);
     for (const name of ['Codex', 'Claude Code']) { await who.selectOption({ label: name }); await phone.waitForFunction(() => { const list = document.querySelector('.start-work select[aria-label="Model"]'); return list && !list.closest('label').hidden && list.options.length > 1; }); assert.match((await model.locator('option').allTextContents())[0], /^Default/); assert.equal(await model.inputValue(), ''); assert.equal(await effort.isVisible(), true, `${name}: effort`); }
     const wanted = await model.locator('option').nth(1).getAttribute('value'); await model.selectOption(wanted); await effort.selectOption('high'); await shot('models');
     await request.fill('started from the phone'); await phone.keyboard.press('Escape'); await adding.waitFor({ state: 'detached' });
@@ -408,6 +408,15 @@ else if (args.startsWith('serve --bg --https=443')) {
       assert.deepEqual([again.model, again.effort], [wanted, 'high'], 'it runs with the model and effort chosen before it started'); assert.deepEqual(await phone.evaluate(() => Object.values(JSON.parse(localStorage.getItem('trace-remote-models')))), [{ model: wanted, effort: 'high' }], 'and the phone offers them the next time');
       assert.equal(again.status, 200); assert.equal(again.after, again.before, 'the same request again starts nothing twice'); assert.equal(again.closed, 200); }
     await phone.getByRole('button', { name: 'Back to channels' }).click(); await phone.locator('#channel-list button').filter({ hasText: 'started from the phone' }).waitFor({ state: 'detached' });
+    // The next time it offers them again. Start pressed before the list is there still sends them, and with a Trace that has no such list (404) neither is sent (both stood in for; nothing starts).
+    { await phone.locator('#add-channel').click(); await request.waitFor(); await model.waitFor(); assert.deepEqual([await model.inputValue(), await effort.inputValue()], [wanted, 'high'], 'the last ones are offered'); await phone.keyboard.press('Escape'); await adding.waitFor({ state: 'detached' });
+      const listing = (url) => url.pathname === '/api/start-models'; const starting = (url) => url.pathname === '/api/channel-start';
+      for (const old of [false, true]) {
+        let sent; let give; const held = new Promise((resolve) => { give = resolve; }); await phone.route(starting, (route) => { sent = route.request().postDataJSON(); return route.fulfill({ status: 409, json: { error: 'Stood in for.' } }); });
+        await phone.route(listing, async (route) => { await held; return old ? route.fulfill({ status: 404, json: { error: 'Not found.' } }) : route.continue(); });
+        await phone.locator('#add-channel').click(); await request.fill('pressed early'); await adding.getByRole('button', { name: 'Start', exact: true }).click(); await phone.waitForTimeout(300); assert.equal(sent, undefined, 'it waits for the list'); give(); await phone.locator('#start-error').filter({ hasText: 'Stood in for.' }).waitFor();
+        assert.deepEqual([sent.model, sent.effort], old ? [undefined, undefined] : [wanted, 'high']); assert.equal(await model.isVisible(), !old); await request.fill(''); await phone.keyboard.press('Escape'); await adding.waitFor({ state: 'detached' }); await phone.unroute(starting); await phone.unroute(listing);
+      } }
     // In a copy of its own: refused in words while the project has no commit, then made on the computer, and the channel works there. Pressed again after the refusal, it makes one copy, not two.
     { const trees = path.join(root, 'storage', 'worktrees'); const made = async () => (await fs.readdir(trees).catch(() => [])).filter((name) => /^[0-9a-f-]{36}$/.test(name));
       await phone.locator('#add-channel').click(); await request.waitFor(); const place = adding.getByLabel('Where it works'); assert.equal(await place.inputValue(), 'here', 'the project folder until a copy is chosen');

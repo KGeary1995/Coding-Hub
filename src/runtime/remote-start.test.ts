@@ -68,6 +68,8 @@ describe('work started from a phone in one step', () => {
     host.startSession.mockImplementation(async (id: string) => { run(id, { status: 'running' }); return true; });
     await remoteStart({ sessionId: 'c', engine: 'custom', agent: 'args', text: TEXT }); expect(host.startSession).toHaveBeenLastCalledWith('c', { firstRequest: TEXT }); expect(order.sendWhenReady).toHaveBeenCalledOnce(); expect(send.sendToChannel).toHaveBeenCalledOnce();
     expect(await remoteStart({ sessionId: 'd', engine: 'custom', agent: 'gone', text: TEXT })).toBe('That agent is not turned on on this computer.');
+    let started: unknown; host.startSession.mockImplementation(async (id: string) => { started = sessions().find((item) => item.id === id)!.config; run(id, { status: 'running', runId: 'run-1' }); return false; });
+    await remoteStart({ sessionId: 'e', engine: 'custom', agent: 'chatty', text: TEXT, model: 'small' }); expect(started).toMatchObject({ engine: 'custom', agentId: 'chatty', model: 'small' });
   });
   it('waits for the saved workspace, and for a place', async () => {
     useWorkspaceStore.setState({ sessions: Array.from({ length: MAX_CHANNELS }, () => createSession('claude')) }); expect(await remoteStart({ sessionId: ID, engine: 'claude', text: TEXT })).toContain(`already has ${MAX_CHANNELS} channels`);

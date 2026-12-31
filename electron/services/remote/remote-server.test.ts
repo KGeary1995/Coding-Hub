@@ -1256,6 +1256,13 @@ describe('phone permissions and chat channels', () => {
     for (const bad of [{ model: '' }, { model: '--dangerous' }, { effort: 'High; rm' }, { effort: null }]) expect((await post(server, token, '/api/channel-start', { ...work, ...bad })).status, JSON.stringify(bad)).toBe(400); expect(started).toHaveLength(1);
   });
 
+  it('lists the models of an added agent that is on, and starts it with one', async () => {
+    const asked: unknown[] = []; const started: unknown[] = []; const list = { models: [{ id: 'small', name: 'small' }] };
+    const { server } = await chatRemote({ agents: () => [{ id: 'fake-acp', name: 'Fake', chat: true }] as never, start: async (request) => { started.push(request); }, startModels: async (request) => { asked.push(request); return list; } });
+    const token = await paired(server); server.setCanRun(server.status().devices[0].id, true); expect(await get(server, token, '/api/start-models?engine=custom&agent=fake-acp')).toMatchObject({ status: 200, body: list }); expect(asked).toEqual([{ engine: 'custom', agent: 'fake-acp' }]);
+    const id = '44444444-4444-4444-8444-444444444444'; expect((await post(server, token, '/api/channel-start', { id, engine: 'custom', agent: 'fake-acp', text: 'Fix it', model: 'small' })).status).toBe(200); expect(started).toEqual([{ sessionId: id, engine: 'custom', agent: 'fake-acp', text: 'Fix it', model: 'small' }]);
+  });
+
   it('makes a channel its own copy of a listed project for a phone that may start agents, and says 202 while it works', async () => {
     const id = '44444444-4444-4444-8444-444444444444'; const asked: unknown[] = []; let answer: { directory: string; note?: string } | null = null;
     const { server } = await chatRemote({ projects: () => [{ directory: '/repos/app', name: 'app', open: true }, { directory: '/repos/plain', name: 'plain', open: false }], copy: async (device, request, directory) => { asked.push([device, request, directory]); if (directory === '/repos/plain') throw new HubError('WORKTREE_GIT_FAILED', 'Git found no repository.'); return answer; } });

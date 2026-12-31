@@ -1340,8 +1340,8 @@ async function listModels(config: { engine: ChannelEngine; model?: string; accou
 /** What a new chat for an agent can start with, asked before there is one: on the account a new channel here takes. An agent whose definition takes no model lists none. */
 async function startModels({ engine, agent, directory }: Pick<RemoteStart, 'engine' | 'agent' | 'directory'>): Promise<RemoteStartModels> {
   const off = engineOffRefusal(engineUse(), engine); if (off) throw new HubError('ENGINE_OFF', off);
-  if (engine === 'custom' && !customAgents?.settings(agent ?? '', Boolean(customAgents.look(agent ?? '')?.chat))?.models) return { models: [] };
-  return listModels({ engine, ...(agent ? { agentId: agent } : {}) }, directory ?? storage?.load()?.rootDirectory ?? null);
+  if (engine === 'custom') return { models: modelChoices({ engine, ids: customAgents?.startChoices(agent ?? '') ?? [] }) };
+  return listModels({ engine }, directory ?? storage?.load()?.rootDirectory ?? null);
 }
 /** Read the saved channel and the models its CLI lists, keeping a saved model even if it is no longer offered. */
 async function channelSettings(sessionId: string): Promise<RemoteChannelSettings | null> {

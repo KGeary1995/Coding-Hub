@@ -10,7 +10,7 @@ import { CLOUD_DEFAULT, useCloudChoice, useCloudStore } from '../state/cloud-sto
 import { openChannel, openCloud, showGrid, showNew, stageNow, useSidebar } from '../state/sidebar';
 import { createSession, useWorkspaceStore } from '../state/workspace-store';
 import { addCloud, applyCloud, changeCloud, checkCloud, continueHere, follow, FOLLOW, removeCloud, sendCloud, startInCloud } from './cloud-sessions';
-import { DEFAULT_CHOICE, useNewChannel } from './new-channel';
+import { DEFAULT_CHOICE, useNewChannel, modelKey } from './new-channel';
 
 const one = (change: Partial<CloudSession> = {}): CloudSession => ({ id: 'c1', engine: 'claude', remote: 'session_0123456789', url: 'https://claude.ai/code/session_0123456789', directory: '/alpha', title: 'Failing tests', createdAt: '2026-12-28T00:00:00Z', state: 'done', checkedAt: null, unread: false, items: [], ...change });
 const answers = (...cloud: CloudSession[]) => ({ ok: true, value: { cloud, id: cloud[0]?.id } }); const requests = () => bench.workbenchAsk.mock.calls.map(([request]) => request as Record<string, unknown>);
@@ -39,6 +39,10 @@ describe('starting in the cloud', () => {
     useNewChannel.setState({ choice: { ...DEFAULT_CHOICE, engine: 'gemini' } }); useCloudChoice.setState({ level: 'auto', models: { gemini: { model: 'gemini-4-neon-high' } } });
     expect(await startInCloud('/alpha')).toBe(true); const [session] = useWorkspaceStore.getState().sessions;
     expect(host.startSession).toHaveBeenCalledWith(session.id, { cloud: { engine: 'gemini', model: 'gemini-4-neon-high', level: 'edits', prompt: 'Look at the tests' } }); expect('chat' in session.config && session.config.chat).toBeFalsy(); expect(stageNow()).toEqual({ kind: 'channel', id: session.id });
+  });
+  it('gives a Gemini session on its default no model chosen for a chat on this computer', async () => {
+    useNewChannel.setState({ choice: { ...DEFAULT_CHOICE, engine: 'gemini', models: { [modelKey({ engine: 'gemini' })]: { model: 'chosen-here' } } } }); useCloudChoice.setState({ models: {} }); expect(await startInCloud('/alpha')).toBe(true);
+    expect(useWorkspaceStore.getState().sessions[0].config).toMatchObject({ engine: 'gemini', model: '' }); expect(host.startSession.mock.calls[0][1].cloud).not.toHaveProperty('model');
   });
   it('keeps the message and says why when it does not start', async () => {
     bench.workbenchAsk.mockResolvedValue({ ok: false, error: { code: 'CLOUD_TRUST', message: 'Answer it there.' } }); expect(await startInCloud('/alpha')).toBe(false); expect(useNewChannel.getState()).toMatchObject({ text: 'Look at the tests', error: 'Answer it there.', step: '', cloud: true });

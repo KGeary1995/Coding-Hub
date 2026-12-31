@@ -21,6 +21,8 @@ const pick = (name: string) => page.querySelector<HTMLSelectElement>(`select[ari
 const set = async (field: HTMLSelectElement | HTMLInputElement, value: string) => { await act(async () => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value')!.set!.call(field, value); field.dispatchEvent(new Event(field.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); }); };
 const press = async (name: string) => { await act(async () => { [...page.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent!.trim() === name)!.click(); }); }; const startable = () => ![...page.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent!.trim() === 'Start')!.disabled;
 const show = async (engine: 'claude' | 'codex' | 'gemini' | 'custom', cloud = true) => { useNewChannel.setState({ text: 'Fix it', images: [], step: '', error: '', cloud, choice: { ...DEFAULT_CHOICE, engine } }); await act(async () => { root.render(<NewChannel />); }); };
+const button = () => page.querySelector<HTMLButtonElement>('.chat-model')!; const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+const chooseModel = async (label: string) => { await act(async () => { button().click(); }); await act(async () => { items().find((item) => item.textContent!.startsWith(label))!.click(); }); };
 beforeEach(() => {
   did.length = 0; page = document.createElement('div'); document.body.append(page); root = createRoot(page); useCloudChoice.setState(CLOUD_DEFAULT);
   useWorkspaceStore.setState({ persistenceReady: true, rootDirectory: '/alpha', sessions: [], tiles: [], focusedSessionId: null, activeView: 'workspace' }); useSidebar.setState({ grid: false, finished: [], elsewhere: null, project: null, kind: 'chat', cloud: null });
@@ -33,6 +35,10 @@ describe('starting in the cloud from the start screen', () => {
     await set(pick('Where it works'), 'cloud'); expect(words('What it may do')).toEqual(['Plan only', 'Allow edits', 'Auto']); expect(page.querySelector('.chat-model')).toBeTruthy(); expect(page.textContent).toContain('It works on a copy from GitHub');
     await set(pick('What it may do'), 'auto'); expect(useCloudChoice.getState().level).toBe('auto'); expect(useNewChannel.getState().choice.level).toBe('edits'); await press('Start'); expect(did).toEqual([['cloud', '/alpha']]);
   });
+  it.each(['claude', 'gemini'] as const)('takes a model for a %s session, and its default again, apart from the one for this computer', async (engine) => {
+    await show(engine); await chooseModel('Model One'); expect(useCloudChoice.getState().models[engine]?.model).toBe('one'); if (engine === 'claude') { await chooseModel('High'); expect(useCloudChoice.getState().models.claude).toMatchObject({ model: 'one', effort: 'high' }); }
+    await chooseModel('Default model'); expect(useCloudChoice.getState().models[engine]?.model).toBeUndefined(); expect(useCloudChoice.getState().models[engine]?.effort).toBeUndefined(); expect(useNewChannel.getState().choice.models).toBeUndefined();
+  });
   it('goes back to this computer with the choice it had', async () => { await show('claude'); await set(pick('Where it works'), 'copy'); expect(useNewChannel.getState()).toMatchObject({ cloud: false, choice: { copy: true } }); await press('Start'); expect(did).toEqual([['here', '/alpha']]); });
   it('asks Codex’s environment and nothing Codex does not take', async () => {
     await show('codex'); expect(pick('What it may do')).toBeNull(); expect(page.querySelector('.chat-model')).toBeNull(); expect(startable()).toBe(false);
@@ -44,19 +50,18 @@ describe('starting in the cloud from the start screen', () => {
 });
 
 describe('the model and effort of a chat before it starts', () => {
-  const button = () => page.querySelector<HTMLButtonElement>('.chat-model')!; const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]; const checked = () => items().filter((item) => item.getAttribute('aria-checked') === 'true').map((item) => item.textContent);
-  const choose = async (label: string) => { await act(async () => { button().click(); }); await act(async () => { items().find((item) => item.textContent!.startsWith(label))!.click(); }); };
+  const checked = () => items().filter((item) => item.getAttribute('aria-checked') === 'true').map((item) => item.textContent);
   it.each(['claude', 'codex', 'gemini'] as const)('is chosen on the start screen for %s, kept for it alone, and can go back to its default', async (engine) => {
-    await show(engine, false); expect(button().textContent).toContain('Default model'); await choose('Model One'); expect(useNewChannel.getState().choice.models).toMatchObject({ [modelKey({ engine })]: { model: 'one' } }); expect(button().getAttribute('aria-label')).toMatch(/^Model: /); expect(button().textContent).not.toContain('Default model');
-    if (engine !== 'gemini') { await choose('High'); expect(useNewChannel.getState().choice.models).toEqual({ [modelKey({ engine })]: { model: 'one', effort: 'high' } }); }
+    await show(engine, false); expect(button().textContent).toContain('Default model'); await chooseModel('Model One'); expect(useNewChannel.getState().choice.models).toMatchObject({ [modelKey({ engine })]: { model: 'one' } }); expect(button().getAttribute('aria-label')).toMatch(/^Model: /); expect(button().textContent).not.toContain('Default model');
+    if (engine !== 'gemini') { await chooseModel('High'); expect(useNewChannel.getState().choice.models).toEqual({ [modelKey({ engine })]: { model: 'one', effort: 'high' } }); }
     await act(async () => { useNewChannel.setState({ choice: { ...useNewChannel.getState().choice, engine: engine === 'claude' ? 'codex' : 'claude' } }); }); expect(button().textContent).toContain('Default model');
-    await act(async () => { useNewChannel.setState({ choice: { ...useNewChannel.getState().choice, engine } }); }); await choose('Default model'); expect(useNewChannel.getState().choice.models).toEqual({}); await act(async () => { button().click(); }); expect(checked()[0]).toContain('Default model');
+    await act(async () => { useNewChannel.setState({ choice: { ...useNewChannel.getState().choice, engine } }); }); await chooseModel('Default model'); expect(useNewChannel.getState().choice.models).toEqual({}); await act(async () => { button().click(); }); expect(checked()[0]).toContain('Default model');
   });
   it.each(['claude', 'codex', 'gemini'] as const)('lets a model chosen for %s go though its models cannot be listed now', async (engine) => {
-    await show(engine, false); await choose('Model One'); unlisted.now = true; try { await choose('Default model'); await act(async () => { button().click(); }); expect(document.body.textContent).toContain('The models could not be listed'); } finally { unlisted.now = false; } expect(useNewChannel.getState().choice.models).toEqual({});
+    await show(engine, false); await chooseModel('Model One'); unlisted.now = true; try { await chooseModel('Default model'); await act(async () => { button().click(); }); expect(document.body.textContent).toContain('The models could not be listed'); } finally { unlisted.now = false; } expect(useNewChannel.getState().choice.models).toEqual({});
   });
   it.each(['claude', 'codex', 'gemini'] as const)('asks another computer for the models of %s there, and keeps that choice apart from the one here', async (engine) => {
-    useLinkedStore.setState({ computers: [{ id: 'mini', name: 'Mini', url: null, linked: true, connected: true, error: null, channels: [] }] as never }); useSidebar.setState({ elsewhere: 'mini' }); await show(engine, false); await choose('Model One');
+    useLinkedStore.setState({ computers: [{ id: 'mini', name: 'Mini', url: null, linked: true, connected: true, error: null, channels: [] }] as never }); useSidebar.setState({ elsewhere: 'mini' }); await show(engine, false); await chooseModel('Model One');
     expect(useNewChannel.getState().choice.models).toEqual({ [modelKey({ engine }, 'mini')]: { model: 'one' } }); expect(listed.at(-1)![3]).toMatchObject({ id: expect.stringMatching(/^mini\|/), read: expect.any(Function) }); useLinkedStore.setState({ computers: [] });
   });
 });

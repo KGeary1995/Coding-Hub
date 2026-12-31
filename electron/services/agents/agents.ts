@@ -278,6 +278,8 @@ export class CustomAgents implements SyncedAgents {
   look(id: string): AgentLook | null { try { const definition = this.read(id)?.definition; return definition ? agentLook(definition) : null; } catch { return null; } }
   /** The models a saved agent's definition lists (`models.choices`), and those its program listed when last asked. */
   choices(id: string): string[] { try { return [...new Set([...this.read(id)?.definition?.models?.choices ?? [], ...this.listed.get(id) ?? []])]; } catch { return []; } }
+  /** The models a new channel for it can start with, a chat where it has one: none when its definition takes no model there. */
+  startChoices(id: string): string[] { return this.settings(id, Boolean(this.look(id)?.chat)).models ? this.choices(id) : []; }
   /** What a phone's channel settings may offer for this agent: whether it takes a model and maps permission levels. */
   /** What a channel's settings offer: a chat (over ACP) always has the levels, and a model when the definition lists models; a terminal only what its arguments take. */
   settings(id: string, chat = false): { models: boolean; permissions: boolean } { try { const definition = this.read(id)?.definition; return { models: Boolean(chat ? definition?.models && definition.acp : definition && terminalModelArg(definition)), permissions: chat ? Boolean(definition?.acp) : Boolean(definition?.permissions) }; } catch { return { models: false, permissions: false }; } }
