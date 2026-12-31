@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatEvent, ChatImage } from '../../../../shared/chat';
-import { sleepFor } from '../../../../shared/asleep.fixture';
+import { sleepFor, sleptBetween } from '../../../../shared/asleep.fixture';
 import { DISCORD_TURNS_PER_DAY, type DiscordLevel } from '../../../../shared/bot-discord';
 import { HubError } from '../../cli/engine-adapter';
 import { FakeDiscord } from './discord.fixture';
@@ -34,12 +34,12 @@ let approvalWait = 60_000;
 /** How long a turn waits once its chat failed before taking the message. */
 let failedWait = 60_000;
 /** How long the computer slept, as Trace would say; how often a turn was tried. */
-let slept = 0; let tries = 0;
+let slept: (since: number) => number = () => 0; let tries = 0;
 function talkHost(): TalkHost {
   // This test's own list: a notice that comes once its test is over (it follows Discord's answer) is not the next test's.
   const told = notes;
   return {
-    slept: () => slept,
+    slept: (since) => slept(since),
     turn: async (botId, text, images, level, marker) => { tries++; if (hold) await hold; if (answer === 'sent') { turns.push({ botId, text, images, level, marker }); during?.(text); } return answer; },
     run: async (botId, routine) => { if (routine === 'Broken') throw new HubError('ROUTINE_BUSY', 'This routine’s last run is still going.'); if (routine === 'Leaky') throw new Error('ENOENT C:\Users\kim\secret.txt'); did.push(`run ${routine}`); },
     pause: (botId, paused) => { did.push(`${paused ? 'pause' : 'resume'} ${botId}`); return pausedView; }, resumeAll: () => { did.push('resume all'); }, stop: (by) => { did.push(`stop by ${by}`); }, interrupt: (sessionId) => { did.push(`interrupt ${sessionId}`); }, paused: () => pausedState,
@@ -55,7 +55,7 @@ beforeEach(async () => {
   // Both in one team, so each channel is named after its bot alone (docs/bots.md, section 24).
   bots = [{ id: OPS, name: 'Ops', team: HUB, discord: {}, engine: 'claude', permissions: 'full', chatSessionId: OPS_CHAT, routines: ['Morning check', 'Broken', 'Leaky'], minutesPerRun: 30 },
     { id: CODEX, name: 'Coder', team: HUB, discord: {}, engine: 'codex', permissions: 'edits', chatSessionId: '55555555-5555-4555-8555-555555555555', routines: [], minutesPerRun: 30 }];
-  slept = 0; tries = 0; pausedView = undefined; turns = []; answer = 'sent'; answers = []; approvalWait = 60_000; failedWait = 60_000; did = []; notes = []; routineIn = false; downloads = []; pausedState = null; hold = null; during = null; now = new Date('2026-12-09T10:00:00');
+  slept = () => 0; tries = 0; pausedView = undefined; turns = []; answer = 'sent'; answers = []; approvalWait = 60_000; failedWait = 60_000; did = []; notes = []; routineIn = false; downloads = []; pausedState = null; hold = null; during = null; now = new Date('2026-12-09T10:00:00');
   fake.members.set(PERSON.id, { username: PERSON.username, global_name: PERSON.global_name });
   service = make();
 });
@@ -100,10 +100,10 @@ describe('Discord: owners’ messages become turns in the bot’s chat', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
     try {
       // Still waiting after a sleep, tried again and still busy: sent once the bot is free.
-      answer = 'busy'; fake.say(PERSON, 'when you can', ops, GUILD); await again(); slept = 40 * 60_000; sleepFor(slept); await again(); expect(gaveUp()).toBe(false);
+      answer = 'busy'; fake.say(PERSON, 'when you can', ops, GUILD); await again(); const asleep = Date.now(); sleepFor(40 * 60_000); slept = sleptBetween(asleep, asleep + 40 * 60_000); await again(); expect(gaveUp()).toBe(false);
       answer = 'sent'; await vi.waitFor(() => expect(turns).toHaveLength(1), { timeout: 5000 }); reply('Done.'); await vi.waitFor(() => expect(last(ops)?.content).toBe('Done.'), { timeout: 5000 });
-      // As long, awake.
-      slept = 0; answer = 'busy'; fake.say(PERSON, 'and this', ops, GUILD); await again(); sleepFor(31 * 60_000); await vi.waitFor(() => expect(gaveUp()).toBe(true), { timeout: 5000 }); expect(turns).toHaveLength(1);
+      // As long, awake: a long sleep before the message changes nothing.
+      slept = sleptBetween(Date.now() - 600 * 60_000, Date.now()); answer = 'busy'; fake.say(PERSON, 'and this', ops, GUILD); await again(); sleepFor(31 * 60_000); await vi.waitFor(() => expect(gaveUp()).toBe(true), { timeout: 5000 }); expect(turns).toHaveLength(1);
     } finally { vi.useRealTimers(); }
   });
 

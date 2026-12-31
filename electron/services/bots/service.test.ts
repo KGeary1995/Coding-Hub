@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BotData, BotInput, BotRun, RoutineInput } from '../../../shared/bots';
-import { sleepFor } from '../../../shared/asleep.fixture';
+import { sleepFor, sleptBetween } from '../../../shared/asleep.fixture';
 import type { EngineInfo } from '../../../shared/ipc';
 import type { FiredRun, RunnerRoutine } from '../runner/routines';
 import { BotService, RUNNER_LOST_NOTE, type BotChatRequest, type BotHost } from './service';
@@ -177,6 +177,19 @@ describe('BotService', () => {
     const { service, host, clock, held } = setup('2026-12-07T13:00:20Z'); host.slept = () => 50 * 60_000; const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0]; const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ trigger: { kind: 'schedule', cron: '0 1 * * *', timezone: 'UTC' } }) }) as BotData).bots[0].routines[0];
     held('held'); await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); clock.now = new Date('2026-12-07T14:19:20Z'); await service.tick(); expect(service.data().bots[0].state).toBe('held');
     clock.now = new Date('2026-12-07T14:21:20Z'); await service.tick(); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'held', note: expect.stringMatching(/^Not sent: for 30 minutes/) });
+  });
+
+  it('counts no sleep from before a hold or a run of the runner’s began', async () => {
+    const at = (time: string) => Date.parse(`2026-12-07T${time}Z`); const made = async (env: ReturnType<typeof setup>) => { const bot = (await env.service.execute({ action: 'bot-save', bot: botInput({ budgets: { runsPerDay: 24, minutesPerRun: 10 } }) }) as BotData).bots[0]; return { bot, routine: (await env.service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ trigger: { kind: 'schedule', cron: '0 1 * * *', timezone: 'UTC' } }) }) as BotData).bots[0].routines[0] }; };
+    const hold = setup('2026-12-07T13:00:20Z'); hold.host.slept = sleptBetween(at('02:00:00'), at('13:00:00')); const one = await made(hold); hold.held('held'); await hold.service.execute({ action: 'bot-run-now', botId: one.bot.id, routineId: one.routine.id });
+    hold.clock.now = new Date('2026-12-07T13:31:20Z'); await hold.service.tick(); expect(hold.service.store.runs(one.bot.id).at(-1)?.result).toBe('held');
+    for (const lost of [true, false]) {
+      const env = setup('2026-12-07T13:00:20Z'); env.host.slept = sleptBetween(at('02:00:00'), at('13:00:00')); const { bot, routine } = await made(env); env.runnerOn(); const id = randomUUID();
+      env.clock.now = new Date('2026-12-07T14:05:00Z'); env.runner.fired.push({ id, routineId: routine.id, botId: bot.id, at: '2026-12-07T14:00:00.000Z', checkedAt: '2026-12-07T14:00:00.000Z', startedAt: '2026-12-07T14:00:00.000Z' }); await env.service.tick();
+      await env.service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }).catch(() => {}); expect(env.service.data().bots[0].state).toBe('queued');
+      // Asked and no longer listed: lost, past its minutes. Not asked, as the runner is gone: it holds the next run no longer.
+      if (!lost) env.host.runner = () => null; env.clock.now = new Date('2026-12-07T14:20:00Z'); await env.service.tick(); expect(env.service.store.runs(bot.id).find((run) => run.id === id)?.result).toBe(lost ? 'failed' : 'running'); expect(env.service.data().bots[0].state).toBe('running');
+    }
   });
 
   it('lets a bot’s next run go once the runner, not reached or gone, has not said for 2 minutes that it still runs one', async () => {

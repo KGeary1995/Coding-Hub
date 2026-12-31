@@ -9,6 +9,7 @@ import type { ChannelConfig } from '../../../shared/types';
 import { HubError } from '../cli/engine-adapter';
 import { BOT_CHATS_FILE, BotChats, exitReason, type BotChatsHost } from './chats';
 import { SendAsMe } from './send-as-me';
+import { sleptBetween } from '../../../shared/asleep.fixture';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
@@ -377,6 +378,11 @@ describe('BotChats: starts and stops that take time, and what the review found (
     clock.now += 6 * 60_000; chats.tick(); expect(interrupted).toEqual([vera.chatSessionId]);
     // Nor for one that does not end within a minute of being stopped.
     slept = 60 * 60_000; clock.now += 60 * 60_000 + 30_000; chats.tick(); await flush(); expect(stopped).toEqual([]); slept = 0; chats.tick(); await flush(); expect(stopped).toContain(vera.chatSessionId);
+  });
+
+  it('ends a silent reply, and one that does not stop, on time after a long sleep before it', async () => {
+    const { bots: [scout], chats, clock, host, interrupted, stopped } = setup(1); scout.budgets = { runsPerDay: 24, minutesPerRun: 10 }; host.slept = sleptBetween(clock.now - 600 * 60_000, clock.now);
+    await chats.deliver(request(scout), turn); clock.now += 9 * 60_000; chats.tick(); expect(interrupted).toEqual([]); clock.now += 61_000; chats.tick(); expect(interrupted).toEqual([scout.chatSessionId]); clock.now += 61_000; chats.tick(); await flush(); expect(stopped).toContain(scout.chatSessionId);
   });
 
   it('gives a turn with no sign of work an honest end: stopped, said in the thread, and its place freed; never one waiting for an answer', async () => {

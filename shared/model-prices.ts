@@ -71,7 +71,7 @@ function onDay(rate: PriceRate, day: string, readOn?: string): PriceRate {
   if (readOn && now && readOn < change.until && !sameRate(rate, now)) return before ? rate : now;
   return before ? change.rate : rate;
 }
-/** The built-in list as it stands on a day: what catalog.json holds (scripts/make-catalog.cjs) is the one of the day it was built. */
+/** The built-in list as it stands on a day: what catalog.json holds (scripts/make-catalog.cjs) is `catalogPrices`. */
 export const pricesOn = (day = today()): PriceRate[] => BUILT_IN_PRICES.map((rate) => onDay(rate, day));
 /** What catalog.json holds when built on a day: never the prices of a day before the date it carries, which a copy would take for that date's. */
 export const catalogPrices = (day = today()) => pricesOn(day < PRICES_AS_OF ? PRICES_AS_OF : day);

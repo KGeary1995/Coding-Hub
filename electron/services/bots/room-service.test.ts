@@ -115,6 +115,14 @@ describe('scheduled read-only panels', () => {
     }
   });
 
+  it('names a review that waited by its planned time, and starts none turned off meanwhile', async () => {
+    for (const off of [false, true]) {
+      const env = await scheduled(); commit(env); let awake = false; env.host.settled = () => awake; let calls = 0; env.host.run = () => { calls++; return { done: new Promise(() => {}), stop: () => {} }; };
+      await env.send(command); await env.service.tick(); if (off) await env.send('/daily off'); awake = true; env.clock.now = new Date(2026, 11, 15, 16, 30); await env.service.tick();
+      if (off) { await flush(); expect(calls).toBe(0); continue; } await vi.waitFor(() => expect(calls).toBe(2), { timeout: 4000 }); const said = JSON.stringify((await env.read()).messages); expect(said).toContain('Daily review 09:00 - '); expect(said).not.toContain('Daily review 16:30');
+    }
+  });
+
   it('starts none of a review’s turns once the computer is asleep again, and all of them when it stays awake', async () => {
     const env = await scheduled(); commit(env); let awake = true; env.host.settled = () => awake; const revision = env.host.panelRevision!; let first = true; env.host.panelRevision = async (directory) => { if (first) awake = false; first = false; return await revision(directory); }; let calls = 0; env.host.run = () => { calls++; return { done: new Promise(() => {}), stop: () => {} }; };
     await env.send(command); await env.service.tick(); await flush(); expect(calls).toBe(0); awake = true; await env.service.tick(); await vi.waitFor(() => expect(calls).toBe(2), { timeout: 4000 });
@@ -1073,6 +1081,11 @@ describe('a team lead’s routine is asked of its team (1.85.0)', () => {
       // What the lead hands on from its check too.
       await env.reply(Scout.chatSessionId, 'One more.\nHandoff: Vera: check item two'); await flush(); if (scheduled) { expect(sent()).toEqual([2, 1]); await wake(); } expect(sent(), `scheduled ${scheduled}`).toEqual([2, 2]);
     }
+  });
+  it('takes a scheduled routine’s hand-off that waited up again after a quit as asked for, in a brief wake too', async () => {
+    const env = setup(); const { Scout, Vera } = await env.team(); let awake = true; env.host.settled = () => awake; await env.ask({ action: 'bot-routine-save', botId: Scout.id, routine: routineInput({ name: 'Morning' }) });
+    env.clock.now = new Date('2026-12-16T08:00:20Z'); await env.service.tick(); await flush(); awake = false; await env.reply(Scout.chatSessionId, 'Vera checks it.\nHandoff: Vera: check item one'); await flush(); expect(env.to(Vera.chatSessionId)).toHaveLength(0);
+    const again = new BotService(env.storage, env.host, () => env.clock.now); again.start(); again.stop(); await vi.waitFor(() => expect(env.to(Vera.chatSessionId)).toHaveLength(1), { timeout: 4000 });
   });
   it('leaves a routine in its bot’s own chat when the bot leads no team, the team is paused, or the routine is an event’s', async () => {
     const env = setup(); const { Scout, Vera } = await env.team();
