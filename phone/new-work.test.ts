@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { RemoteProject, RemoteStartModels } from '../shared/remote';
-import { NewWork, offered } from './new-work';
+import { NewWork, offered, offeredEfforts } from './new-work';
 
 const list = (id: string): RemoteStartModels => ({ models: [{ id, name: id }] }); const project = (directory: string): RemoteProject[] => [{ directory, name: directory, open: true }];
 /** An answer given when the test says so. */
@@ -38,5 +38,11 @@ describe('what the phone’s + lists', () => {
     const last = { model: 'gpt-6.2-sol', effort: 'high' }; const kept = { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' };
     expect(offered({ models: [], unlisted: true }, last)).toEqual({ models: [kept], shown: true }); expect(offered({ ...list('known'), unlisted: true }, last)).toEqual({ models: [...list('known').models, kept], shown: true }); expect(offered({ models: [], unlisted: true }, { effort: 'high' })).toEqual({ models: [], shown: true });
     expect(offered({ models: [], unlisted: true })).toEqual({ models: [], shown: false }); expect(offered({ models: [] }, last)).toEqual({ models: [], shown: false }); expect(offered(list('new'), last)).toEqual({ models: list('new').models, shown: true }); expect(offered({ ...list('gpt-6.2-sol'), unlisted: true }, last).models).toHaveLength(1);
+  });
+  it('keeps an effort chosen last that Trace does not know of, with its own model and while no list says which that one has', () => {
+    const last = { model: 'gpt-old', effort: 'max' }; const found: RemoteStartModels = { models: [], unlisted: true }; const { models } = offered(found, last); const levels = ['none', 'low', 'medium', 'high', 'xhigh'];
+    expect(offeredEfforts('codex', found, models, 'gpt-old', [undefined, last])).toEqual([...levels, 'max']); expect(offeredEfforts('codex', found, models, '', [undefined, last])).toEqual(levels); expect(offeredEfforts('codex', found, [], '', [{ model: '', effort: 'minimal' }, last])).toEqual([...levels, 'minimal']);
+    expect(offeredEfforts('codex', found, models, 'gpt-old', [{ model: 'gpt-old', effort: 'high' }, last])).toEqual([...levels, 'max']); expect(offeredEfforts('codex', { models }, models, 'gpt-old', [last])).toEqual(levels);
+    const named = [{ id: 'gpt-old', name: 'Old', efforts: ['low'] }]; expect(offeredEfforts('codex', { models: named, unlisted: true }, named, 'gpt-old', [last])).toEqual(['low']); expect(offeredEfforts('claude', found, [], '', [{ effort: 'max' }])).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
   });
 });

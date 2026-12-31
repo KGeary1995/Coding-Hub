@@ -179,6 +179,7 @@ describe('linked computers', () => {
     const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Studio-PC', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} }); cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
     expect(await mac.startModels(PC, engine)).toEqual(list); expect(await mac.startModels(PC, engine, '/pc/app')).toEqual(list); expect(asked).toEqual([{ engine }, { engine, directory: '/pc/app' }]);
     const answers = (body: unknown, status = 200) => { (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify(body), { status }); };
+    answers({ models: [], unlisted: true }); expect(await mac.startModels(PC, engine)).toEqual({ models: [], unlisted: true });
     answers({ models: 'none' }); await expect(mac.startModels(PC, engine)).rejects.toMatchObject({ code: 'LINK_FAILED' }); answers({ error: 'Not found.' }, 404); await expect(mac.startModels(PC, engine)).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Studio-PC to choose the model before a chat starts there.' });
   });
   it('opens Trace on a computer where it is closed, through its screen service, and says why when it cannot', async () => {

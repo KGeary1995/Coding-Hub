@@ -25,7 +25,7 @@ import { type ModelChoice, defaultReasoningLabel, effortChoices, effortFor, effo
 import { previewLabel } from '../shared/app-preview';
 import { addChannel, changeChannel, channelSettings, projects, startModels, chat, control, meOn, whoAmI, activeTarget, alertReplies, alertsNow, alertsSupported, startWork, makeCopy, aside, openRoundTable, roundTables, undoTurn, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
 import { draftStore } from './drafts';
-import { NewWork, offered } from './new-work';
+import { NewWork, offered, offeredEfforts } from './new-work';
 import { OwnCopies, type AskedCopy } from './copies';
 import { joinMessages } from '../shared/attached-files';
 import { betweenTurns } from '../shared/channel-state';
@@ -540,7 +540,7 @@ function addSheet() {
   const chosenKind = () => agents.find(({ kind }) => agentKey(kind) === agent.value)?.kind; const modelsKey = () => `${lists.on.id ?? ''}|${agent.value}`; let choices: ModelChoice[] = [];
   const fillEfforts = (wanted = effort.value) => {
     const engine = chosenKind()?.engine; const has = !modelField.hidden && (engine === 'claude' || engine === 'codex'); effortField.hidden = !has; if (!has) { effort.replaceChildren(); return; }
-    const levels = effortChoices(engine!, choices, model.value, lists.found.defaults);
+    const levels = offeredEfforts(engine!, lists.found, choices, model.value, [picked[modelsKey()], lastModels()[modelsKey()]]);
     effort.replaceChildren(h('option', { value: '' }, defaultReasoningLabel(choices, model.value, engine === 'claude' && model.value && model.value !== lists.found.defaults?.model ? undefined : lists.found.defaults)), ...levels.map((level) => h('option', { value: level }, effortLabel(level) || level)));
     effort.value = levels.includes(wanted) ? wanted : '';
   };

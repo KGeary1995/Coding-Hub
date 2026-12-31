@@ -1,5 +1,5 @@
 import type { RemoteProject, RemoteStartModels } from '../shared/remote';
-import { modelLabel, type ModelChoice } from '../shared/model-name';
+import { effortChoices, modelLabel, type ModelChoice } from '../shared/model-name';
 
 const NONE: RemoteStartModels = { models: [] };
 /** No answer at all (the computer is asleep, or the network went), unlike a refusal: it may list models all the same. */
@@ -8,6 +8,11 @@ const SILENT: RemoteStartModels = { models: [], unlisted: true };
 export function offered(found: RemoteStartModels, last?: { model?: string; effort?: string }): { models: ModelChoice[]; shown: boolean } {
   const models = found.unlisted && last?.model && !found.models.some((item) => item.id === last.model) ? [...found.models, { id: last.model, name: modelLabel(last.model) }] : found.models;
   return { models, shown: models.length > 0 || Boolean(found.unlisted && last?.effort) };
+}
+/** The efforts offered with `model`. While the agent's own answer is missing (`unlisted`) and nothing says which that model has, the one chosen with it before (`kept`: on this sheet, or at the last start) is offered too: Codex has some (minimal, max) that the levels Trace knows do not name. */
+export function offeredEfforts(engine: string, found: RemoteStartModels, models: readonly ModelChoice[], model: string, kept: readonly ({ model?: string; effort?: string } | undefined)[]): readonly string[] {
+  const levels = effortChoices(engine, models, model, found.defaults); if (!found.unlisted || models.find((item) => item.id === (model || found.defaults?.model))?.efforts) return levels;
+  const own = kept.flatMap((item) => item?.effort && (item.model ?? '') === model ? [item.effort] : []); return [...new Set([...levels, ...own])];
 }
 
 /**

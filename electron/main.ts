@@ -1325,12 +1325,11 @@ function claudeCatalog(input: unknown) {
 }
 
 /** Where agentModels asks each agent here. */
-const modelSources: ModelSources = { claude: (profileId) => claudeCatalog({ action: 'claude-models', profileId }), codex: (directory, profileId) => modelCatalog.execute({ action: 'codex-models', directory, profileId }), gemini: (profileId) => modelCatalog.gemini({ action: 'gemini-models', profileId }), custom: (agentId) => customAgents?.choices(agentId) ?? [] };
+const modelSources: ModelSources = { claude: (profileId) => claudeCatalog({ action: 'claude-models', profileId }), codex: (directory, profileId) => modelCatalog.execute({ action: 'codex-models', directory, profileId }), gemini: (profileId) => modelCatalog.gemini({ action: 'gemini-models', profileId }), custom: (agentId) => ({ ids: customAgents?.choices(agentId) ?? [] }) };
 /** What a new chat for an agent can start with, asked before there is one: on the account a new channel here takes. An agent whose definition takes no model lists none. */
 async function startModels({ engine, agent, directory }: Pick<RemoteStart, 'engine' | 'agent' | 'directory'>): Promise<RemoteStartModels> {
   const off = engineOffRefusal(engineUse(), engine); if (off) throw new HubError('ENGINE_OFF', off);
-  if (engine === 'custom') { const { ids, unlisted } = customAgents?.startChoices(agent ?? '') ?? { ids: [] }; return { models: modelChoices({ engine, ids }), ...(unlisted ? { unlisted } : {}) }; }
-  return agentModels(modelSources, { engine }, directory ?? storage?.load()?.rootDirectory ?? null);
+  return agentModels({ ...modelSources, custom: (id) => customAgents?.startChoices(id) ?? { ids: [] } }, { engine, ...(agent ? { agentId: agent } : {}) }, directory ?? storage?.load()?.rootDirectory ?? null);
 }
 /** Read the saved channel and the models its CLI lists, keeping a saved model even if it is no longer offered. */
 async function channelSettings(sessionId: string): Promise<RemoteChannelSettings | null> {
