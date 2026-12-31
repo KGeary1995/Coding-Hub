@@ -31,7 +31,13 @@ export class SleepWatch {
   constructor(private now: () => number = Date.now) { this.last = now(); }
   start() { if (!this.timer) { this.last = this.now(); this.timer = setInterval(() => this.look(), AWAKE_STEP_MS); this.timer.unref?.(); } return this; }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
-  private look() { const now = this.now(); if (this.timer && now - this.last > AWAKE_STEP_MS + SLEPT_MS) { this.gaps.push({ from: this.last, to: now }); if (this.gaps.length > 500) this.gaps.shift(); } this.last = now; }
+  private look() {
+    const now = this.now();
+    // The clock was set back: no sleep ended later than now, or nothing scheduled would start until the clock is there again.
+    if (now < this.last) for (const gap of this.gaps) { gap.to = Math.min(gap.to, now); gap.from = Math.min(gap.from, gap.to); }
+    if (this.timer && now - this.last > AWAKE_STEP_MS + SLEPT_MS) { this.gaps.push({ from: this.last, to: now }); if (this.gaps.length > 500) this.gaps.shift(); }
+    this.last = now;
+  }
   /** Milliseconds asleep since a time (as Date.now gives it). */
   slept(since: number): number { this.look(); return this.gaps.reduce((sum, gap) => sum + Math.max(0, gap.to - Math.max(gap.from, since)), 0); }
   /** Whether work nobody asked for just now may start: not in the first minute after sleep, which may be a brief wake. */

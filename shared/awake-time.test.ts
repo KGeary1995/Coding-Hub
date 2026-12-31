@@ -29,6 +29,12 @@ describe('time awake', () => {
     idle.refresh(); await vi.advanceTimersByTimeAsync(minutes(1)); expect(ended).toBe(1);
     const stopped = new AwakeTimer(7000, () => { ended++; }); stopped.clear(); stopped.refresh(); await vi.advanceTimersByTimeAsync(minutes(1)); expect(ended).toBe(1); expect(vi.getTimerCount()).toBe(0);
   });
+  it('is awake for good a minute after a clock that ran ahead is set right, and keeps a sleep whose clock is set back a little on waking', async () => {
+    vi.useFakeTimers(); const day = minutes(24 * 60); const watch = new SleepWatch().start(); vi.setSystemTime(Date.now() + day); expect(watch.settled()).toBe(false); vi.setSystemTime(Date.now() - day); const right = Date.now(); expect(watch.settled()).toBe(false);
+    await vi.advanceTimersByTimeAsync(SETTLED_MS); expect(watch.settled()).toBe(true); expect(watch.slept(right)).toBe(0); watch.stop();
+    const next = new SleepWatch().start(); const start = Date.now(); vi.setSystemTime(start + minutes(16)); expect(next.settled()).toBe(false); vi.setSystemTime(Date.now() - 1000); expect(next.settled()).toBe(false); expect(next.slept(start)).toBe(minutes(16) - 1000);
+    await vi.advanceTimersByTimeAsync(SETTLED_MS - 1); expect(next.settled()).toBe(false); await vi.advanceTimersByTimeAsync(1); expect(next.settled()).toBe(true); next.stop();
+  });
   it('says how much of a time since was sleep, and that a brief wake is not yet a wake', async () => {
     vi.useFakeTimers(); const watch = new SleepWatch().start(); const start = Date.now(); expect(watch.settled()).toBe(true); await vi.advanceTimersByTimeAsync(minutes(2)); expect(watch.slept(start)).toBe(0); expect(watch.settled()).toBe(true);
     // Asked before the watch's own next look: it looks first.

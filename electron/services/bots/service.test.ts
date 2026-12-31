@@ -173,6 +173,12 @@ describe('BotService', () => {
     slept = 0; await service.tick(); expect(service.store.runs(bot.id).find((run) => run.id === going.id)).toMatchObject({ result: 'failed', note: RUNNER_LOST_NOTE }); expect(service.data().bots[0].state).toBe('running');
   });
 
+  it('ends a hold after 30 minutes awake, though the computer slept in it', async () => {
+    const { service, host, clock, held } = setup('2026-12-07T13:00:20Z'); host.slept = () => 50 * 60_000; const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0]; const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ trigger: { kind: 'schedule', cron: '0 1 * * *', timezone: 'UTC' } }) }) as BotData).bots[0].routines[0];
+    held('held'); await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); clock.now = new Date('2026-12-07T14:19:20Z'); await service.tick(); expect(service.data().bots[0].state).toBe('held');
+    clock.now = new Date('2026-12-07T14:21:20Z'); await service.tick(); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'held', note: expect.stringMatching(/^Not sent: for 30 minutes/) });
+  });
+
   it('lets a bot’s next run go once the runner, not reached or gone, has not said for 2 minutes that it still runs one', async () => {
     for (const how of ['not reached', 'gone'] as const) {
       const { service, host, clock, runner, runnerOn } = setup('2026-12-07T13:00:20Z'); const bot = (await service.execute({ action: 'bot-save', bot: botInput({ budgets: { runsPerDay: 24, minutesPerRun: 10 } }) }) as BotData).bots[0]; const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() }) as BotData).bots[0].routines[0];
