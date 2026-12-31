@@ -203,8 +203,8 @@ custom agent's routine, a Gemini CLI bot's and every `task` routine open a chann
   in a 2-second wake was "Stopped after 10 minutes" 16 minutes later, having worked for none of them. Sleep is seen as a
   look at the clock, taken every 5 seconds, that comes over 30 seconds late, alike on Windows and macOS. A task
   routine's channel (every Gemini CLI bot's runs) has no minutes to run out, only the same minute's wait. A team
-  objective's own Minutes leave sleep out too, and count its pauses (Limits and recovery); its record keeps how long the
-  computer slept (`slept`), for the next Trace. In the minute after sleep a waiting one is not taken up, while one under
+  objective's own Minutes leave sleep out too (from 1.126.3), and count its pauses (Limits and recovery); its record
+  keeps how long the computer slept (`slept`), for the next Trace. In the minute after sleep a waiting one is not taken up, while one under
   way goes on to its next step.
 - **A quit with runs waiting or going:** a routine's `checkedAt` moves when its run is queued, so the clock would not
   run it again. The queue is kept in the run records (`queued`, with an event's `details`), and when the next Trace's

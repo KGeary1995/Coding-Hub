@@ -59,6 +59,8 @@ const healthy = () => fetch(`http://127.0.0.1:${SERVICE_PORT}/health`).then((res
       await until(() => canvas.evaluate((element) => { const context = element.getContext('2d'); const { width, height } = element; if (width < 100) return false; const data = context.getImageData(0, 0, width, height).data; const colours = new Set(); for (let i = 0; i < data.length; i += 4 * 997) colours.add(data[i] << 16 | data[i + 1] << 8 | data[i + 2]); return colours.size > 20; }).catch(() => false), 'the captured screen on the phone');
     } catch (error) { console.log('phone says:', await phone.locator('main.screen').innerText().catch(() => '(nothing)')); console.log('page errors:', problems.join(' | ') || '(none)'); throw error; }
     // The picture fits the phone's width.
+    // Drawn is not laid out yet: on a busy Windows runner it was measured at no width once (2026-12-31).
+    await until(async () => ((await canvas.boundingBox())?.width ?? 0) > 100, 'the picture to be laid out');
     const box = await canvas.boundingBox(); assert.ok(box && box.width > 100 && box.width <= 390, `the picture fits the phone (${box?.width})`);
     // Typing on the phone's keyboard, and its extra keys, reach the service.
     await phone.locator('.screen-typing').pressSequentially('a');

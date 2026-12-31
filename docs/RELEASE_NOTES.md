@@ -1,5 +1,12 @@
 ## What's new
 
+1.126.3 leaves your computer's sleep out of a team objective's time limit.
+
+- **An objective's Minutes count only while the computer is awake.** An objective with a 60-minute limit could be over in the morning because the computer slept through the night. Time asleep is now left out, also when Trace was restarted in between. Pauses still count.
+- **A deleted routine leaves nothing waiting.** If you deleted a bot's routine just as its run was starting and the computer went to sleep, the run could stay "Waiting for its turn". It is now recorded as skipped.
+
+Objectives run with Claude Code and Codex bots; Gemini bots do not take part in them. The second fix is for runs of Claude Code and Codex bots too, as a Gemini bot's runs start in a channel.
+
 1.126.2 stops a bot's run from being cut short because the computer went to sleep, and has Google's new prices for the Gemini Flash models.
 
 - **Sleep no longer uses up a bot's time.** A run that began just before the computer slept could be stopped as "Stopped after 10 minutes" without having worked. Time asleep is now left out, with Trace open or closed. Only the **Minutes** you set for a team objective still count all the time that passes, pauses and sleep included.

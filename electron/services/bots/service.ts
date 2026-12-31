@@ -2326,8 +2326,8 @@ export class BotService {
     if (this.pausedBot(bot)) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: 'Skipped: the bot was paused.' }, false); return; }
     // So is what was asked in the room of a team that is paused now, by a bot that is in another team since.
     if (item.room && this.roomPaused(item.room.teamId)) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'skipped', note: ROOM_PAUSED_NOTE }, false); return; }
-    // Its jobs from other bots turned off meanwhile: recorded, not left waiting.
-    const routine = this.routineOf(bot, item.routineId); if (!routine) { this.queue.splice(this.queue.indexOf(item), 1); if (item.handoff) this.finish(item, { result: 'skipped', note: 'Skipped: it no longer takes jobs from other bots.' }); if (item.channel) this.finish(item, { result: 'skipped', note: 'Skipped: it no longer takes messages from channels.' }, false); return; }
+    // Its jobs from other bots turned off meanwhile, or its routine deleted while it was being made ready (then queued again after sleep): recorded, not left waiting.
+    const routine = this.routineOf(bot, item.routineId); if (!routine) { this.queue.splice(this.queue.indexOf(item), 1); if (item.handoff) this.finish(item, { result: 'skipped', note: 'Skipped: it no longer takes jobs from other bots.' }); else this.finish(item, { result: 'skipped', note: item.channel ? 'Skipped: it no longer takes messages from channels.' : 'Skipped: its routine was deleted.' }, false); return; }
     // Made a standup while it waited: its message is built now, so it holds the Tasks board after all.
     if (readsBoard(routine)) item.untrusted = true;
     // Moved to another folder since it was queued (another project's team): it is not run there (docs/bots.md, section 4.3).

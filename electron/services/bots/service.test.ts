@@ -159,6 +159,14 @@ describe('BotService', () => {
     }
   });
 
+  it('records a run whose routine was deleted while it was made ready and the computer slept, and leaves it waiting for nothing', async () => {
+    const { service, host, clock } = setup('2026-12-07T12:00:00Z'); let awake = true; let runs = 0; host.run = () => { runs++; return { done: new Promise(() => {}), stop: () => {} }; }; host.settled = () => awake;
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0]; const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }) as BotData).bots[0].routines[0];
+    const prepare = host.prepare; host.prepare = async (...given) => { awake = false; await service.execute({ action: 'bot-routine-delete', botId: bot.id, routineId: routine.id }); return await prepare(...given); };
+    clock.now = new Date('2026-12-07T13:00:20Z'); await service.tick(); await flush(); awake = true; await service.tick(); await flush();
+    expect(runs).toBe(0); expect(service.store.runs(bot.id)).toHaveLength(1); expect(service.store.runs(bot.id)[0]).toMatchObject({ result: 'skipped', note: 'Skipped: its routine was deleted.' }); expect(service.data().bots[0].state).toBe('idle');
+  });
+
   it('takes up no waiting team objective in a brief wake, only once the computer stays awake', async () => {
     const { service, host } = setup('2026-12-07T12:00:00Z'); let awake = false; host.settled = () => awake; const taken = vi.spyOn(service.objectives, 'tick');
     await service.tick(); expect(taken).not.toHaveBeenCalled(); awake = true; await service.tick(); expect(taken).toHaveBeenCalledTimes(1);

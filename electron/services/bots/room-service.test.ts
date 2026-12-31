@@ -150,6 +150,20 @@ describe('scheduled read-only panels', () => {
     const once = await waking('09:00'); await once.tick(16, '09:00:20', false); await once.tick(16, '09:01:20', true); await once.tick(16, '09:00:30', true); expect(await once.started()).toBe(1);
   });
 
+  it('really starts the next night’s review after one that went over midnight, and none whose wait went on past 10 minutes', async () => {
+    const waking = async (woke: string) => {
+      const env = await scheduled(); commit(env); env.host.run = () => ({ done: Promise.resolve({ exitCode: 1, output: '', stderr: '', timedOut: false }), stop: vi.fn() }); let awake = true; env.host.settled = () => awake; await env.send(command.replace('09:00', '23:59'));
+      const tick = async (day: number, clock: string, settled: boolean) => { const [h, m, s] = clock.split(':').map(Number); env.clock.now = new Date(2026, 11, day, h, m, s); awake = settled; await env.service.tick(); await flush(); };
+      const started = async () => (await env.read()).messages.filter((message) => message.kind === 'person' && message.text.startsWith('Daily review 23:59')).length;
+      await tick(16, '23:59:40', false); await tick(17, woke, true); return { env, tick, started };
+    };
+    const night = await waking('00:09:30'); expect(await night.started()).toBe(1);
+    // Its turns fail at once here, so the room is free again by the next night.
+    await vi.waitFor(async () => { await night.env.service.tick(); expect((await night.env.read()).working).toEqual([]); }, { timeout: 4000 });
+    await night.tick(17, '23:59:20', true); expect(await night.started()).toBe(2);
+    const late = await waking('00:09:50'); expect(await late.started()).toBe(0); await late.tick(17, '23:59:20', true); expect(await late.started()).toBe(1);
+  });
+
   it('starts none of a review’s turns once the computer is asleep again, and all of them when it stays awake', async () => {
     const env = await scheduled(); commit(env); let awake = true; env.host.settled = () => awake; const revision = env.host.panelRevision!; let first = true; env.host.panelRevision = async (directory) => { if (first) awake = false; first = false; return await revision(directory); }; let calls = 0; env.host.run = () => { calls++; return { done: new Promise(() => {}), stop: () => {} }; };
     await env.send(command); await env.service.tick(); await flush(); expect(calls).toBe(0); awake = true; await env.service.tick(); await vi.waitFor(() => expect(calls).toBe(2), { timeout: 4000 });
