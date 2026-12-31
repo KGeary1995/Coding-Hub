@@ -1245,6 +1245,17 @@ describe('phone permissions and chat channels', () => {
     const refused = await post(server, token, '/api/channel-start', { ...work, engine: 'gemini' }); expect(refused.status).toBe(409); expect(await refused.json()).toEqual({ error: 'Sign in first.' }); expect(started).toHaveLength(1);
   });
 
+  it.each(['claude', 'codex', 'gemini'] as const)('lists the models a new %s chat can start with for a phone that may start agents, and starts it with the one chosen', async (engine) => {
+    const asked: unknown[] = []; const started: unknown[] = []; const list = { models: [{ id: 'one', name: 'One', efforts: ['low', 'high'] }], defaults: { model: 'one' } }; let fails = false;
+    const { server } = await chatRemote({ projects: () => [{ directory: '/repos/app', name: 'app', open: false }], start: async (request) => { started.push(request); }, startModels: async (request) => { asked.push(request); if (fails) throw new HubError('ENGINE_OFF', 'It is turned off.'); return list; } });
+    const token = await paired(server); const path = `/api/start-models?engine=${engine}`; expect((await get(server, token, path)).status).toBe(403); server.setCanRun(server.status().devices[0].id, true);
+    expect(await get(server, token, path)).toMatchObject({ status: 200, body: list }); expect((await get(server, token, `${path}&directory=${encodeURIComponent('/repos/app')}`)).status).toBe(200); expect(asked).toEqual([{ engine }, { engine, directory: '/repos/app' }]);
+    for (const bad of ['engine=shell', 'engine=custom', 'engine=custom&agent=not-here', `engine=${engine}&directory=${encodeURIComponent('/etc')}`, `engine=${engine}&more=1`]) expect((await get(server, token, `/api/start-models?${bad}`)).status, bad).toBe(400); expect(asked).toHaveLength(2);
+    fails = true; expect(await get(server, token, path)).toMatchObject({ status: 409, body: { error: 'It is turned off.' } });
+    const work = { id: '44444444-4444-4444-8444-444444444444', engine, text: 'Fix it' }; expect((await post(server, token, '/api/channel-start', { ...work, model: 'one', effort: 'high' })).status).toBe(200); expect(started).toEqual([{ sessionId: work.id, engine, text: 'Fix it', model: 'one', effort: 'high' }]);
+    for (const bad of [{ model: '' }, { model: '--dangerous' }, { effort: 'High; rm' }, { effort: null }]) expect((await post(server, token, '/api/channel-start', { ...work, ...bad })).status, JSON.stringify(bad)).toBe(400); expect(started).toHaveLength(1);
+  });
+
   it('makes a channel its own copy of a listed project for a phone that may start agents, and says 202 while it works', async () => {
     const id = '44444444-4444-4444-8444-444444444444'; const asked: unknown[] = []; let answer: { directory: string; note?: string } | null = null;
     const { server } = await chatRemote({ projects: () => [{ directory: '/repos/app', name: 'app', open: true }, { directory: '/repos/plain', name: 'plain', open: false }], copy: async (device, request, directory) => { asked.push([device, request, directory]); if (directory === '/repos/plain') throw new HubError('WORKTREE_GIT_FAILED', 'Git found no repository.'); return answer; } });

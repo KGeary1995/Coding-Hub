@@ -94,7 +94,9 @@ export type RemoteControlRequest = { requestId: string; sessionId: string; contr
  * in this project, started and given `text`. The phone chooses the channel's id, so a request sent again because its
  * answer was lost starts nothing twice.
  */
-export interface RemoteStart { sessionId: string; engine: 'claude' | 'codex' | 'gemini' | 'custom'; /** A custom agent's id, with engine 'custom'. */ agent?: string; /** A project this computer lists (RemoteProject); the open one without it. */ directory?: string; text: string }
+export interface RemoteStart { sessionId: string; engine: 'claude' | 'codex' | 'gemini' | 'custom'; /** A custom agent's id, with engine 'custom'. */ agent?: string; /** A project this computer lists (RemoteProject); the open one without it. */ directory?: string; text: string; /** What its chat starts with, from what GET /api/start-models listed; the agent's own default without them. */ model?: string; effort?: string }
+/** The models a new chat for an agent can start with here (GET /api/start-models), and what the agent starts with when none is chosen. None: it lists none, or takes none. */
+export interface RemoteStartModels { models: import('./model-name').ModelChoice[]; defaults?: import('./workbench').CodexDefaults }
 /** The longest request a phone may start work with. */
 export const START_TEXT = 20_000;
 /**
@@ -464,6 +466,7 @@ export type LinkedComputerRequest =
   /** Opens or closes a side question on a chat there; its messages then go by its own id (linked-chat). */
   | { action: 'linked-aside'; id: string; sessionId: string; open: boolean }
   /** The Round Tables that computer has, for a chat there (RemoteTables), and one opened there as chosen. */
+  | { action: 'linked-start-models'; id: string; engine: 'claude' | 'codex' | 'gemini'; directory?: string }
   | { action: 'linked-tables'; id: string; sessionId: string }
   | { action: 'linked-table-open'; id: string; open: import('./remote-tables').RemoteTableOpen }
   /** The person looked at that channel's tile here: its Done clears there, and on every device. */

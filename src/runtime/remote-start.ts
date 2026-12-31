@@ -1,3 +1,4 @@
+import { withModel } from '../../shared/model-name';
 import type { RemoteStart } from '../../shared/remote';
 import { useAgentStore } from '../state/agent-store';
 import { refreshWorktrees } from '../state/projects';
@@ -23,7 +24,7 @@ async function deliver(id: string, text: string): Promise<string | undefined> {
 }
 /**
  * Work started from a phone in one step (POST /api/channel-start): a channel for the agent in the project, as one started
- * here is (named after the request, Allow edits, the account a new channel takes), started and given the request. A chat
+ * here is (named after the request, Allow edits, the account a new channel takes, the model and effort chosen), started and given the request. A chat
  * gets it at once; a terminal once its agent is ready, or as its arguments when the definition takes it so. One that
  * cannot start is taken away again, so the phone keeps the request and nothing is left behind. Why it could not, or undefined.
  */
@@ -41,6 +42,7 @@ async function begin(start: RemoteStart): Promise<string | undefined> {
   if (!chat && session.config.engine === 'custom') { const { chat: _chat, ...config } = session.config; session.config = config; }
   // No level of its own, as a new channel has none: that is Allow edits, and a CLI too old for the permission flags still starts.
   if (session.config.engine !== 'shell') { const { permissions: _level, ...config } = session.config; session.config = config as typeof session.config; }
+  if (start.model || start.effort) session.config = withModel(session.config, { ...(start.model ? { model: start.model } : {}), ...(start.effort ? { effort: start.effort } : {}) });
   // In the layout the desktop already uses: the person is elsewhere.
   const sessions = [...state.sessions, session]; useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, state.layoutMode) });
   const prompted = await startSession(session.id, !chat && agent?.definition?.firstRequest ? { firstRequest: start.text } : {});

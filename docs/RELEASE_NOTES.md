@@ -1,5 +1,15 @@
 ## What's new
 
+1.127.0 lets you choose the model and effort before a chat starts.
+
+- **On the New channel screen.** The model and effort are beside the agent, as in a chat that is running. Trace remembers them for each agent and account, and **Default model** goes back to the agent's own setting.
+- **On your phone.** **+** asks for the **Model** and **Reasoning effort** under the agent, and offers the ones you chose last.
+- **On another computer.** A chat you start there offers the models that computer lists. Both computers need this version.
+- **The phone's + shows only what applies.** **Project** and **Where it works** were shown even when there was nothing to choose.
+- **A clock set wrong for a while** no longer leaves a team objective with extra minutes once it is set right.
+
+The model choice is there for Claude Code, Codex and Gemini. Gemini's models have the effort in their name. An added agent's model is chosen on the phone when it takes one; on the computer it stays in the channel's settings.
+
 1.126.3 leaves your computer's sleep out of a team objective's time limit.
 
 - **An objective's Minutes count only while the computer is awake.** An objective with a 60-minute limit could be over in the morning because the computer slept through the night. Time asleep while Trace is open is now left out, and a restart of Trace does not lose it. Pauses still count, and so does time with Trace closed, because Trace cannot see whether the computer slept then.

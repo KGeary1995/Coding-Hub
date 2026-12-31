@@ -592,7 +592,14 @@ const WATCHDOG_MS = 8 * 60000;
     assert.equal(await page.getByRole('button', { name: 'Other ways to start a channel' }).count(), 0); const ways = () => page.locator('.tr-new-ways strong').allTextContents();
     await newChannel(page, 'Terminal'); assert.deepEqual(await ways(), ['Plain terminal', 'Claude Code', 'Codex', 'Gemini']);
     await newChannel(page, 'Round Table'); assert.deepEqual(await ways(), ['Discuss', 'Plan and build']); assert.equal(await page.locator('.tr-new-ways > button:disabled').count(), 0);
-    await page.locator('.tr-sidebar').getByRole('button', { name: 'New channel', exact: true }).click(); assert.equal(await page.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true'); assert.equal(await page.locator('.tr-new textarea').evaluate((box) => box === document.activeElement), true, 'the box takes what is typed'); await showGrid(page);
+    await page.locator('.tr-sidebar').getByRole('button', { name: 'New channel', exact: true }).click(); assert.equal(await page.getByRole('button', { name: 'Chat', exact: true }).getAttribute('aria-pressed'), 'true'); assert.equal(await page.locator('.tr-new textarea').evaluate((box) => box === document.activeElement), true, 'the box takes what is typed');
+    // The model of a chat before it starts, as each agent lists them (chosen, then the default again: nothing is started). Gemini CLI counts as not installed in these tests: it offers its default alone.
+    for (const agent of ['Claude Code', 'Codex']) {
+      await page.getByRole('combobox', { name: 'Agent and account', exact: true }).selectOption({ label: agent }); const model = page.locator('.tr-new .chat-model'); await model.click(); const offered = page.getByRole('menuitemradio'); await offered.nth(1).waitFor(); assert.match(await offered.first().innerText(), /^Default model/); assert.equal(await offered.first().getAttribute('aria-checked'), 'true');
+      const before = await model.getAttribute('aria-label'); await offered.nth(1).click(); await model.click(); await offered.nth(1).waitFor(); assert.equal(await offered.nth(1).getAttribute('aria-checked'), 'true', `${agent}'s first model is chosen`); await offered.first().click(); assert.equal(await model.getAttribute('aria-label'), before);
+    }
+    await page.getByRole('combobox', { name: 'Agent and account', exact: true }).selectOption({ label: 'Gemini' }); await page.locator('.tr-new .chat-model').click(); await page.getByRole('menuitemradio', { name: 'Default model' }).waitFor(); await page.keyboard.press('Escape');
+    await page.getByRole('combobox', { name: 'Agent and account', exact: true }).selectOption({ label: 'Claude Code' }); await showGrid(page);
     // Deliberately close immediately after a layout change; the host requests a final snapshot.
     await arrange(page, 'Rows');
     assert.deepEqual(errors, []);

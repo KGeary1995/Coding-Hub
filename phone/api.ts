@@ -1,7 +1,7 @@
 import type { UndoAnswer, UndoRequest } from '../shared/undo';
 import type { RemoteTableOpen, RemoteTables } from '../shared/remote-tables';
 import type { RemoteAssistants } from '../shared/connector';
-import type { ChannelControl, ChatReplay, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteCopy, RemoteMe, RemoteProject, RemoteStart } from '../shared/remote';
+import type { ChannelControl, ChatReplay, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteCopy, RemoteMe, RemoteProject, RemoteStart, RemoteStartModels } from '../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../shared/chat';
 import type { ChannelEngine } from '../shared/types';
 
@@ -195,6 +195,8 @@ export const roundTables = async (sessionId: string) => await (await api(`/api/t
 export const openRoundTable = async (open: RemoteTableOpen) => { await api('/api/table-open', { method: 'POST', body: JSON.stringify(open) }); };
 /** Opens or closes a side question on a chat; its messages then go by the side chat's own id (RemoteSide). */
 export const aside = async (sessionId: string, open: boolean) => { await api('/api/aside', { method: 'POST', body: JSON.stringify({ sessionId, open }) }); };
+/** The models a new chat for an agent can start with there. A Trace before 1.127.0 has no such list. */
+export const startModels = async (work: Pick<RemoteStart, 'engine' | 'agent' | 'directory'>, target: Target = active) => await (await api(`/api/start-models?${new URLSearchParams(work as Record<string, string>)}`, {}, target)).json() as RemoteStartModels;
 /** Starts work in one step: a new channel for the agent in the project, given the request. */
 export const startWork = async ({ sessionId, ...work }: RemoteStart, target: Target = active) => { await api('/api/channel-start', { method: 'POST', body: JSON.stringify({ id: sessionId, ...work }) }, target); };
 /**

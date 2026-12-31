@@ -34,6 +34,10 @@ describe('work started from a phone in one step', () => {
     try { expect(await remoteStart({ sessionId: ID, engine, directory: '/trees/t', text: TEXT })).toBeUndefined(); } finally { vi.unstubAllGlobals(); }
     expect(useWorktrees.getState().list).toEqual([tree]); expect(sessions()[0]).toMatchObject({ binding: { mode: 'independent', cwd: '/trees/t' }, config: { engine } });
   });
+  it.each([['claude', { model: 'claude-opus-5-6', effort: 'high' }, { model: 'claude-opus-5-6', effort: 'high' }], ['codex', { model: 'gpt-6.2-sol', effort: 'low' }, { model: 'gpt-6.2-sol', reasoningEffort: 'low' }], ['gemini', { model: 'Gemini 3.8 Flash (High)' }, { model: 'Gemini 3.8 Flash (High)' }]] as const)('gives a %s chat the model and effort chosen on the phone before it starts', async (engine, chosen, config) => {
+    let started: unknown; host.startSession.mockImplementation(async (id: string) => { started = sessions()[0].config; run(id, { status: 'running', runId: 'run-1' }); return false; });
+    expect(await remoteStart({ sessionId: ID, engine, text: TEXT, ...chosen })).toBeUndefined(); expect(started).toMatchObject(config);
+  });
   it('is in the open project when none is named, and says so when none is open', async () => {
     await remoteStart({ sessionId: ID, engine: 'claude', text: TEXT }); expect(sessions()[0].binding).toEqual({ mode: 'workspace' });
     useWorkspaceStore.setState({ sessions: [], rootDirectory: null }); expect(await remoteStart({ sessionId: ID, engine: 'claude', text: TEXT })).toBe('No project is open on this computer.');

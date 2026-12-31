@@ -99,7 +99,7 @@ export async function startInCloud(directory: string): Promise<boolean> {
 async function startGemini(directory: string, task: string, level: CloudLevel): Promise<boolean> {
   if (!makeRoom()) return failed(`All ${MAX_CHANNELS} places are taken. Close or finish a channel first.`);
   const { text, images, choice } = useNewChannel.getState(); const state = useWorkspaceStore.getState(); const { model } = useCloudChoice.getState().models.gemini ?? {};
-  const made = newChannelSession({ ...choice, level: 'ask' }, task, directory, state.rootDirectory); if (made.config.engine === 'gemini') made.config = { ...made.config, chat: undefined, ...(model ? { model } : {}) };
+  const made = newChannelSession({ ...choice, models: undefined, level: 'ask' }, task, directory, state.rootDirectory); if (made.config.engine === 'gemini') made.config = { ...made.config, chat: undefined, ...(model ? { model } : {}) };
   const sessions = [...state.sessions, made]; useWorkspaceStore.setState({ sessions, tiles: arrangeTiles(sessions, state.layoutMode) });
   await startSession(made.id, { cloud: { engine: 'gemini', ...(model ? { model } : {}), level: level === 'plan' ? 'plan' : 'edits', prompt: task } });
   const started = useWorkspaceStore.getState().sessions.find((item) => item.id === made.id);

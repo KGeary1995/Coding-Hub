@@ -10,7 +10,7 @@ const remote = vi.hoisted(() => ({ workbench: vi.fn() })); vi.mock('./workbench'
 vi.mock('./use-native-host', () => host); vi.mock('./send-to-channel', () => send); vi.mock('./task-worktree', () => trees);
 import type { LinkedComputer, RemoteChannel } from '../../shared/remote';
 import { useLinkedStore } from '../state/linked-store';
-import { choose, chosenFiles, DEFAULT_CHOICE, newChannelSession, readChoice, startChannelOn, startNewChannel, useNewChannel } from './new-channel';
+import { choose, chosenFiles, DEFAULT_CHOICE, newChannelSession, readChoice, startChannelOn, startNewChannel, useNewChannel, chooseModel, modelKey } from './new-channel';
 
 const run = (id: string, change: Partial<Session>) => useWorkspaceStore.setState((state) => ({ sessions: state.sessions.map((session) => session.id === id ? { ...session, ...change } : session) }));
 const projectTools = vi.fn();
@@ -27,6 +27,12 @@ describe('who a new channel is for, from last time', () => {
     expect(readChoice('{"engine":"codex","profileId":"p","level":"ask","copy":true}')).toEqual({ engine: 'codex', profileId: 'p', level: 'ask', copy: true });
     expect(readChoice('{"engine":"claude","level":"full"}').level).toBe('edits'); for (const saved of [null, 'nonsense', '{"engine":"other"}']) expect(readChoice(saved)).toEqual(DEFAULT_CHOICE);
   });
+  it.each(['claude', 'codex', 'gemini'] as const)('keeps the model and effort for a %s chat, apart for each account and computer, until its default is chosen again', (engine) => {
+    const here = modelKey({ engine, profileId: 'p1' }); const there = modelKey({ engine }, 'mini'); expect(new Set([here, there, modelKey({ engine }), modelKey({ engine, profileId: 'p2' })]).size).toBe(4);
+    chooseModel(here, { model: 'one' }); chooseModel(here, { effort: 'high' }); chooseModel(there, { model: 'two' }); const { choice } = useNewChannel.getState(); expect(choice.models).toEqual({ [here]: { model: 'one', effort: 'high' }, [there]: { model: 'two' } }); expect(readChoice(JSON.stringify(choice)).models).toEqual(choice.models);
+    chooseModel(here, { model: 'three', effort: null }); expect(useNewChannel.getState().choice.models?.[here]).toEqual({ model: 'three' }); chooseModel(here, { model: '', effort: null }); expect(useNewChannel.getState().choice.models).toEqual({ [there]: { model: 'two' } });
+  });
+  it('drops a saved model it cannot read', () => { expect(readChoice('{"engine":"codex","models":{"a":{"model":7},"b":null,"c":{"model":"m","effort":""}}}').models).toEqual({ c: { model: 'm' } }); expect(readChoice('{"engine":"codex","models":"x"}')).not.toHaveProperty('models'); });
   it('goes to Allow edits when the agent picked has no such level', () => { choose({ engine: 'claude', level: 'auto' }); choose({ engine: 'gemini' }); expect(['ask', 'edits', 'full', 'auto']).toContain(useNewChannel.getState().choice.level); });
 });
 
@@ -34,6 +40,10 @@ describe('the channel a message starts', () => {
   it.each(['claude', 'codex', 'gemini'] as const)('is a %s chat on the account and at the level chosen, named after the first line', (engine) => {
     const session = newChannelSession({ engine, profileId: 'p1', level: 'ask', copy: false }, 'Fix the login loop\nmore', '/alpha', '/alpha');
     expect(session).toMatchObject({ title: 'Fix the login loop', binding: { mode: 'workspace' }, config: { engine, chat: true, permissions: 'ask', accountProfileId: 'p1' } });
+  });
+  it.each([['claude', { model: 'claude-opus-5-6', effort: 'high' }, { model: 'claude-opus-5-6', effort: 'high' }], ['codex', { model: 'gpt-6.2-sol', effort: 'low' }, { model: 'gpt-6.2-sol', reasoningEffort: 'low' }], ['gemini', { model: 'Gemini 3.8 Flash (High)' }, { model: 'Gemini 3.8 Flash (High)' }]] as const)('starts a %s chat with the model and effort chosen for its account, and no other account’s', (engine, chosen, config) => {
+    const choice = { ...DEFAULT_CHOICE, engine, profileId: 'p1', models: { [modelKey({ engine, profileId: 'p1' })]: chosen } };
+    expect(newChannelSession(choice, 'x', '/alpha', '/alpha').config).toMatchObject(config); expect(newChannelSession({ ...choice, profileId: 'p2' }, 'x', '/alpha', '/alpha').config).toMatchObject({ model: '' });
   });
   it('has a folder of its own in another project', () => { expect(newChannelSession(DEFAULT_CHOICE, 'x', '/beta', '/alpha').binding).toEqual({ mode: 'independent', cwd: '/beta' }); });
 });
@@ -81,6 +91,11 @@ describe('Enter with another computer chosen', () => {
     expect(asked()).toEqual([{ action: 'linked-add', id: 'mini', engine, chat: true, directory: '/work/site' }, { action: 'linked-change', id: 'mini', change: { sessionId: 'new', permissions: 'edits', title: 'Fix the login loop' } },
       { action: 'linked-control', id: 'mini', sessionId: 'new', control: 'start' }, { action: 'linked-chat', id: 'mini', request: { action: 'send', sessionId: 'new', runId: 'r1', text: 'Fix the login loop\nIt started today', images: [] } }]);
     expect(useNewChannel.getState()).toMatchObject({ text: '', step: '', error: '' }); expect(useSidebar.getState().elsewhere).toBeNull(); expect(useLinkedStore.getState().wanted).toEqual({ id: 'mini', sessionId: 'new' }); expect(useWorkspaceStore.getState()).toMatchObject({ activeView: 'computer', computerId: 'mini', sessions: [] });
+  });
+  it.each(['claude', 'codex', 'gemini'] as const)('sets the model and effort chosen for %s on that computer before it starts, never the ones chosen here', async (engine) => {
+    useNewChannel.setState({ choice: { ...DEFAULT_CHOICE, models: { [modelKey({ engine })]: { model: 'here' } } } }); await startChannelOn(MINI, engine); expect(asked()[1].change).not.toHaveProperty('model');
+    remote.workbench.mockClear(); say(there('old')); useNewChannel.setState({ text: 'Again', choice: { ...DEFAULT_CHOICE, models: { [modelKey({ engine }, 'mini')]: { model: 'theirs', effort: 'high' } } } }); expect(await startChannelOn(MINI, engine)).toBe(true);
+    expect(asked()[1]).toMatchObject({ action: 'linked-change', change: { sessionId: 'new', model: 'theirs', effort: 'high' } }); expect(asked()[2]).toMatchObject({ control: 'start' });
   });
   it.each(['claude', 'codex', 'gemini'] as const)('gives a %s chat its own copy there, tells it of a setup that failed, and asks for the same copy after a start that did', async (engine) => {
     const plain = remote.workbench.getMockImplementation()!; let refuse = true;

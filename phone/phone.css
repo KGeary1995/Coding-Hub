@@ -91,6 +91,7 @@ select:where(:not([multiple], [size])) { appearance: none; padding-right: 32px !
   background-image: linear-gradient(45deg, transparent calc(50% - 1.1px), var(--tr-fg-dim) calc(50% - .7px), var(--tr-fg-dim) calc(50% + .7px), transparent calc(50% + 1.1px)), linear-gradient(135deg, transparent calc(50% - 1.1px), var(--tr-fg-dim) calc(50% - .7px), var(--tr-fg-dim) calc(50% + .7px), transparent calc(50% + 1.1px)) !important; }
 select option { background: var(--tr-surface); color: var(--tr-fg); }
 .field { display: grid; gap: 4px; margin: 0 0 12px; font: 500 calc(12 * var(--u))/calc(16 * var(--u)) var(--tr-font-ui); color: var(--tr-fg-dim); }
+.field[hidden] { display: none; }
 /* A disclosure draws the desktop's chevron (src/ui.css), not the browser's triangle; a summary that starts with its own
    icon keeps that, and a note's summary is the note's whole card. */
 summary { display: flex; align-items: center; gap: 8px; list-style: none; cursor: pointer; }

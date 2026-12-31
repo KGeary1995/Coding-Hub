@@ -400,6 +400,14 @@ it('keeps a blocked objective’s sleep as Trace closes, as it can be resumed', 
   } finally { vi.useRealTimers(); }
 }, SLOW);
 
+it('keeps a paused objective’s sleep though Trace never closes, and only the true sleep once a clock set ahead is set right', async () => {
+  try {
+    const f = await timed(); await f.control('pause'); await f.idle(); const kept = () => JSON.parse(fs.readFileSync(path.join(f.root, `objective-${f.team.id}.json`), 'utf8')).slept;
+    f.sleep(24 * 60 * MINUTE); f.ops.tick(); expect(kept()).toBe(24 * 60 * MINUTE);
+    f.host.slept = () => 5 * MINUTE; f.ops.tick(); expect(kept()).toBe(5 * MINUTE); f.host.slept = () => 0; f.ops.close(); expect(kept() ?? 0).toBe(0);
+  } finally { vi.useRealTimers(); }
+}, SLOW);
+
 it('leaves out what the real SleepWatch saw, and keeps it once awake though Trace never closes', async () => {
   try {
     const f = await timed(['setInterval', 'clearInterval']); const watch = new SleepWatch().start(); f.host.slept = (since) => watch.slept(since);

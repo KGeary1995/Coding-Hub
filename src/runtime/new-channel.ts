@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import type { ChatImage } from '../../shared/chat';
+import type { ChatImage, ModelChange } from '../../shared/chat';
+import { withModel } from '../../shared/model-name';
 import { fileName, joinFiles, joinMessages, splitFiles } from '../../shared/attached-files';
 import { sendFile } from './attach-files';
 import { setupNote, type ManagedWorktree } from '../../shared/project-tools';
@@ -20,15 +21,33 @@ import { removeChannel, startSession } from './use-native-host';
 import { workbench } from './workbench';
 
 /** Who a new channel is for and what it may do: kept from the last one, on this computer. */
-export interface NewChannelChoice { engine: SeatEngine; /** The custom agent's id. */ agentId?: string; /** The account's profile; none is the agent's own sign-in. */ profileId?: string; level: PermissionLevel; /** In a copy of the project of its own (a worktree), not the project's folder. */ copy: boolean }
+export interface NewChannelChoice { engine: SeatEngine; /** The custom agent's id. */ agentId?: string; /** The account's profile; none is the agent's own sign-in. */ profileId?: string; level: PermissionLevel; /** In a copy of the project of its own (a worktree), not the project's folder. */ copy: boolean;
+  /** The model and effort chosen for each agent and account (modelKey), kept as the rest is; none is the agent's own default. */ models?: Record<string, StartModel> }
+export interface StartModel { model?: string; effort?: string }
+export const optionKey = (choice: Pick<NewChannelChoice, 'engine' | 'agentId' | 'profileId'>) => [choice.engine, choice.agentId ?? '', choice.profileId ?? ''].join('|');
+/** An agent on an account, on this computer or another: each lists models of its own. */
+export const modelKey = (choice: Pick<NewChannelChoice, 'engine' | 'agentId' | 'profileId'>, computer = '') => `${computer}|${optionKey(choice)}`;
+/** What a chat for this choice starts with. Another computer's agent goes by the engine alone there, on the account a new channel takes. */
+export const startModel = (choice: NewChannelChoice): StartModel => choice.models?.[modelKey(choice)] ?? {};
+/** A choice of model or effort for the next chats; an empty model is the agent's default again. */
+export function chooseModel(key: string, change: ModelChange) {
+  const { models } = useNewChannel.getState().choice; const now = models?.[key];
+  const model = change.model !== undefined ? change.model : now?.model; const effort = change.effort !== undefined ? change.effort : now?.effort;
+  const { [key]: _was, ...rest } = models ?? {}; choose({ models: { ...rest, ...(model || effort ? { [key]: { ...(model ? { model } : {}), ...(effort ? { effort } : {}) } } : {}) } });
+}
 const KEY = 'trace-new-channel'; const ENGINES: SeatEngine[] = ['claude', 'codex', 'gemini', 'custom']; const LEVELS: PermissionLevel[] = ['ask', 'edits', 'auto', 'full'];
 export const DEFAULT_CHOICE: NewChannelChoice = { engine: 'claude', level: 'edits', copy: false };
+const readModels = (saved: unknown): Pick<NewChannelChoice, 'models'> => {
+  if (!saved || typeof saved !== 'object') return {}; const text = (item: unknown) => typeof item === 'string' && item ? item : undefined;
+  const models = Object.fromEntries(Object.entries(saved as Record<string, Partial<StartModel> | null>).flatMap(([key, item]) => { const model = text(item?.model); const effort = text(item?.effort); return model || effort ? [[key, { ...(model ? { model } : {}), ...(effort ? { effort } : {}) }]] : []; }));
+  return Object.keys(models).length ? { models } : {};
+};
 /** The last choice as saved. Full access is not taken from it: that is chosen, and confirmed, each time. */
 export function readChoice(saved: string | null): NewChannelChoice {
   try {
     const value = JSON.parse(saved ?? 'null') as Partial<NewChannelChoice> | null; if (!value || !ENGINES.includes(value.engine!)) return DEFAULT_CHOICE;
     const level = LEVELS.includes(value.level!) && value.level !== 'full' && levelsFor(value.engine!).includes(value.level!) ? value.level! : 'edits';
-    return { engine: value.engine!, ...(typeof value.agentId === 'string' ? { agentId: value.agentId } : {}), ...(typeof value.profileId === 'string' ? { profileId: value.profileId } : {}), level, copy: value.copy === true };
+    return { engine: value.engine!, ...(typeof value.agentId === 'string' ? { agentId: value.agentId } : {}), ...(typeof value.profileId === 'string' ? { profileId: value.profileId } : {}), level, copy: value.copy === true, ...readModels(value.models) };
   } catch { return DEFAULT_CHOICE; }
 }
 const stored = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
@@ -43,10 +62,11 @@ export function choose(patch: Partial<NewChannelChoice>) {
 }
 export const skipSetup = () => { const id = useNewChannel.getState().settingUp; if (id) stopWorktreeSetup(id); };
 
-/** The channel a message starts: a chat named after its first line, on the account and at the level chosen. */
+/** The channel a message starts: a chat named after its first line, on the account, at the level and with the model and effort chosen. */
 export function newChannelSession(choice: NewChannelChoice, text: string, directory: string, rootDirectory: string | null, agentName?: string): Session {
   const session = createSession(choice.engine, isRoot(directory, rootDirectory) ? { mode: 'workspace' } : { mode: 'independent', cwd: directory }, choice.engine === 'custom' && choice.agentId ? { id: choice.agentId, name: agentName ?? 'Agent' } : undefined);
   if (isAgentConfig(session.config)) session.config = { ...session.config, chat: true, permissions: choice.level, ...(choice.profileId ? { accountProfileId: choice.profileId } : {}) };
+  if (isAgentConfig(session.config)) session.config = withModel(session.config, startModel(choice));
   const title = titleOf(text); if (title && !saysNothing(text)) session.title = title;
   return session;
 }
@@ -112,7 +132,7 @@ let askedCopy: { key: string; request: string } | null = null;
 function copyRequest(key: string) { if (askedCopy?.key !== key) askedCopy = { key, request: crypto.randomUUID() }; return askedCopy.request; }
 /**
  * The same on another of the person's computers: a chat added there in one of its projects, or in a copy of it made there
- * (`own`), named and at the level chosen before it starts, then sent the message. It runs on the account a new channel
+ * (`own`), named, at the level and with the model chosen before it starts, then sent the message. It runs on the account a new channel
  * there would take: that computer does not offer its accounts to others. One that could not start is closed again there.
  */
 export async function startChannelOn(computer: { id: string; name: string }, engine: 'claude' | 'codex' | 'gemini', project?: string, own = false): Promise<boolean> {
@@ -129,7 +149,7 @@ export async function startChannelOn(computer: { id: string; name: string }, eng
     const made = await channelWhere(() => list().find((channel) => !before.has(channel.sessionId) && channel.engine === engine && channel.chat && !channel.running && (!directory || !channel.directory || sameFolder(channel.directory, directory))), 15_000);
     if (!made) { if (copy) askedCopy = null; return failed(`${name} did not show the new channel in time, so it was not started. Look for it on its page.`); }
     const sessionId = added = made.sessionId; if (copy) { taken = askedCopy; askedCopy = null; }
-    await workbench({ action: 'linked-change', id, change: { sessionId, permissions: level, ...(level === 'full' ? { confirmFull: true as const } : {}), ...(title ? { title } : {}) } });
+    await workbench({ action: 'linked-change', id, change: { sessionId, permissions: level, ...choice.models?.[modelKey({ engine }, id)], ...(level === 'full' ? { confirmFull: true as const } : {}), ...(title ? { title } : {}) } });
     await workbench({ action: 'linked-control', id, sessionId, control: 'start' }); added = '';
     const run = await channelWhere(() => list().find((channel) => channel.sessionId === sessionId && channel.running && channel.runId), 60_000);
     if (!run?.runId) return failed(`${name} did not say in time that the channel runs. Look at it on its page: your message was not sent.`);

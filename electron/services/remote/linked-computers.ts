@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBotChat, LinkedBotChatOpen, LinkedBots, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedPreview, LinkedScreenState, LinkedTraceStatus, LinkedUpdateAnswer, RemoteCopy, RemoteBotAction, RemoteBotAsk, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem, RemoteMemory, RemoteProject, RemoteTask, RemoteTaskStatus, RemoteUsage, RunContext } from '../../../shared/remote';
+import type { ChannelControl, ChannelTranscript, ChatReplay, LinkedBotChat, LinkedBotChatOpen, LinkedBots, LinkedChatEvent, LinkedComputer, LinkedComputerEvent, LinkedPreview, LinkedScreenState, LinkedTraceStatus, LinkedUpdateAnswer, RemoteCopy, RemoteBotAction, RemoteBotAsk, RemoteChannel, RemoteChannelChange, RemoteChannelSettings, RemoteHistoryItem, RemoteMemory, RemoteProject, RemoteStartModels, RemoteTask, RemoteTaskStatus, RemoteUsage, RunContext } from '../../../shared/remote';
 import type { ChatImage } from '../../../shared/chat';
 import type { PhoneSettings, PhoneSettingsChange } from '../../../shared/phone-settings';
 import { isThumbnail, MAX_THUMBNAILS, type ChatEnvelope, type ChatEvent, type ChatRequest } from '../../../shared/chat';
@@ -109,11 +109,14 @@ const ROOM_SCHEMA = z.object({ team: z.object({ key: z.string().regex(/^t[0-9a-f
 const UNDO_STATUS = z.object({ sessionId: z.string().min(1).max(100), available: z.boolean(), canUndo: z.boolean(), canRedo: z.boolean(), reason: z.string().max(500).optional() });
 const UNDO_PREVIEW = z.object({ files: z.number().int().min(0), others: z.array(z.string().max(20)).max(64), token: z.string().regex(/^[0-9a-f]{64}$/), between: z.boolean().optional() });
 const UNDO_RESULT = z.object({ files: z.number().int().min(0), status: UNDO_STATUS });
+/** The models an agent there lists, and what it starts with when none is chosen. */
+const MODELS = { defaults: z.object({ model: z.string().max(160).optional(), effort: z.string().max(40).optional() }).optional(),
+  models: z.array(z.object({ id: z.string().min(1).max(160), name: z.string().max(200), defaultEffort: z.string().max(40).optional(), efforts: z.array(z.string().max(40)).max(20).optional() })).max(500) };
+const START_MODELS = z.object(MODELS);
 /** Another computer's channel settings (its GET /api/channel-settings, from 1.27): fields it adds later are dropped, long lists cut. */
 const SETTINGS_SCHEMA = z.object({ sessionId: z.string().min(1).max(100), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean(), running: z.boolean(),
   permissions: permissionLevelSchema.optional(), model: z.string().max(160).optional(), effort: z.string().max(40).nullable().optional(), live: z.boolean().optional().catch(undefined),
-  defaults: z.object({ model: z.string().max(160).optional(), effort: z.string().max(40).optional() }).optional(),
-  models: z.array(z.object({ id: z.string().min(1).max(160), name: z.string().max(200), defaultEffort: z.string().max(40).optional(), efforts: z.array(z.string().max(40)).max(20).optional() })).max(500),
+  ...MODELS,
   agent: z.object({ name: z.string().max(40), models: z.boolean(), permissions: z.boolean() }).optional(), directory: z.string().max(1000).optional() });
 /** Another computer's project list (GET /api/projects): a bounded list of full folders with names. */
 const PROJECTS_SCHEMA = z.array(z.object({ directory: z.string().min(1).max(1000), name: z.string().max(200), open: z.boolean(), copy: z.literal(true).optional().catch(undefined) })).max(100);
@@ -758,6 +761,14 @@ export class LinkedComputers implements RemoteRelay {
     try { body = await (await this.request(link, `api/channel-settings?sessionId=${encodeURIComponent(sessionId)}`, { signal: AbortSignal.timeout(30000) })).json(); }
     catch (error) { throw this.settingsOld(link, error); }
     return this.checkedSettings(link, body);
+  }
+  /** The models a new chat there can start with (its GET /api/start-models, from 1.127.0). */
+  async startModels(id: string, engine: 'claude' | 'codex' | 'gemini', directory?: string): Promise<RemoteStartModels> {
+    const link = this.linked(id); let body: unknown;
+    try { body = await (await this.request(link, `api/start-models?${new URLSearchParams({ engine, ...(directory ? { directory } : {}) })}`, { signal: AbortSignal.timeout(30000) })).json(); }
+    catch (error) { throw isOldTrace(error) ? new HubError('LINK_OLD', `Update Trace on ${link.name} to choose the model before a chat starts there.`) : error; }
+    const read = START_MODELS.safeParse(body); if (!read.success) throw new HubError('LINK_FAILED', `${link.name} sent a list of models Trace could not read.`);
+    return read.data;
   }
   /** Changes them there; its window applies the change as its own tile's settings would (and as for its phones). */
   async changeSettings(id: string, change: RemoteChannelChange): Promise<RemoteChannelSettings> {

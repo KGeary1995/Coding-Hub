@@ -173,6 +173,14 @@ describe('linked computers', () => {
     await expect(mac.settings(PC, 'pc-1')).rejects.toMatchObject({ code: 'LINK_OLD', message: expect.stringContaining('Obsidian-Halo') });
     await expect(mac.changeSettings(PC, { sessionId: 'pc-1', title: 'x' })).rejects.toMatchObject({ code: 'LINK_OLD' });
   });
+  it.each(['claude', 'codex', 'gemini'] as const)('lists the models a new %s chat there can start with, and says to update a Trace that cannot', async (engine) => {
+    const pc = await computer(PC, 'Studio-PC', 'pc-1'); const asked: unknown[] = []; const host = (pc.server as unknown as { host: RemoteHost }).host; const list = { models: [{ id: 'one', name: 'One', efforts: ['low', 'high'] }], defaults: { model: 'one' } };
+    host.projects = () => [{ directory: '/pc/app', name: 'app', open: true }]; host.startModels = async (request) => { asked.push(request); return list; };
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Studio-PC', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} }); cleanup.push(() => mac.stop()); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    expect(await mac.startModels(PC, engine)).toEqual(list); expect(await mac.startModels(PC, engine, '/pc/app')).toEqual(list); expect(asked).toEqual([{ engine }, { engine, directory: '/pc/app' }]);
+    const answers = (body: unknown, status = 200) => { (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify(body), { status }); };
+    answers({ models: 'none' }); await expect(mac.startModels(PC, engine)).rejects.toMatchObject({ code: 'LINK_FAILED' }); answers({ error: 'Not found.' }, 404); await expect(mac.startModels(PC, engine)).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Studio-PC to choose the model before a chat starts there.' });
+  });
   it('opens Trace on a computer where it is closed, through its screen service, and says why when it cannot', async () => {
     const pc = await computer(PC, 'Obsidian-Halo', 'pc-1');
     const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Obsidian-Halo', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => {} });

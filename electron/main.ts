@@ -44,7 +44,7 @@ import { HandoffImport } from './services/design/handoff';
 import { nameAccount, type AccountLabel, type AccountLabels } from '../shared/accounts';
 import type { ChannelConfig, ChannelEngine, CustomChannelConfig } from '../shared/types';
 import { ALL_ENGINES_ON, BUILT_IN_ENGINES, engineOffRefusal, enginesInUse } from '../shared/engine-use';
-import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type RemoteProject, type RemoteResumeRequest, type RemoteStart, type ScheduledRunRequest } from '../shared/remote';
+import { REMOTE_PORT, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelSettings, type RemoteProject, type RemoteResumeRequest, type RemoteStart, type RemoteStartModels, type ScheduledRunRequest } from '../shared/remote';
 import type { BotChatRequest, BotData } from '../shared/bots';
 import { CLAUDE_MODELS, modelChoices } from '../shared/model-name';
 import type { NativeResume, Task, TaskDetail, TaskSent } from '../shared/workbench';
@@ -1063,6 +1063,7 @@ const linkedSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('linked-change'), id: z.uuid(), change: channelChangeSchema }).strict(),
   z.object({ action: z.literal('linked-undo'), id: z.uuid(), request: undoSchema }).strict(),
   asideSchema.extend({ action: z.literal('linked-aside'), id: z.uuid() }).strict(),
+  z.object({ action: z.literal('linked-start-models'), id: z.uuid(), engine: z.enum(['claude', 'codex', 'gemini']), directory: z.string().min(1).max(1000).optional() }).strict(),
   z.object({ action: z.literal('linked-tables'), id: z.uuid(), sessionId: z.string().min(1).max(100) }).strict(),
   z.object({ action: z.literal('linked-table-open'), id: z.uuid(), open: remoteTableOpenSchema }).strict(),
   z.object({ action: z.literal('linked-fit'), id: z.uuid(), sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), cols: z.number().int().min(20).max(300).optional(), rows: z.number().int().min(6).max(200).optional() }).strict(),
@@ -1289,6 +1290,7 @@ async function linkedRequest(payload: unknown) {
   if (request.action === 'linked-settings') return linked.settings(request.id, request.sessionId);
   if (request.action === 'linked-change') return linked.changeSettings(request.id, request.change);
   if (request.action === 'linked-undo') return linked.undo(request.id, request.request);
+  if (request.action === 'linked-start-models') return linked.startModels(request.id, request.engine, request.directory);
   if (request.action === 'linked-tables') return linked.tables(request.id, request.sessionId);
   if (request.action === 'linked-table-open') { await linked.openTable(request.id, request.open); return null; }
   if (request.action === 'linked-aside') { await linked.aside(request.id, request.sessionId, request.open); return null; }
@@ -1321,6 +1323,26 @@ function claudeCatalog(input: unknown) {
   return modelCatalog.claude(input, hub?.catalog.current().claudeModels ?? CLAUDE_MODELS);
 }
 
+/** The models an agent lists for an account, with what it starts with when none is chosen; none from one that does not answer in time. */
+async function listModels(config: { engine: ChannelEngine; model?: string; accountProfileId?: string; agentId?: string }, cwd: string | null): Promise<RemoteStartModels> {
+  const within = <T>(work: () => Promise<T>): Promise<T | null> => Promise.race([Promise.resolve().then(work).catch(() => null), new Promise<null>((resolve) => { setTimeout(() => resolve(null), 8000).unref(); })]);
+  const profileId = config.accountProfileId;
+  if (config.engine === 'claude') { const { models, defaults } = await claudeCatalog({ action: 'claude-models', profileId }); return { models, ...(defaults ? { defaults } : {}) }; }
+  // A custom agent: the models its definition lists, and those its program listed when the computer last asked (it is
+  // not run for a phone).
+  if (config.engine === 'custom') return { models: modelChoices({ engine: 'custom', ids: customAgents?.choices(config.agentId ?? '') ?? [] }) };
+  if (config.engine === 'codex') {
+    const catalog = await within(() => modelCatalog.execute({ action: 'codex-models', directory: cwd, profileId })); const defaults = catalog?.defaults;
+    return { models: modelChoices({ engine: 'codex', models: catalog?.models ?? [] }, config.model || defaults?.model), ...(defaults ? { defaults } : {}) };
+  }
+  return { models: modelChoices({ engine: 'gemini', models: (await within(() => modelCatalog.gemini({ action: 'gemini-models', profileId })))?.models ?? [] }) };
+}
+/** What a new chat for an agent can start with, asked before there is one: on the account a new channel here takes. An agent whose definition takes no model lists none. */
+async function startModels({ engine, agent, directory }: Pick<RemoteStart, 'engine' | 'agent' | 'directory'>): Promise<RemoteStartModels> {
+  const off = engineOffRefusal(engineUse(), engine); if (off) throw new HubError('ENGINE_OFF', off);
+  if (engine === 'custom' && !customAgents?.settings(agent ?? '', Boolean(customAgents.look(agent ?? '')?.chat))?.models) return { models: [] };
+  return listModels({ engine, ...(agent ? { agentId: agent } : {}) }, directory ?? storage?.load()?.rootDirectory ?? null);
+}
 /** Read the saved channel and the models its CLI lists, keeping a saved model even if it is no longer offered. */
 async function channelSettings(sessionId: string): Promise<RemoteChannelSettings | null> {
   const saved = storage?.load(); const session = saved?.sessions.find((item) => item.id === sessionId); if (!saved || !session) return null;
@@ -1330,19 +1352,7 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
   const folder = running?.cwd ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved.rootDirectory);
   const base = { sessionId, title, engine: config.engine, chat: isChatRun(config), running: Boolean(running), ...(folder ? { directory: folder } : {}) };
   if (!isAgentConfig(config)) return { ...base, models: [] };
-  const within = <T>(work: Promise<T>): Promise<T | null> => Promise.race([work.catch(() => null), new Promise<null>((resolve) => { setTimeout(() => resolve(null), 8000).unref(); })]);
-  let models: RemoteChannelSettings['models'] = [];
-  let defaults: RemoteChannelSettings['defaults'];
-  if (config.engine === 'claude') ({ models, defaults } = await claudeCatalog({ action: 'claude-models', profileId: config.accountProfileId }));
-  // A custom agent: the models its definition lists, and those its program listed when the computer last asked (it is
-  // not run for a phone).
-  else if (config.engine === 'custom') models = modelChoices({ engine: 'custom', ids: customAgents?.choices(config.agentId) ?? [] });
-  else if (config.engine === 'codex') {
-    const cwd = running?.cwd ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved.rootDirectory);
-    const catalog = await within(Promise.resolve().then(() => modelCatalog.execute({ action: 'codex-models', directory: cwd ?? null, profileId: config.accountProfileId })));
-    defaults = catalog?.defaults;
-    models = modelChoices({ engine: 'codex', models: catalog?.models ?? [] }, config.model || defaults?.model);
-  } else models = modelChoices({ engine: 'gemini', models: (await within(modelCatalog.gemini({ action: 'gemini-models', profileId: config.accountProfileId })))?.models ?? [] });
+  const { models, defaults } = await listModels(config, folder ?? null);
   const agent = config.engine === 'custom' ? { name: customAgents?.look(config.agentId)?.name ?? config.agentId, ...customAgents?.settings(config.agentId, isChatRun(config)) ?? { models: false, permissions: false } } : null;
   const live = manager.takesModel(sessionId);
   return { ...base, ...(live ? { live } : {}), permissions: permissionLevel(config), model: config.model, ...(config.engine === 'codex' ? { effort: config.reasoningEffort } : config.engine === 'claude' ? { effort: config.effort ?? null } : {}), ...(defaults ? { defaults } : {}), models, ...(agent ? { agent } : {}) };
@@ -2299,7 +2309,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     changeSettings: async (change) => { if (!hub) throw new HubError('HUB_UNAVAILABLE', 'This computer cannot save settings right now.'); refuseDataWrite(); const { quietHours, ...preferences } = change;
       if (quietHours !== undefined) { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.'); await bots.execute({ action: 'bot-quiet-hours', quiet: quietHours && { from: quietHours.from, to: quietHours.to, timezone: bots.extra.quiet()?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone } }); }
       if (Object.values(preferences).some((value) => value !== undefined)) { hub.execute({ action: 'save-preferences', preferences: withPhoneSettings(hub.preferences(), preferences) }); void askWindow({ preferences: true }).catch(() => { /* No window: it reads the preferences when it opens. */ }); } },
-    start: (request) => startWork(request), copy: (device, id, directory) => remoteCopies ? remoteCopies.ask(device, id, directory) : Promise.reject(new HubError('WORKTREE_STORAGE', 'Trace was still opening on this computer.')), undo: (request) => undoRequest(request), aside: (sessionId, open) => askWindow({ aside: { sessionId, open } }), tables: (sessionId) => remoteTables(sessionId), openTable: (open) => openRemoteTable(open),
+    start: (request) => startWork(request), startModels, copy: (device, id, directory) => remoteCopies ? remoteCopies.ask(device, id, directory) : Promise.reject(new HubError('WORKTREE_STORAGE', 'Trace was still opening on this computer.')), undo: (request) => undoRequest(request), aside: (sessionId, open) => askWindow({ aside: { sessionId, open } }), tables: (sessionId) => remoteTables(sessionId), openTable: (open) => openRemoteTable(open),
     add: (engine, chat, like, agent, directory) => { if (directory && !remoteProjects().some((project) => folderKey(project.directory) === folderKey(directory))) return Promise.reject(new HubError('PROJECT_UNKNOWN', 'That folder is not one of this computer’s projects. Open it as a project in Trace on the computer first.')); return addChannel(engine, chat, like, agent, directory); }, projects: () => remoteProjects(), agents: () => customAgents?.looks() ?? [], engines: () => { const use = engineUse(); return BUILT_IN_ENGINES.filter((engine) => use[engine]); },
     chat: async (request) => await turnGate.deliver(request.sessionId, startsTurn(request), () => manager.chatRemote(request)),
     // Claude Code and Codex take an image from this computer's clipboard when they get their image key (Alt+V on

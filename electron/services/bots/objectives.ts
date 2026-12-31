@@ -109,7 +109,7 @@ export class Objectives {
   /** Whether a team's record has an objective that is neither done nor cancelled, read without taking it up; one that cannot be read counts, so nothing is lost by it. */
   unfinished(team: string) { try { const g = this.goals.get(team) ?? load(this.root, file(team), objectiveRecord.optional(), undefined); return Boolean(g && !['done', 'cancelled'].includes(g.state)); } catch { return true; } }
   using(directory: string) { return [...this.goals.values()].some(g => !['cancelled', 'done'].includes(g.state) && g.jobs.some(j => j.tree?.directory === directory)); }
-  private save(g: Objective) { const slept = this.slept(g); if (slept && !g.finished) g.slept = slept; save(this.root, file(g.team), objectiveRecord.parse(g)); }
+  private save(g: Objective) { const slept = this.slept(g); if (!g.finished && (slept || g.slept)) g.slept = slept; save(this.root, file(g.team), objectiveRecord.parse(g)); }
   private log(g: Objective, message: string, j?: ObjectiveJob) {
     g.log.push({ at: Date.now(), message: clean(message), ...(j ? { job: g.jobs.indexOf(j) + 1 } : {}) });
     g.log = g.log.slice(-240); this.save(g);
@@ -135,8 +135,8 @@ export class Objectives {
     this.closed = true; for (const a of this.active.values()) a.stop?.();
     this.keepSlept();
   }
-  /** Sleep since an objective's last step is kept for the next Trace: as this one closes, and once the computer is awake again, should Trace not get to close. */
-  private keepSlept() { for (const g of this.goals.values()) if (g.options.minutes && !g.finished && this.slept(g) > (g.slept ?? 0)) try { this.save(g); } catch { /* It then counts as time awake. */ } }
+  /** Sleep since an objective's last step is kept for the next Trace: as this one closes, and once the computer is awake again, should Trace not get to close. Less than was kept, too: a clock set ahead looks like sleep until it is set right. */
+  private keepSlept() { for (const g of this.goals.values()) if (g.options.minutes && !g.finished && this.slept(g) !== (g.slept ?? 0)) try { this.save(g); } catch { /* It then counts as time awake. */ } }
   stopAll(bot?: string) {
     for (const g of this.goals.values()) if (g.state === 'running' && (!bot || g.roster[bot])) this.hold(g, 'paused', 'Paused. Review saved work before resuming.');
   }

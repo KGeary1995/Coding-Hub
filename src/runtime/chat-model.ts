@@ -45,20 +45,20 @@ export async function changeModel(sessionId: string, change: ModelChange): Promi
 /** By the name the chat's header and button say ("Opus 5.6", "GPT-6.2 Sol"); one Trace has no such name for keeps the CLI's own. */
 export const named = (models: readonly ModelChoice[]) => models.map((item) => { const name = modelLabel(item.id); return { ...item, name: name === item.id ? item.name : name }; });
 
-/** The models a chat's agent offers its account, read once they are wanted (the menu is open): `models` is null until then. */
-export function useChatModels(config: AgentConfig, directory: string | null, wanted: boolean): { models: ModelChoice[] | null; defaults?: CodexDefaults; error: string } {
+/** The models a chat's agent offers its account, read once they are wanted (the menu is open): `models` is null until then. `away`: another computer's, which lists them itself. */
+export function useChatModels(config: AgentConfig, directory: string | null, wanted: boolean, away?: { id: string; read: () => Promise<{ models: ModelChoice[]; defaults?: CodexDefaults }> }): { models: ModelChoice[] | null; defaults?: CodexDefaults; error: string } {
   const { engine, accountProfileId } = config.engine === 'custom' ? { engine: 'custom' as const, accountProfileId: undefined } : config;
-  const claude = useClaudeModels(wanted && engine === 'claude', accountProfileId);
-  const key = JSON.stringify([engine, accountProfileId, engine === 'codex' ? directory : null]);
+  const claude = useClaudeModels(wanted && !away && engine === 'claude', accountProfileId);
+  const key = JSON.stringify([engine, accountProfileId, engine === 'codex' ? directory : null, ...(away ? [away.id] : [])]);
   const [listed, setListed] = useState<{ key: string; models: ModelChoice[] | null; defaults?: CodexDefaults; error: string }>({ key, models: null, error: '' });
   useEffect(() => {
-    if (!wanted || (engine !== 'codex' && engine !== 'gemini')) return;
+    if (!wanted || (!away && engine !== 'codex' && engine !== 'gemini')) return;
     let active = true;
-    const ask = engine === 'codex' ? workbench<CodexModelCatalog>({ action: 'codex-models', directory, profileId: accountProfileId }).then((catalog) => ({ models: modelChoices({ engine, models: catalog.models }, config.model || catalog.defaults?.model), defaults: catalog.defaults }))
-      : workbench<GeminiModelCatalog>({ action: 'gemini-models', profileId: accountProfileId }).then((catalog) => ({ models: modelChoices({ engine, models: catalog.models }) }));
+    const ask: Promise<{ models: ModelChoice[]; defaults?: CodexDefaults }> = away ? away.read() : engine === 'codex' ? workbench<CodexModelCatalog>({ action: 'codex-models', directory, profileId: accountProfileId }).then((catalog) => ({ models: modelChoices({ engine, models: catalog.models }, config.model || catalog.defaults?.model), defaults: catalog.defaults }))
+      : workbench<GeminiModelCatalog>({ action: 'gemini-models', profileId: accountProfileId }).then((catalog) => ({ models: modelChoices({ engine: 'gemini', models: catalog.models }) }));
     ask.then((found) => { if (active) setListed({ key, error: '', ...found, models: named(found.models) }); }, (failure: Error) => { if (active) setListed((current) => current.key === key && current.models ? current : { key, models: null, error: failure.message }); });
     return () => { active = false; };
   }, [wanted, key]);
-  if (engine === 'claude') return { models: named(claude.models), defaults: claude.defaults, error: '' };
+  if (engine === 'claude' && !away) return { models: named(claude.models), defaults: claude.defaults, error: '' };
   return listed.key === key ? listed : { models: null, error: '' };
 }

@@ -8,7 +8,7 @@ import type { ChannelEngine, CLIEngine } from '../../../shared/types';
 import type { AgentLook } from '../../../shared/agent-look';
 import { AGENT_ID } from '../../../shared/agent-definition';
 import type { AccountLabel } from '../../../shared/accounts';
-import { PAIRING_PREFIX, REMOTE_PORT, START_TEXT, type RemoteCopy, type RemoteStart, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelFactsMap, type RemoteChannelSettings, type RemoteProject, type RemoteTaskDetail, type RemoteTaskSave, type RemoteUsagePeriod, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState, type RunContext, type RemoteSide } from '../../../shared/remote';
+import { PAIRING_PREFIX, REMOTE_PORT, START_TEXT, type RemoteCopy, type RemoteStart, type RemoteStartModels, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelFactsMap, type RemoteChannelSettings, type RemoteProject, type RemoteTaskDetail, type RemoteTaskSave, type RemoteUsagePeriod, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState, type RunContext, type RemoteSide } from '../../../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../../../shared/chat';
 import { botSkillSchema, chatImage, chatRequestSchema, MAX_CHANNELS, modelValue, permissionLevelSchema } from '../../../shared/schemas';
 import { ChatReplayBuffer, forFollowers } from './chat-replay';
@@ -65,6 +65,8 @@ export interface RemoteHost {
   add?(engine: ChannelEngine, chat?: boolean, like?: string, agent?: string, directory?: string): Promise<void>;
   /** Starts work in one step (POST /api/channel-start): the folder and agent are checked before it is asked. */
   start?(request: RemoteStart): Promise<void>;
+  /** The models a new chat can start with (GET /api/start-models). */
+  startModels?(request: Pick<RemoteStart, 'engine' | 'agent' | 'directory'>): Promise<RemoteStartModels>;
   /** Makes a channel its own copy of a listed project (POST /api/worktree; remote-copies.ts); null while it is still being made. */
   copy?(device: string, id: string, directory: string): Promise<RemoteCopy | null>;
   /** Undo last turn of one of this computer's channels (POST /api/undo), as its tile asks for it. */
@@ -302,8 +304,11 @@ export const eventJSON = (value: unknown) => JSON.stringify(value).replace(/\u20
 const sizeSchema = z.object({ sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), cols: z.number().int().min(20).max(300), rows: z.number().int().min(6).max(200), force: z.boolean().optional() }).strict();
 const releaseSchema = z.object({ sessionId: z.string().min(1).max(100) }).strict();
 const addSchema = z.object({ engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean().optional(), like: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).optional(), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional() }).strict().refine((value) => !(value.directory && value.like), 'A channel takes its folder from one choice.').refine((value) => !(value.chat && value.engine === 'shell'), 'A terminal can’t be a chat.').refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent channel names its agent.');
+/** A model and an effort as a device names them. */
+const modelText = z.string().max(160).refine((value) => modelValue(value) !== null); const effortText = z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/);
 /** Work started in one step (RemoteStart): the text read whole, up to 6 bytes a character once JSON-escaped. */
-const startSchema = z.object({ id: z.uuid(), engine: z.enum(['claude', 'codex', 'gemini', 'custom']), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional(), text: z.string().trim().min(1).max(START_TEXT) }).strict().refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent is named.');
+const startSchema = z.object({ id: z.uuid(), engine: z.enum(['claude', 'codex', 'gemini', 'custom']), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional(), text: z.string().trim().min(1).max(START_TEXT), model: modelText.min(1).optional(), effort: effortText.optional() }).strict().refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent is named.');
+const startModelsSchema = z.object({ engine: z.enum(['claude', 'codex', 'gemini', 'custom']), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional() }).strict().refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent is named.');
 const START_BODY = START_TEXT * 6 + 4096;
 const copySchema = z.object({ id: z.uuid(), directory: z.string().min(1).max(1000).optional() }).strict();
 /** A chat message may carry 10 images of up to 14 MB of base64 each (chatRequestSchema). */
@@ -360,7 +365,7 @@ const resumeSchema = z.object({ key: z.string().min(1).max(200) }).strict();
 const handoffSchema = z.object({ project: z.string().min(1).max(80), title: z.string().trim().min(1).max(200), content: z.string().min(1).max(60000) }).strict();
 /** The limits the window's own fields have (a name of 100 characters, a model ID of 160 in its characters, its four levels: Auto is Ask for any agent but Claude, levelFor). */
 export const channelChangeSchema = z.object({ sessionId: z.string().min(1).max(100), title: z.string().trim().min(1).max(100).optional(), permissions: permissionLevelSchema.optional(),
-  model: z.string().max(160).refine((value) => modelValue(value) !== null).optional(), effort: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/).nullable().optional(), directory: z.string().min(1).max(1000).optional(), confirmFull: z.literal(true).optional() }).strict();
+  model: modelText.optional(), effort: effortText.nullable().optional(), directory: z.string().min(1).max(1000).optional(), confirmFull: z.literal(true).optional() }).strict();
 /**
  * A phone's change to this computer's everyday settings: only the fields of shared/phone-settings.ts (switches, three
  * numbers in the ranges the computer's own Settings keeps, and bots' quiet hours as two clock times), and at least one of
@@ -1467,6 +1472,17 @@ export class RemoteServer {
       if (!directory) return this.send(response, 409, { error: 'No project is open on this computer.' });
       try { const copy = await this.host.copy(device.id, parsed.data.id, directory); return this.send(response, copy ? 200 : 202, copy ?? { working: true }); }
       catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The copy could not be made.' }); }
+    }
+    // The models a new chat can start with, for the sheet that starts it: before there is a channel to read the settings of.
+    if (request.method === 'GET' && url.pathname === '/api/start-models') {
+      if (!this.me(device).canRun) return this.send(response, 403, { error: RUN_REFUSED });
+      const parsed = startModelsSchema.safeParse(Object.fromEntries(url.searchParams)); if (!parsed.success) return this.send(response, 400, { error: 'Unknown agent.' });
+      if (!this.host.startModels) return this.send(response, 409, { error: 'This computer cannot list its models right now.' });
+      const { directory: wanted, ...agent } = parsed.data; let directory: string | undefined;
+      if (agent.agent && !this.host.agents?.().some((item) => item.id === agent.agent)) return this.send(response, 400, { error: 'That agent is not turned on on this computer.' });
+      if (wanted) { const listed = listedFolder(wanted, this.host.projects?.() ?? []); if ('refusal' in listed) return this.send(response, 400, { error: listed.refusal }); directory = listed.directory; }
+      try { return this.send(response, 200, await this.host.startModels({ ...agent, ...(directory ? { directory } : {}) })); }
+      catch (error) { return this.send(response, 409, { error: error instanceof HubError ? error.message : 'The models could not be listed.' }); }
     }
     // Work in one step: a new channel in a project this computer lists, started and given the request. The same rights and checks as adding one.
     if (request.method === 'POST' && url.pathname === '/api/channel-start') {

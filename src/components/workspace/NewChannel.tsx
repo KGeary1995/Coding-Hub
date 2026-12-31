@@ -3,14 +3,17 @@ import { useShallow } from 'zustand/react/shallow';
 import { ArrowUp, Bot, Cloud, Copy, Folder, Info, Link2, Server, Paperclip, LoaderCircle, MessageSquare, Monitor, ShieldCheck, SquareChevronRight, UsersRound, X } from 'lucide-react';
 import { DEFAULT_ACCOUNT } from '../../../shared/accounts';
 import { BUILT_IN_ENGINES } from '../../../shared/engine-use';
-import type { PermissionLevel, SeatEngine } from '../../../shared/types';
+import { withModel } from '../../../shared/model-name';
+import type { RemoteStartModels } from '../../../shared/remote';
+import type { AgentConfig, PermissionLevel, SeatEngine } from '../../../shared/types';
 import { CLOUD_LEVEL_HELP, CLOUD_LEVEL_LABEL, cloudLevelsFor, type CloudLevel } from '../../../shared/cloud-sessions';
 import { addCloud, startInCloud } from '../../runtime/cloud-sessions';
 import { chooseCloud, useCloudChoice } from '../../state/cloud-store';
 import { ModelMenu } from '../chat/ModelMenu';
 import { levelsFor, PERMISSION_LABEL, permissionHelp } from '../../runtime/permissions';
 import { addProject } from '../../runtime/project-actions';
-import { choose, chosenFiles, skipSetup, startChannelOn, startNewChannel, useNewChannel, type NewChannelChoice } from '../../runtime/new-channel';
+import { choose, chooseModel, chosenFiles, modelKey, optionKey, skipSetup, startChannelOn, startNewChannel, useNewChannel, type NewChannelChoice } from '../../runtime/new-channel';
+import { workbench } from '../../runtime/workbench';
 import { accountLabel, refreshClaudeProfiles, useAccountStore } from '../../state/account-store';
 import { refreshAgents, useAgentStore } from '../../state/agent-store';
 import { useEngineUse } from '../../state/engine-use';
@@ -30,7 +33,6 @@ import { TableWays, TerminalWays } from './ChannelWays';
 const AGENT_NAME = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini' } as const;
 /** Who a new channel can be for: each agent used here on its own sign-in and on each account added for it, then the added agents that chat. */
 export interface AgentOption { value: string; group: string; label: string; choice: Pick<NewChannelChoice, 'engine' | 'agentId' | 'profileId'> }
-export const optionKey = (choice: Pick<NewChannelChoice, 'engine' | 'agentId' | 'profileId'>) => [choice.engine, choice.agentId ?? '', choice.profileId ?? ''].join('|');
 export function agentOptions(use: Record<'claude' | 'codex' | 'gemini', boolean>, profiles: { provider?: string; id: string; name: string }[], defaultName: string | undefined, agents: { id: string; name: string }[]): AgentOption[] {
   const option = (group: string, label: string, choice: AgentOption['choice']): AgentOption => ({ value: optionKey(choice), group, label, choice });
   return [...BUILT_IN_ENGINES.filter((engine) => use[engine]).flatMap((engine) => {
@@ -56,7 +58,14 @@ const CLOUD_NOTE = {
 function CloudModel({ engine, profileId, directory, disabled }: { engine: 'claude' | 'gemini'; profileId?: string; directory: string | null; disabled: boolean }) {
   const models = useCloudChoice((state) => state.models); const own = models[engine]; const base = createSession(engine).config; if (base.engine !== 'claude' && base.engine !== 'gemini') return null;
   const config = { ...base, model: own?.model ?? '', ...(engine === 'claude' && own?.effort ? { effort: own.effort } : {}), ...(profileId ? { accountProfileId: profileId } : {}) } as typeof base;
-  return <ModelMenu sessionId="" config={config} directory={directory} live={{ model: null }} running={false} busy={false} disabled={disabled} onError={() => {}} cloud={{ asked: null, when: 'What the session starts with. You can change a Claude Code session’s later, too.', choose: (change) => chooseCloud({ models: { ...models, [engine]: { ...own, ...(change.model ? { model: change.model } : {}), ...(change.effort !== undefined ? { effort: change.effort ?? undefined } : {}) } } }) }} />;
+  return <ModelMenu sessionId="" config={config} directory={directory} live={{ model: null }} running={false} busy={false} disabled={disabled} onError={() => {}} own={{ asked: null, fresh: true, when: 'What the session starts with. You can change a Claude Code session’s later, too.', choose: (change) => chooseCloud({ models: { ...models, [engine]: { ...own, ...(change.model !== undefined ? { model: change.model || undefined } : {}), ...(change.effort !== undefined ? { effort: change.effort ?? undefined } : {}) } } }) }} />;
+}
+/** A chat's model and effort before it starts, from what its agent lists for the account: on this computer, or on another (`there`), which is asked. */
+function StartModel({ engine, profileId, directory, there, disabled }: { engine: 'claude' | 'codex' | 'gemini'; profileId?: string; directory: string | null; there?: { id: string; name: string }; disabled: boolean }) {
+  const key = modelKey({ engine, ...(profileId ? { profileId } : {}) }, there?.id); const own = useNewChannel((state) => state.choice.models?.[key]);
+  const base = createSession(engine).config as Extract<AgentConfig, { engine: 'claude' | 'codex' | 'gemini' }>; const config = withModel({ ...base, ...(profileId ? { accountProfileId: profileId } : {}) } as typeof base, { model: own?.model ?? '', effort: own?.effort ?? null });
+  const away = there && { id: `${there.id}|${directory ?? ''}`, read: () => workbench<RemoteStartModels>({ action: 'linked-start-models', id: there.id, engine, ...(directory ? { directory } : {}) }) };
+  return <ModelMenu sessionId="" config={config} directory={directory} live={{ model: null }} running={false} busy={false} disabled={disabled} onError={() => {}} own={{ asked: null, fresh: true, defaults: true, ...(away ? { away } : {}), when: 'What the chat starts with. You can change it later, too.', choose: (change) => chooseModel(key, change) }} />;
 }
 /** A session started on claude.ai, in a terminal or on another computer, listed here by its link. */
 function CloudLink({ directory }: { directory: string | null }) {
@@ -149,6 +158,7 @@ export function NewChannel() {
         {cloud === 'codex' && <label className="tr-pick" title="The environment’s name or ID, from chatgpt.com/codex"><Server size={14} aria-hidden="true" /><input aria-label="Codex environment" placeholder="Environment name" maxLength={128} value={environment} disabled={Boolean(step) || !directory} onChange={(event) => { if (directory) chooseCloud({ environments: { ...cloudChoice.environments, [directory]: event.target.value } }); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); start(); } }} /></label>}
         {!cloud && <label className={`tr-pick ${choice.level}`} title={shown ? permissionHelp(shown.choice.engine, choice.level, true, agentName) : undefined}><ShieldCheck size={14} aria-hidden="true" /><select aria-label="What it may do" value={choice.level} disabled={Boolean(step)} onChange={level}>
           {levelsFor(shown?.choice.engine ?? 'claude').map((item) => <option key={item} value={item}>{PERMISSION_LABEL[item]}</option>)}</select></label>}
+        {!cloud && engine && engine !== 'custom' && <StartModel key={modelKey({ engine, profileId: shown?.choice.profileId }, there?.id)} engine={engine} profileId={shown?.choice.profileId} directory={there ? at?.directory ?? null : directory} there={there} disabled={Boolean(step)} />}
         {copies && <label className="tr-pick" title={cloud ? 'On the agent maker’s computers, not on this one' : choice.copy ? 'A separate copy of the project (a Git worktree), so it never touches the files another channel is changing' : 'The project’s own files'}>{cloud ? <Cloud size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}<select aria-label="Where it works" value={cloud ? 'cloud' : choice.copy ? 'copy' : 'here'} disabled={Boolean(step)} onChange={(event) => { const next = event.target.value; useNewChannel.setState({ cloud: next === 'cloud', error: '' }); if (next !== 'cloud') choose({ copy: next === 'copy' }); }}>
           <option value="here">Project folder</option><option value="copy">Its own copy</option>{!there && engine && engine !== 'custom' && <option value="cloud">In the cloud</option>}</select></label>}</div>
         <button type="button" className="icon-button" aria-label="Attach files" title={cloud ? 'Files and pictures cannot go to the cloud from here' : 'Attach files or images (or paste or drop them)'} disabled={Boolean(step || cloud)} onClick={() => file.current?.click()}><Paperclip size={16} /></button>
