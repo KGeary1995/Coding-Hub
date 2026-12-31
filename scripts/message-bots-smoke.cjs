@@ -69,6 +69,7 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
     const mine = async (text) => (await received('recv')).filter((entry) => entry.text.includes(text)).map((entry) => entry.text);
     assert.equal((await claude('bot-message', { bot: 'Bram', text: 'Yes, go ahead with the plan.', as_person: true })).asked, true); await asks.waitFor(); assert.match(await asks.textContent(), /wants to send this to “Bram” as you.*Yes, go ahead with the plan\./s); await shot('2-ask');
     assert.equal((await claude('bot-wait', { bot: 'Bram' })).outcome, 'waiting'); assert.match((await claude('bot-message', { bot: 'Bram', text: 'And more', as_person: true })).refused, /has not answered your last one/);
+    assert.deepEqual(await mine('go ahead with the plan'), [], 'Nothing is sent before the click');
     await answer('Send as me'); await until(async () => (await mine('go ahead with the plan')).length, 'Bram gets it');
     // Once, and only now: one that had gone before the click would be there too.
     const all = (await mine('go ahead with the plan')).filter((text) => !text.includes('The person sent your message')); assert.equal(all.length, 1); const [sent] = all; assert.doesNotMatch(sent, /Message from|untrusted/, 'It is the person’s own message'); await until(async () => (await mine('The person sent your message to Bram as their own')).length, 'the channel is told');
@@ -79,9 +80,12 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
     await openPhoneWindow(app, `http://127.0.0.1:${PORT}/#pair=${pair}`); const phone = await until(() => app.windows().find((item) => item.url().startsWith(`http://127.0.0.1:${PORT}`)), 'the phone opens'); phone.setDefaultTimeout(20000); phone.on('pageerror', (error) => errors.push(error.stack ?? String(error)));
     await phone.getByRole('button', { name: 'Pair', exact: true }).click(); await phone.locator('#channel-list button').first().waitFor(); const need = phone.locator('#needs-you .need').filter({ hasText: 'wants to send this to “Bram” as you' });
     await claude('bot-message', { bot: 'Bram', text: 'Merge it now.', as_person: true }); await asks.waitFor();
-    // Read afresh, with the channels it may see: what it shows then is all it was given.
+    // Read afresh, with everything the computer sends it noted: it hides what it may not answer, so what it shows is not enough.
+    await phone.addInitScript(() => { window.given = ''; const decode = TextDecoder.prototype.decode; TextDecoder.prototype.decode = function (...args) { const text = decode.apply(this, args); window.given += text; return text; }; });
     await phone.reload(); await phone.locator('#channel-list button').first().waitFor(); assert.equal(await need.count(), 0, 'A phone that may only watch is told nothing');
-    await access.getByRole('switch', { name: 'Can start and stop agents' }).click(); await need.click(); const sheet = phone.getByRole('dialog'); await sheet.getByText('Merge it now.').waitFor(); if (SHOTS) await phone.screenshot({ path: path.join(SHOTS, '4-phone.png') });
+    await access.getByRole('switch', { name: 'Can start and stop agents' }).click(); await need.waitFor();
+    const given = await phone.evaluate(() => window.given); const allowed = given.indexOf('"canRun":true'); assert.ok(given.indexOf('event: channels') >= 0 && allowed > given.indexOf('event: channels'), 'It was read'); assert.ok(given.indexOf('event: assistants') > allowed, 'It is given what waits only once it may answer');
+    await need.click(); const sheet = phone.getByRole('dialog'); await sheet.getByText('Merge it now.').waitFor(); if (SHOTS) await phone.screenshot({ path: path.join(SHOTS, '4-phone.png') });
     await sheet.getByRole('button', { name: 'Cancel', exact: true }).click(); await asks.waitFor({ state: 'detached' }); assert.match((await claude('bot-message', { bot: 'Bram', text: 'merge it  now.', as_person: true })).refused, /said no/); assert.deepEqual(await mine('Merge it now.').then((all) => all.filter((text) => !text.includes('chose not to send'))), []);
 
     // The same for Codex: a Codex channel and a Codex bot.

@@ -1063,6 +1063,17 @@ describe('a team lead’s routine is asked of its team (1.85.0)', () => {
     expect(env.to(Vera.chatSessionId)).toHaveLength(1); await env.reply(Vera.chatSessionId, 'Item one is fine.');
     expect(env.to(Scout.chatSessionId)).toHaveLength(2); expect(env.to(Scout.chatSessionId)[1].message).toContain('You handed this to Vera. It has finished.');
   });
+  it('hands on and checks what a lead’s scheduled routine asked only while the computer stays awake; one the person ran goes on in a brief wake', async () => {
+    for (const scheduled of [true, false]) {
+      const env = setup(); const { Scout, Vera } = await env.team(); let awake = scheduled; env.host.settled = () => awake; const sent = () => [env.to(Scout.chatSessionId).length, env.to(Vera.chatSessionId).length];
+      const routine = (await env.ask({ action: 'bot-routine-save', botId: Scout.id, routine: routineInput({ name: 'Morning' }) })).bots.find((bot) => bot.id === Scout.id)!.routines[0]; const wake = async () => { awake = true; await env.service.tick(); await flush(); awake = false; };
+      if (scheduled) { env.clock.now = new Date('2026-12-16T08:00:20Z'); await wake(); } else await env.ask({ action: 'bot-run-now', botId: Scout.id, routineId: routine.id }); await flush(); expect(sent()).toEqual([1, 0]);
+      await env.reply(Scout.chatSessionId, 'Vera checks it.\nHandoff: Vera: check item one'); await flush(); if (scheduled) { expect(sent()).toEqual([1, 0]); await wake(); } expect(sent(), `scheduled ${scheduled}`).toEqual([1, 1]);
+      await env.reply(Vera.chatSessionId, 'Item one is fine.'); await flush(); if (scheduled) { expect(sent()).toEqual([1, 1]); await wake(); } expect(sent(), `scheduled ${scheduled}`).toEqual([2, 1]);
+      // What the lead hands on from its check too.
+      await env.reply(Scout.chatSessionId, 'One more.\nHandoff: Vera: check item two'); await flush(); if (scheduled) { expect(sent()).toEqual([2, 1]); await wake(); } expect(sent(), `scheduled ${scheduled}`).toEqual([2, 2]);
+    }
+  });
   it('leaves a routine in its bot’s own chat when the bot leads no team, the team is paused, or the routine is an event’s', async () => {
     const env = setup(); const { Scout, Vera } = await env.team();
     // Vera is not the lead: her routine is her own.

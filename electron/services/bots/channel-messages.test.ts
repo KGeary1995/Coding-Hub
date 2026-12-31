@@ -26,7 +26,7 @@ async function setup(change: Partial<BotInput> = {}, channels: boolean | null = 
   const make = async (name: string, more: Partial<BotInput> = {}, on = channels) => (await service.execute({ action: 'bot-save', bot: { name, title: '', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: '' } as BotEngine, folder: { kind: 'project', directory: project }, instructions: '', facts: [], skills: [], apps: [], permissions: 'edits', routineLevel: 'edits', budgets: { minutesPerRun: 15, runsPerDay: 4 }, ...change, ...more }, ...(on === null ? {} : { channels: on }) }) as BotData).bots.find((bot) => bot.name === name)!;
   const bram = await make('Bram'); const from = { sessionId: 'session-1', channel: 1, title: 'Claude Code' };
   const send = (text: string, to = 'Bram', who = from, folder = project) => service.messageFromChannel(folder, to, who, text);
-  return { root, project, other, clock, delivered, turns, tables, service, start, make, bram, from, send };
+  return { root, project, other, host, clock, delivered, turns, tables, service, start, make, bram, from, send };
 }
 
 describe('messages from channels', () => {
@@ -52,6 +52,12 @@ describe('messages from channels', () => {
     expect(env.service.runReplies(env.bram.id, 5)).toEqual([expect.stringContaining('one line changed')]);
     // An agent's words shaped it: its lessons wait for the person.
     expect(env.service.data().bots[0].learning?.pending).toBe(1);
+  });
+  it('starts in a computer’s brief wake, as an agent at work asked; the bot’s own hand-off to another waits until it stays awake', async () => {
+    const env = await setup(); const tess = await env.make('Tess', {}, false); await env.service.execute({ action: 'bot-save', bot: input(tess), handoff: { acceptsFrom: [env.bram.id], instruction: '', target: 'chat', paused: false, acceptsOutside: true } }); let awake = false; env.host.settled = () => awake;
+    env.send('Check it'); await flush(); expect(env.delivered.map((item) => item.sessionId)).toEqual([env.bram.chatSessionId]);
+    env.service.chatEvent(env.bram.chatSessionId, 'assistant', false, 'Checked.\nHandoff: Tess: test it'); env.service.chatEvent(env.bram.chatSessionId, 'done'); await flush(); await env.service.tick(); expect(env.delivered).toHaveLength(1); expect(env.service.data().bots.find((bot) => bot.id === tess.id)!.state).toBe('queued');
+    awake = true; await env.service.tick(); expect(env.delivered.at(-1)!.sessionId).toBe(tess.chatSessionId);
   });
   it('knows only the bots of the channel’s project, by name', async () => {
     const env = await setup(); await env.make('Elsewhere', { folder: { kind: 'project', directory: env.other } }); await env.make('Off', {}, false);

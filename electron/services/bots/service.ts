@@ -272,7 +272,7 @@ interface Queued { id: string; botId: string; routineId: string; at: Date; fired
  * it handed on, once that work ended: which work message, whose, how it ended and what it said (23.4). It reads a bot's
  * words, so it is outside input too, at the lower of the lead's two levels.
  */
-interface RoomContext { /** The request came from a file in the team's inbox folder (section 23.14): outside text, never the person's words. */ inbox?: string; review?: { work: string; name: string; failed: boolean; text: string }; dailyId?: string; evidence?: string; panel?: 'review' | 'summary'; teamId: string; work: string; request: string; ask: string; routing?: true; from?: { botId: string; name: string; note: string }; chain?: Chain }
+interface RoomContext { /** The request came from a file in the team's inbox folder (section 23.14): outside text, never the person's words. */ inbox?: string; /** A lead's routine asked at its time, not by a Run now: what comes of it waits out a brief wake too (4.3). */ scheduled?: true; review?: { work: string; name: string; failed: boolean; text: string }; dailyId?: string; evidence?: string; panel?: 'review' | 'summary'; teamId: string; work: string; request: string; ask: string; routing?: true; from?: { botId: string; name: string; note: string }; chain?: Chain }
 /** Whether a room run spends one of its bot's runs a day: a request from the inbox folder (not the person typing), at its first turn only; not a hand-off or a check of one. */
 const countsToday = (room: RoomContext | undefined) => Boolean(room?.inbox && !room.from && !room.review);
 /** The routine as one run asks it: a Run now's `extra` after its instruction. */
@@ -1679,7 +1679,7 @@ export class BotService {
     return this.roomView(this.teamAt(team.directory));
   }
   /** One bot's part of a request: queued as its room run (its work message comes with its record), or a note why it is not. */
-  private roomAsk(teamId: string, bot: Bot, request: string, ask: string, extra: Pick<RoomContext, 'dailyId' | 'evidence' | 'panel' | 'routing' | 'from' | 'chain' | 'review' | 'inbox'>, quiet = false): Queued | undefined {
+  private roomAsk(teamId: string, bot: Bot, request: string, ask: string, extra: Pick<RoomContext, 'dailyId' | 'evidence' | 'panel' | 'routing' | 'from' | 'chain' | 'review' | 'inbox' | 'scheduled'>, quiet = false): Queued | undefined {
     if (this.pausedBot(bot)) { this.roomPost(teamId, { kind: 'note', botId: bot.id, text: `${bot.name} is paused and did not see this.` }); return undefined; }
     if (!this.roomTakes(bot)) { this.roomPost(teamId, { kind: 'note', botId: bot.id, text: `${bot.name} is a Gemini CLI bot, which has no chat in Trace, so it cannot take requests here.` }); return undefined; }
     if (this.atTable(bot)) { this.roomPost(teamId, { kind: 'note', botId: bot.id, text: tableNote(bot.name) }); return undefined; }
@@ -1709,7 +1709,7 @@ export class BotService {
       const [, request] = this.rooms.post(record.id, { kind: 'note', botId: bot.id, text: clip(`${bot.name}’s routine “${routine.name}” asks the team (${item.fired}):`, 2000) }, { kind: 'person', text: ask, ask, to: [] });
       const at = this.queue.indexOf(item); if (at >= 0) this.queue.splice(at, 1);
       this.finish(item, { result: 'done', startedAt: this.now().toISOString(), where: 'chat', note: 'Asked of the team in its Team room, where the work and its result are.' }, false);
-      this.roomAsk(record.id, bot, request, ask, { routing: true }, true);
+      this.roomAsk(record.id, bot, request, ask, { routing: true, ...(item.manual ? {} : { scheduled: true as const }) }, true);
       return true;
     } catch { return false; }
   }
@@ -2015,7 +2015,7 @@ export class BotService {
       const team = this.roomTeam(room.teamId); const lead = team.find((bot) => bot.id === room.from!.botId); if (!lead) return;
       // In another team by now, it is called what its work message in this room says.
       const name = this.namesOf(team).get(botId) ?? messages.find((message): message is RoomWork => message.kind === 'work' && message.id === room.work)?.name ?? 'a teammate';
-      this.roomAsk(room.teamId, lead, room.request, room.ask, { routing: true, chain: room.chain, ...(room.inbox ? { inbox: room.inbox } : {}), review: { work: room.work, name, failed: state === 'failed', text: text ?? '' } });
+      this.roomAsk(room.teamId, lead, room.request, room.ask, { routing: true, chain: room.chain, ...(room.inbox ? { inbox: room.inbox } : {}), ...(room.scheduled ? { scheduled: true as const } : {}), review: { work: room.work, name, failed: state === 'failed', text: text ?? '' } });
       this.host.changed(); setTimeout(() => void this.pump().catch(() => {}), 0);
     } catch { /* Not checked: the answer is in the room, and the person can ask the lead. */ }
   }
@@ -2059,7 +2059,7 @@ export class BotService {
       try { this.handoffs.add({ ...entry, runIds: [runId], result: 'sent' }); } catch { refuse(REFUSED.log(sender.name, name), true, 'log'); return; }
       this.appendNote(botId, runId, `Handed to ${to!.name}: ${job.length > 200 ? `${job.slice(0, 199)}…` : job}`);
       this.roomPost(room.teamId, { kind: 'handoff', from: sender.id, fromName: sender.name, to: to!.id, toName: to!.name, note: job });
-      const item = this.roomAsk(room.teamId, to!, room.request, room.ask, { from: { botId: sender.id, name: sender.name, note: job }, chain: { chain: at.chain, step }, ...(room.inbox ? { inbox: room.inbox } : {}) });
+      const item = this.roomAsk(room.teamId, to!, room.request, room.ask, { from: { botId: sender.id, name: sender.name, note: job }, chain: { chain: at.chain, step }, ...(room.inbox ? { inbox: room.inbox } : {}), ...(room.scheduled ? { scheduled: true as const } : {}) });
       if (item) { try { this.handoffs.queued(runId, item.id); } catch { /* Kept in memory; a quit then does not catch this one up. */ } }
       });
       this.host.changed(); void this.pump().catch(() => {});
@@ -2215,8 +2215,8 @@ export class BotService {
     for (const item of [...this.queue]) {
       // A bot whose run is being started (another pump awaits its chat or its CLI) is not started twice.
       if (this.objectives.busy(item.botId) || this.active.has(item.botId) || this.starting.has(item.botId) || !this.queue.includes(item) || this.runnerGoing(item.botId)) continue;
-      // In a computer's brief wake only what a person or an agent at work asked for starts (no daily review, nothing from a team's inbox folder); the rest at a tick once it stays awake.
-      if (!item.manual && !item.channel && (!item.room || item.room.dailyId || item.room.inbox) && !this.awakeNow()) continue;
+      // In a computer's brief wake only what a person or an agent at work asked for starts (no daily review, nothing from a team's inbox folder or of a lead's scheduled routine); the rest at a tick once it stays awake.
+      if (!item.manual && !item.channel && (!item.room || item.room.dailyId || item.room.inbox || item.room.scheduled) && !this.awakeNow()) continue;
       if (this.host.held()) return;
       if (item.room?.dailyId && this.starting.size + [...this.active.values()].filter((run) => run.room?.dailyId).length >= BOT_CHAT_LIMIT) continue;
       this.starting.add(item.botId);

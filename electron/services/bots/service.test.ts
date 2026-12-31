@@ -168,6 +168,16 @@ describe('BotService', () => {
     slept = 0; await service.tick(); expect(service.store.runs(bot.id).find((run) => run.id === going.id)).toMatchObject({ result: 'failed', note: RUNNER_LOST_NOTE }); expect(service.data().bots[0].state).toBe('running');
   });
 
+  it('lets a bot’s next run go once the runner, not reached or gone, has not said for 2 minutes that it still runs one', async () => {
+    for (const how of ['not reached', 'gone'] as const) {
+      const { service, host, clock, runner, runnerOn } = setup('2026-12-07T13:00:20Z'); const bot = (await service.execute({ action: 'bot-save', bot: botInput({ budgets: { runsPerDay: 24, minutesPerRun: 10 } }) }) as BotData).bots[0]; const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() }) as BotData).bots[0].routines[0];
+      runnerOn(); clock.now = new Date('2026-12-07T15:00:00Z'); runner.fired.push({ id: randomUUID(), routineId: routine.id, botId: bot.id, at: '2026-12-07T14:00:00.000Z', checkedAt: '2026-12-07T14:00:00.000Z', startedAt: '2026-12-07T14:00:00.000Z' }); await service.tick();
+      await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }).catch(() => {}); expect(service.data().bots[0].state).toBe('queued');
+      if (how === 'gone') host.runner = () => null; else runner.firedRoutines = async () => { throw new Error('gone'); };
+      clock.now = new Date('2026-12-07T15:01:00Z'); await service.tick(); expect(service.data().bots[0].state, how).toBe('queued'); clock.now = new Date('2026-12-07T15:03:00Z'); await service.tick(); expect(service.data().bots[0].state, how).toBe('running');
+    }
+  });
+
   it('goes on asking in a task’s channel once its routine or bot is deleted, its next run has another, and after a restart', async () => {
     for (const engine of ['claude', 'codex', 'gemini'] as const) for (const how of ['routine', 'bot', 'next run'] as const) {
       const { service, host, board, root, clock } = setup('2026-12-07T13:00:20Z'); const bot = (await service.execute({ action: 'bot-save', bot: botInput({ engine: { engine, model: '' }, folder: { kind: 'project', directory: os.tmpdir() }, permissions: 'ask' }) }) as BotData).bots[0];
@@ -187,7 +197,7 @@ describe('BotService', () => {
   });
 
   it('is told by the app when the computer slept, and the app’s own runs leave it out too', () => {
-    const main = fs.readFileSync(path.join(__dirname, '..', '..', 'main.ts'), 'utf8'); expect(main).toContain('slept: (since) => sleepWatch.slept(since), settled: () => sleepWatch.settled(),'); expect(main).toContain('slept: (since) => sleepWatch.slept(since),\n    bots: () => bots?.store.bots() ?? [],');
+    const main = fs.readFileSync(path.join(__dirname, '..', '..', 'main.ts'), 'utf8'); expect(main).toContain('slept: (since) => sleepWatch.slept(since), settled: () => sleepWatch.settled(),'); expect(main).toContain('talk: {\n      slept: (since) => sleepWatch.slept(since),'); expect(main).toContain('slept: (since) => sleepWatch.slept(since),\n    bots: () => bots?.store.bots() ?? [],');
     expect(main).toContain('run: (spawn, minutes, idleSeconds) => sealedRun(spawn, minutes, idleSeconds),'); expect(main).toContain('new SleepWatch().start()');
   });
 

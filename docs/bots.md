@@ -191,10 +191,12 @@ custom agent's routine, a Gemini CLI bot's and every `task` routine open a chann
   Times that pass while a routine, its bot or every bot is paused are not made up: resuming sets `checkedAt` to now,
   as resuming a scheduled job did. `missed` stays only on records made before (and on those an older runner sends).
 - **Sleep** (from 1.126.2, `shared/awake-time.ts`): the time the computer slept is left out of a run's minutes (a run on
-  its own, in a chat and in the runner), of a chat turn's time with no sign of work, of a hold's 30 minutes and of how
-  long a Discord turn is waited for. A sleeping Mac wakes for a moment now and then: 86 of 88 such wakes looked at were
+  its own, in a chat and in the runner), of a chat turn's time with no sign of work, of a hold's 30 minutes, and in
+  Discord of how long a turn is waited for, a message waits for a busy bot and an approval waits for its answer (section 19). A sleeping Mac wakes for a moment now and then: 86 of 88 such wakes looked at were
   over within 45 seconds. So in the first minute after sleep nothing starts that a schedule or an event asks for, in
-  Trace and in the runner; what the person asks for (in a Team room too) or a channel's agent does. A team's
+  Trace and in the runner; what the person asks for (in a Team room too) or a channel's agent does. What a team lead's scheduled routine sets
+  going in the Team room (its jobs to teammates and its checks of them, 23.4) waits as the routine does; after a quit of
+  Trace in between, what is taken up again counts as asked for. A team's
   daily review whose minute passes in that wait, or in a brief wake, starts once the computer stays awake, that day only. Before, a standup that began
   in a 2-second wake was "Stopped after 10 minutes" 16 minutes later, having worked for none of them. Sleep is seen as a
   look at the clock, taken every 5 seconds, that comes over 30 seconds late, alike on Windows and macOS. A task
@@ -1731,7 +1733,7 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
   queue drains. While one of
   its routines runs or is being started, or Trace holds every run (an update installing, a backup) (`busy`), or the
   window holds it (`held`), Trace answers once "Busy with a routine; I'll answer after." (or "Busy in Trace right now"),
-  tries again every 30 seconds, and after 30 minutes says it was not sent. A routine due meanwhile is held by the window
+  tries again every 30 seconds, and after 30 minutes awake says it was not sent. A routine due meanwhile is held by the window
   (the chat is replying), as for any chat turn.
 - **The reply:** the turn's last assistant text, with keys and passwords masked (`redactSecrets`), posted in the channel
   when its `done` comes (split as posts are, no mentions, no previews; not counted toward the 30 posts an hour). A `done`
@@ -1794,7 +1796,7 @@ says so; other late messages and commands are answered. Commands work while Talk
   the request. The day's count is in `discord.json` `today.approvals`.
 - **Answered in Trace** (`permission-done`, also when the chat ends): the message is edited (PATCH, buttons removed) to
   "Answered in Trace.", also when that came while it was being posted.
-- **Nobody answers** within the bot's wait (5 to 60 minutes, default 15): answered No, the message says "No answer in 15
+- **Nobody answers** within the bot's wait (5 to 60 minutes the computer is awake, default 15): answered No, the message says "No answer in 15
   min, so I said no.", and a desktop notice says so. The interaction token (15 minutes) is not needed for this: the bot
   edits its own message.
 

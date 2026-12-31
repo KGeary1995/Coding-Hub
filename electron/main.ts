@@ -1956,6 +1956,7 @@ else app.whenReady().then(() => {
     // Owners talk to bots from Discord (docs/bots.md, section 19): their messages are capped turns in the bot's chat, a few
     // words are commands, and approvals are answered here as from a phone (chatRemote), never raising a chat's level.
     talk: {
+      slept: (since) => sleepWatch.slept(since),
       turn: (botId, text, images, level, marker) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return bots.discordTurn(botId, text, images, level, marker); },
       run: async (botId, name) => {
         if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.');

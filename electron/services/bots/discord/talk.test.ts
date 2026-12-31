@@ -33,11 +33,14 @@ let during: ((text: string) => void) | null;
 let approvalWait = 60_000;
 /** How long a turn waits once its chat failed before taking the message. */
 let failedWait = 60_000;
+/** How long the computer slept, as Trace would say; how often a turn was tried. */
+let slept = 0; let tries = 0;
 function talkHost(): TalkHost {
   // This test's own list: a notice that comes once its test is over (it follows Discord's answer) is not the next test's.
   const told = notes;
   return {
-    turn: async (botId, text, images, level, marker) => { if (hold) await hold; if (answer === 'sent') { turns.push({ botId, text, images, level, marker }); during?.(text); } return answer; },
+    slept: () => slept,
+    turn: async (botId, text, images, level, marker) => { tries++; if (hold) await hold; if (answer === 'sent') { turns.push({ botId, text, images, level, marker }); during?.(text); } return answer; },
     run: async (botId, routine) => { if (routine === 'Broken') throw new HubError('ROUTINE_BUSY', 'This routine’s last run is still going.'); if (routine === 'Leaky') throw new Error('ENOENT C:\Users\kim\secret.txt'); did.push(`run ${routine}`); },
     pause: (botId, paused) => { did.push(`${paused ? 'pause' : 'resume'} ${botId}`); return pausedView; }, resumeAll: () => { did.push('resume all'); }, stop: (by) => { did.push(`stop by ${by}`); }, interrupt: (sessionId) => { did.push(`interrupt ${sessionId}`); }, paused: () => pausedState,
     status: () => '**Ops** is idle.', routineIn: () => routineIn,
@@ -52,7 +55,7 @@ beforeEach(async () => {
   // Both in one team, so each channel is named after its bot alone (docs/bots.md, section 24).
   bots = [{ id: OPS, name: 'Ops', team: HUB, discord: {}, engine: 'claude', permissions: 'full', chatSessionId: OPS_CHAT, routines: ['Morning check', 'Broken', 'Leaky'], minutesPerRun: 30 },
     { id: CODEX, name: 'Coder', team: HUB, discord: {}, engine: 'codex', permissions: 'edits', chatSessionId: '55555555-5555-4555-8555-555555555555', routines: [], minutesPerRun: 30 }];
-  pausedView = undefined; turns = []; answer = 'sent'; answers = []; approvalWait = 60_000; failedWait = 60_000; did = []; notes = []; routineIn = false; downloads = []; pausedState = null; hold = null; during = null; now = new Date('2026-12-09T10:00:00');
+  slept = 0; tries = 0; pausedView = undefined; turns = []; answer = 'sent'; answers = []; approvalWait = 60_000; failedWait = 60_000; did = []; notes = []; routineIn = false; downloads = []; pausedState = null; hold = null; during = null; now = new Date('2026-12-09T10:00:00');
   fake.members.set(PERSON.id, { username: PERSON.username, global_name: PERSON.global_name });
   service = make();
 });
@@ -90,6 +93,18 @@ describe('Discord: owners’ messages become turns in the bot’s chat', () => {
     reply('Done.'); await until(() => last(ops)?.content === 'Done.');
     bots = bots.map((bot) => bot.id === OPS ? { ...bot, permissions: 'ask' } : bot);
     fake.say(PERSON, 'and the changelog', ops, GUILD); await until(() => turns.length === 2); expect(turns[1].level).toBe('ask');
+  });
+
+  it('gives up on a message once its bot was busy for 30 minutes, not counting the time the computer slept', async () => {
+    await paired(); const ops = channelOf('ops'); const gaveUp = () => posts(ops).some((message) => /stayed busy for 30 minutes/.test(message.content)); const again = async () => { const before = tries; await vi.waitFor(() => expect(tries).toBeGreaterThan(before + 1), { timeout: 5000 }); };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
+    try {
+      // Still waiting after a sleep, tried again and still busy: sent once the bot is free.
+      answer = 'busy'; fake.say(PERSON, 'when you can', ops, GUILD); await again(); slept = 40 * 60_000; sleepFor(slept); await again(); expect(gaveUp()).toBe(false);
+      answer = 'sent'; await vi.waitFor(() => expect(turns).toHaveLength(1), { timeout: 5000 }); reply('Done.'); await vi.waitFor(() => expect(last(ops)?.content).toBe('Done.'), { timeout: 5000 });
+      // As long, awake.
+      slept = 0; answer = 'busy'; fake.say(PERSON, 'and this', ops, GUILD); await again(); sleepFor(31 * 60_000); await vi.waitFor(() => expect(gaveUp()).toBe(true), { timeout: 5000 }); expect(turns).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
   });
 
   it('says so when no reply comes within the bot’s minutes, not counting the time the computer slept', async () => {
@@ -252,6 +267,16 @@ describe('Discord: approvals as buttons', () => {
     expect(fake.messages.find((item) => item.id === message.id)!.components).toEqual([]);
     approvalWait = 150; chat(permission('r2')); await until(() => answers.length === 1); expect(answers[0]).toEqual({ requestId: 'r2', allow: false });
     await until(() => posts(ops).some((item) => /No answer in 15 min, so I said no\./.test(item.content)));
+  });
+
+  it('is not declined because the computer slept: its minutes count only the time awake', async () => {
+    const { ops } = await asked(); approvalWait = 15 * 60_000;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
+    try {
+      chat(permission('r2')); await vi.waitFor(() => expect(customIds(last(ops))[0]?.custom_id).toBeTruthy(), { timeout: 5000 });
+      sleepFor(40 * 60_000); await vi.advanceTimersByTimeAsync(14 * 60_000); expect(answers).toEqual([]);
+      await vi.advanceTimersByTimeAsync(2 * 60_000); expect(answers).toEqual([{ requestId: 'r2', allow: false }]);
+    } finally { vi.useRealTimers(); }
   });
 
   it('a question with up to 5 choices gets a button each; more is answered in Trace', async () => {

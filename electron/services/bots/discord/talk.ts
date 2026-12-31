@@ -42,6 +42,8 @@ export interface TalkHost {
   answer(reference: { sessionId: string; runId: string }, requestId: string, allow: boolean, allowEdits?: boolean, answers?: Record<string, string>): void;
   /** Stops the reply under way in that chat, as its Stop does (a message Discord's stop came too late to hold back). */
   interrupt(sessionId: string): void;
+  /** Milliseconds the computer slept since a time (SleepWatch), which a message's wait leaves out; none: never slept. */
+  slept?(since: number): number;
   /** A desktop notice in Trace. */
   notify(title: string, body: string): void;
   /** Tests: a picture's download, and shorter waits (a busy bot's retry; an approval's minutes as milliseconds). */
@@ -73,7 +75,7 @@ interface Waiting { text: string; images: ChatImage[]; author: string; late: boo
  */
 interface Turn { botId: string; sessionId: string; marker: string; late: boolean; seen: boolean; stopped?: boolean; /** An error ended a reply before the chat took this message: how it is said if the chat never does (arm). */ failed?: string; reply: string; problem?: string; typing: ReturnType<typeof setInterval> | null; limit: AwakeTimer | null }
 /** An approval posted in Discord: what answers it, the message that shows it, who may answer, and when it counts as No. */
-interface Approval { botId: string; bot: string; sessionId: string; runId: string; requestId: string; channelId: string; messageId: string | null; content: string; what: string; minutes: number; options: string[] | null; question: string | null; timer: ReturnType<typeof setTimeout> | null; settled: boolean; /** Whether "Yes, and allow edits for this chat" was offered: a press of `e` counts only then. */ edits: boolean }
+interface Approval { botId: string; bot: string; sessionId: string; runId: string; requestId: string; channelId: string; messageId: string | null; content: string; what: string; minutes: number; options: string[] | null; question: string | null; timer: AwakeTimer | null; settled: boolean; /** Whether "Yes, and allow edits for this chat" was offered: a press of `e` counts only then. */ edits: boolean }
 /** How long a message waits while its bot is busy, how often it is tried again, and how often the typing indicator is sent (Discord's lasts 10 s). */
 export const WAIT_LIMIT_MS = 30 * 60_000; export const RETRY_MS = 30_000; export const FAILED_MS = 30_000; export const TYPING_MS = 8_000;
 /** Messages that may wait for one bot at a time; pages a catch-up reads per channel at most. */
@@ -108,7 +110,7 @@ export class DiscordTalk {
   /** Trace is closing, or Discord disconnected: timers stop; approvals waiting in Discord are left to Trace (their chats still ask there). */
   close() {
     for (const turn of this.turns.values()) this.quiet(turn); for (const timer of this.retries.values()) clearTimeout(timer);
-    for (const approval of this.approvals.values()) { if (approval.timer) clearTimeout(approval.timer); if (approval.messageId) this.dropped.push({ channel: approval.channelId, message: approval.messageId, content: approval.content }); }
+    for (const approval of this.approvals.values()) { approval.timer?.clear(); if (approval.messageId) this.dropped.push({ channel: approval.channelId, message: approval.messageId, content: approval.content }); }
     this.turns.clear(); this.retries.clear(); this.waiting.clear(); this.approvals.clear(); this.byRequest.clear(); this.sending.clear(); this.rejected.clear();
   }
   private quiet(turn: Turn) { if (turn.typing) clearInterval(turn.typing); if (turn.limit) turn.limit.clear(); turn.typing = turn.limit = null; }
@@ -212,7 +214,7 @@ export class DiscordTalk {
     if (answer !== 'sent') {
       // Stopped from Discord meanwhile: its stop already said so, and what waited was dropped; what came after the stop (resume all, a new message) goes now.
       this.drop(turn); if (turn.stopped) return this.pump(botId);
-      if (Date.now() - next.since > WAIT_LIMIT_MS) { list!.shift(); await this.port.reply(botId, `Not sent: ${plain(bot.name)} stayed busy for 30 minutes. Send it again.`); return this.pump(botId); }
+      if (Date.now() - next.since - (this.host.slept?.(next.since) ?? 0) > WAIT_LIMIT_MS) { list!.shift(); await this.port.reply(botId, `Not sent: ${plain(bot.name)} stayed busy for 30 minutes. Send it again.`); return this.pump(botId); }
       if (!next.told) { next.told = true; await this.port.reply(botId, answer === 'busy' ? 'Busy with a routine; I’ll answer after.' : 'Busy in Trace right now; I’ll answer after.'); }
       if (!this.retries.has(botId)) { const timer = setTimeout(() => { this.retries.delete(botId); void this.pump(botId).catch(() => {}); }, this.host.timing?.retryMs ?? RETRY_MS); timer.unref?.(); this.retries.set(botId, timer); }
       return;
@@ -292,7 +294,8 @@ export class DiscordTalk {
     const minutes = approvalMinutes(bot.discord);
     const approval: Approval = { botId: bot.id, bot: bot.name, sessionId, runId, requestId: event.requestId, channelId, messageId: null, content: `${content}\nAnswer within ${minutes} minutes, or it counts as No.`, what: `${event.toolName}: ${summary}`.slice(0, 120), minutes, options: question ? question.options.map((option) => option.label) : null, question: question?.question ?? null, timer: null, settled: false, edits: !question && edits };
     this.approvals.set(nonce, approval); this.byRequest.set(`${sessionId}:${event.requestId}`, nonce);
-    approval.timer = setTimeout(() => void this.expire(nonce).catch(() => {}), this.host.timing?.approvalMs?.(minutes) ?? minutes * 60_000); approval.timer.unref?.();
+    // Time awake only: a computer that slept on the question asks on for what was left of it, as nobody could press a button meanwhile.
+    approval.timer = new AwakeTimer(this.host.timing?.approvalMs?.(minutes) ?? minutes * 60_000, () => void this.expire(nonce).catch(() => {}));
     const posted = await this.post(channelId, approval.content, [{ type: COMPONENT.ACTION_ROW, components: buttons }]).catch(() => null);
     if (!posted) { this.forget(nonce); return; }
     approval.messageId = posted;
@@ -310,7 +313,7 @@ export class DiscordTalk {
     if (!approval.messageId) return Promise.resolve(); return this.port.rest.request('PATCH', `/channels/${approval.channelId}/messages/${approval.messageId}`, { content: `${approval.content}\n\n${outcome}`, components: [], allowed_mentions: { parse: [] } }).then(() => {}, () => {});
   }
   private forget(nonce: string) {
-    const approval = this.approvals.get(nonce); if (!approval) return null; if (approval.timer) clearTimeout(approval.timer); this.approvals.delete(nonce); this.byRequest.delete(`${approval.sessionId}:${approval.requestId}`);
+    const approval = this.approvals.get(nonce); if (!approval) return null; approval.timer?.clear(); this.approvals.delete(nonce); this.byRequest.delete(`${approval.sessionId}:${approval.requestId}`);
     if (approval.messageId) { const message = approval.messageId; try { this.port.setPending((list) => list.filter((item) => item.message !== message)); } catch { /* Said at the next start instead. */ } }
     return approval;
   }
