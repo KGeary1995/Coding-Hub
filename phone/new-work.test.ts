@@ -1,0 +1,35 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { RemoteProject, RemoteStartModels } from '../shared/remote';
+import { NewWork, offered } from './new-work';
+
+const list = (id: string): RemoteStartModels => ({ models: [{ id, name: id }] }); const project = (directory: string): RemoteProject[] => [{ directory, name: directory, open: true }];
+/** An answer given when the test says so. */
+const held = <T,>() => { let give!: (value: T) => void; let fail!: (error: Error) => void; const answer = new Promise<T>((resolve, reject) => { give = resolve; fail = reject; }); return { read: () => answer, give, fail }; };
+const HERE = { id: null }; const MINI = { id: 'mini' }; const turn = () => new Promise((resolve) => setTimeout(resolve));
+const sheet = () => { const seen: string[] = []; const projects: string[] = []; const work: NewWork<{ id: string | null }> = new NewWork(HERE as { id: string | null }, (listed) => projects.push(...listed.map((item) => item.directory)), () => seen.push(work.found.models[0]?.id ?? 'none')); return { work, seen, projects }; };
+
+describe('what the phone’s + lists', () => {
+  it('is the latest agent’s models, however late an earlier one answers', async () => {
+    const { work, seen } = sheet(); const claude = held<RemoteStartModels>(); const codex = held<RemoteStartModels>();
+    work.models(claude.read); work.models(codex.read); codex.give(list('gpt')); await turn(); claude.give(list('opus')); await work.settled(); expect(work.found).toEqual(list('gpt')); expect(seen).toEqual(['none', 'none', 'gpt']);
+  });
+  it('is waited for by a Start pressed early: the projects, then the models asked once they are there', async () => {
+    const first = held<RemoteProject[]>(); const claude = held<RemoteStartModels>(); const work: NewWork<{ id: string | null }> = new NewWork(HERE as { id: string | null }, () => work.models(claude.read), () => {}); let done = false;
+    work.open(HERE, first.read); const start = work.settled().then(() => { done = true; }); first.give([]); await turn(); expect(done).toBe(false); claude.give(list('opus')); await start; expect(work.found).toEqual(list('opus'));
+  });
+  it('waits for the projects also when another agent was chosen before they were there', async () => {
+    const { work, projects } = sheet(); const first = held<RemoteProject[]>(); let done = false; work.open(HERE, first.read); work.models(async () => list('gpt')); const start = work.settled().then(() => { done = true; }); await turn(); expect(done).toBe(false); first.give(project('/app')); await start; expect(projects).toEqual(['/app']);
+  });
+  it('stays with its computer when the phone goes over to another and an agent is chosen then, until it is opened for that one', async () => {
+    const { work, projects } = sheet(); work.open(HERE, async () => project('/here')); await work.settled(); const ask = vi.fn(async (_on: { id: string | null }) => list('opus'));
+    work.models(ask); await work.settled(); expect(ask).toHaveBeenLastCalledWith(HERE); expect(work.on).toBe(HERE);
+    const read = vi.fn(async (_on: { id: string | null }) => project('/there')); work.open(MINI, read); expect(work.found.models).toEqual([]); await work.settled(); expect(read).toHaveBeenCalledExactlyOnceWith(MINI); expect(work.on).toBe(MINI); expect(projects).toEqual(['/here', '/there']); work.models(ask); expect(ask).toHaveBeenLastCalledWith(MINI);
+  });
+  it('drops the projects and models of the computer before, answered late', async () => {
+    const { work, projects } = sheet(); const old = held<RemoteProject[]>(); const models = held<RemoteStartModels>(); work.open(HERE, old.read); work.models(models.read); work.open(MINI, async () => project('/there')); old.give(project('/here')); models.give(list('opus')); await work.settled(); await turn(); expect(projects).toEqual(['/there']); expect(work.found.models).toEqual([]);
+  });
+  it('is no models from a Trace that has no such list', async () => { const { work } = sheet(); work.models(async () => { throw new Error('Not found.'); }); await work.settled(); expect(work.found.models).toEqual([]); });
+  it('keeps the model chosen last when the agent did not answer in time, and only then', () => {
+    expect(offered({ models: [], unlisted: true }, { model: 'gpt-6.2-sol' })).toEqual([{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }]); expect(offered({ models: [], unlisted: true })).toEqual([]); expect(offered({ models: [] }, { model: 'gpt-6.2-sol' })).toEqual([]); expect(offered({ ...list('new'), unlisted: true }, { model: 'old' })).toEqual(list('new').models);
+  });
+});

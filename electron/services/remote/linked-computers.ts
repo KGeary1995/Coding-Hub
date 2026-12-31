@@ -112,7 +112,7 @@ const UNDO_RESULT = z.object({ files: z.number().int().min(0), status: UNDO_STAT
 /** The models an agent there lists, and what it starts with when none is chosen. */
 const MODELS = { defaults: z.object({ model: z.string().max(160).optional(), effort: z.string().max(40).optional() }).optional(),
   models: z.array(z.object({ id: z.string().min(1).max(160), name: z.string().max(200), defaultEffort: z.string().max(40).optional(), efforts: z.array(z.string().max(40)).max(20).optional() })).max(500) };
-const START_MODELS = z.object(MODELS);
+const START_MODELS = z.object({ ...MODELS, unlisted: z.literal(true).optional() });
 /** Another computer's channel settings (its GET /api/channel-settings, from 1.27): fields it adds later are dropped, long lists cut. */
 const SETTINGS_SCHEMA = z.object({ sessionId: z.string().min(1).max(100), title: z.string().max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean(), running: z.boolean(),
   permissions: permissionLevelSchema.optional(), model: z.string().max(160).optional(), effort: z.string().max(40).nullable().optional(), live: z.boolean().optional().catch(undefined),

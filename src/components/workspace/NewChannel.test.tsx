@@ -57,6 +57,14 @@ describe('the model and effort of a chat before it starts', () => {
     await act(async () => { useNewChannel.setState({ choice: { ...useNewChannel.getState().choice, engine: engine === 'claude' ? 'codex' : 'claude' } }); }); expect(button().textContent).toContain('Default model');
     await act(async () => { useNewChannel.setState({ choice: { ...useNewChannel.getState().choice, engine } }); }); await chooseModel('Default model'); expect(useNewChannel.getState().choice.models).toEqual({}); await act(async () => { button().click(); }); expect(checked()[0]).toContain('Default model');
   });
+  it.each(['claude', 'codex'] as const)('takes an effort for %s on its default model, and lets it go with Default model', async (engine) => {
+    await show(engine, false); await chooseModel('Model One'); await chooseModel('Default model'); await act(async () => { useNewChannel.setState({ choice: { ...useNewChannel.getState().choice, models: { [modelKey({ engine })]: { effort: 'high' } } } }); }); expect(button().getAttribute('aria-label')).toContain('High effort');
+    await chooseModel('Default model'); expect(useNewChannel.getState().choice.models).toEqual({}); expect(button().getAttribute('aria-label')).not.toContain('High effort');
+  });
+  it.each(['claude', 'codex', 'gemini'] as const)('says so when %s on another computer did not list its models', async (engine) => {
+    useLinkedStore.setState({ computers: [{ id: 'mini', name: 'Mini', url: null, linked: true, connected: true, error: null, channels: [] }] as never }); useSidebar.setState({ elsewhere: 'mini' }); await show(engine, false); const away = listed.at(-1)![3] as { read: () => Promise<unknown> };
+    (window as { codingHub?: unknown }).codingHub = { workbench: async () => ({ ok: true, value: { models: [], unlisted: true } }) }; try { await expect(away.read()).rejects.toThrow(/on Mini did not list its models/); } finally { delete (window as { codingHub?: unknown }).codingHub; useLinkedStore.setState({ computers: [] }); }
+  });
   it.each(['claude', 'codex', 'gemini'] as const)('lets a model chosen for %s go though its models cannot be listed now', async (engine) => {
     await show(engine, false); await chooseModel('Model One'); unlisted.now = true; try { await chooseModel('Default model'); await act(async () => { button().click(); }); expect(document.body.textContent).toContain('The models could not be listed'); } finally { unlisted.now = false; } expect(useNewChannel.getState().choice.models).toEqual({});
   });

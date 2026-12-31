@@ -41,6 +41,7 @@ import { z } from 'zod';
 import { CoachingService } from './services/coaching/service';
 import { LiveCoach } from './services/coaching/live';
 import { HandoffImport } from './services/design/handoff';
+import { agentModels, type ModelSources } from './services/cli/agent-models';
 import { nameAccount, type AccountLabel, type AccountLabels } from '../shared/accounts';
 import type { ChannelConfig, ChannelEngine, CustomChannelConfig } from '../shared/types';
 import { ALL_ENGINES_ON, BUILT_IN_ENGINES, engineOffRefusal, enginesInUse } from '../shared/engine-use';
@@ -1323,25 +1324,13 @@ function claudeCatalog(input: unknown) {
   return modelCatalog.claude(input, hub?.catalog.current().claudeModels ?? CLAUDE_MODELS);
 }
 
-/** The models an agent lists for an account, with what it starts with when none is chosen; none from one that does not answer in time. */
-async function listModels(config: { engine: ChannelEngine; model?: string; accountProfileId?: string; agentId?: string }, cwd: string | null): Promise<RemoteStartModels> {
-  const within = <T>(work: () => Promise<T>): Promise<T | null> => Promise.race([Promise.resolve().then(work).catch(() => null), new Promise<null>((resolve) => { setTimeout(() => resolve(null), 8000).unref(); })]);
-  const profileId = config.accountProfileId;
-  if (config.engine === 'claude') { const { models, defaults } = await claudeCatalog({ action: 'claude-models', profileId }); return { models, ...(defaults ? { defaults } : {}) }; }
-  // A custom agent: the models its definition lists, and those its program listed when the computer last asked (it is
-  // not run for a phone).
-  if (config.engine === 'custom') return { models: modelChoices({ engine: 'custom', ids: customAgents?.choices(config.agentId ?? '') ?? [] }) };
-  if (config.engine === 'codex') {
-    const catalog = await within(() => modelCatalog.execute({ action: 'codex-models', directory: cwd, profileId })); const defaults = catalog?.defaults;
-    return { models: modelChoices({ engine: 'codex', models: catalog?.models ?? [] }, config.model || defaults?.model), ...(defaults ? { defaults } : {}) };
-  }
-  return { models: modelChoices({ engine: 'gemini', models: (await within(() => modelCatalog.gemini({ action: 'gemini-models', profileId })))?.models ?? [] }) };
-}
+/** Where agentModels asks each agent here. */
+const modelSources: ModelSources = { claude: (profileId) => claudeCatalog({ action: 'claude-models', profileId }), codex: (directory, profileId) => modelCatalog.execute({ action: 'codex-models', directory, profileId }), gemini: (profileId) => modelCatalog.gemini({ action: 'gemini-models', profileId }), custom: (agentId) => customAgents?.choices(agentId) ?? [] };
 /** What a new chat for an agent can start with, asked before there is one: on the account a new channel here takes. An agent whose definition takes no model lists none. */
 async function startModels({ engine, agent, directory }: Pick<RemoteStart, 'engine' | 'agent' | 'directory'>): Promise<RemoteStartModels> {
   const off = engineOffRefusal(engineUse(), engine); if (off) throw new HubError('ENGINE_OFF', off);
   if (engine === 'custom') return { models: modelChoices({ engine, ids: customAgents?.startChoices(agent ?? '') ?? [] }) };
-  return listModels({ engine }, directory ?? storage?.load()?.rootDirectory ?? null);
+  return agentModels(modelSources, { engine }, directory ?? storage?.load()?.rootDirectory ?? null);
 }
 /** Read the saved channel and the models its CLI lists, keeping a saved model even if it is no longer offered. */
 async function channelSettings(sessionId: string): Promise<RemoteChannelSettings | null> {
@@ -1352,7 +1341,7 @@ async function channelSettings(sessionId: string): Promise<RemoteChannelSettings
   const folder = running?.cwd ?? (session.binding.mode === 'independent' ? session.binding.cwd : saved.rootDirectory);
   const base = { sessionId, title, engine: config.engine, chat: isChatRun(config), running: Boolean(running), ...(folder ? { directory: folder } : {}) };
   if (!isAgentConfig(config)) return { ...base, models: [] };
-  const { models, defaults } = await listModels(config, folder ?? null);
+  const { models, defaults } = await agentModels(modelSources, config, folder ?? null);
   const agent = config.engine === 'custom' ? { name: customAgents?.look(config.agentId)?.name ?? config.agentId, ...customAgents?.settings(config.agentId, isChatRun(config)) ?? { models: false, permissions: false } } : null;
   const live = manager.takesModel(sessionId);
   return { ...base, ...(live ? { live } : {}), permissions: permissionLevel(config), model: config.model, ...(config.engine === 'codex' ? { effort: config.reasoningEffort } : config.engine === 'claude' ? { effort: config.effort ?? null } : {}), ...(defaults ? { defaults } : {}), models, ...(agent ? { agent } : {}) };
