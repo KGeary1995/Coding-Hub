@@ -2826,7 +2826,8 @@ and remove the schedule. Turn it off before changing the question or roster.
 
 Trace must be running and ready during the scheduled minute. It records the local date before
 dispatch so reopening Trace or repeating an hour cannot start a second review. Missed slots
-are skipped. Pauses, a busy room, budget limits and unavailable reviewers can prevent a run.
+are skipped, except one that came while the computer had only just woken, when nothing scheduled starts (4.3):
+it starts once the computer stays awake, that day only (within 10 minutes when the wait goes over midnight). Pauses, a busy room, budget limits and unavailable reviewers can prevent a run.
 The schedule is stored with the team on this computer. It uses each bot's configured account.
 
 Only schedule material suitable for sending to all selected models. At each run Trace pins the

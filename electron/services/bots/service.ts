@@ -166,6 +166,8 @@ export interface TaskHost {
 export const HOLD_LIMIT_MS = 30 * 60_000;
 /** How long the runner's word that a run is going holds while it cannot be asked again. */
 const RUNNER_LISTED_MS = 2 * 60_000;
+/** How long after its minute a daily review that waited out a brief wake may still start on the next day. */
+const DAILY_LATE_MS = 10 * 60_000;
 /** How long a Stop waits for a room turn whose message has not reached its chat yet (a chat that is a channel in the workspace and was starting: the window sends it when the agent is ready, within 2 minutes; a turn's cap waits 5). A chat the host runs opens its turn as the message goes in (BotChats.deliver), so its Stop is never held. */
 export const STOP_HOLD_MS = 5 * 60_000;
 /** A room's work message that could not be written (its file in use just now) is mirrored again, this many times, this far apart. */
@@ -1442,24 +1444,26 @@ export class BotService {
     const now = this.now(); const pad = (n: number) => String(n).padStart(2, '0');
     return { day: [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join('-'), time: pad(now.getHours()) + ':' + pad(now.getMinutes()) };
   }
-  /** Daily reviews whose minute passed while the computer had only just woken (awakeNow), by plan, with their day: each starts once it stays awake, that day only. */
-  private dailyWaiting = new Map<string, string>();
+  /** Daily reviews whose minute passed while the computer had only just woken (awakeNow), by plan, with their day and when: each starts once it stays awake, that day only, or within DAILY_LATE_MS for one whose wait went over midnight. */
+  private dailyWaiting = new Map<string, { day: string; at: number }>();
   private dailyWaits() {
     const { day, time } = this.localNow(); let all = false; try { all = this.store.data().pausedAll; } catch { /* Said when it would start. */ }
     // Due while its team or every bot is paused: not made up once they go on, as at its minute (dailyTick).
-    for (const { daily, paused } of this.teams.read().teams) if (daily?.time === time && !paused && !all && !(daily.lastDay && daily.lastDay >= day)) this.dailyWaiting.set(daily.id, day);
+    for (const { daily, paused } of this.teams.read().teams) if (daily?.time === time && !paused && !all && !(daily.lastDay && daily.lastDay >= day)) this.dailyWaiting.set(daily.id, { day, at: this.now().getTime() });
   }
   /** Claim the local calendar slot before any async operation. No catch-up burst, including across DST or restart. */
   private async dailyTick() {
     const { day, time } = this.localNow();
     for (const saved of this.teams.read().teams) {
       const plan = saved.daily;
-      if (!plan || (plan.time !== time && this.dailyWaiting.get(plan.id) !== day) || (plan.lastDay && plan.lastDay >= day)) continue;
+      if (!plan) continue; const waited = this.dailyWaiting.get(plan.id);
+      // The day it was due: over midnight the day before's, so the next night's still comes.
+      const slot = plan.time === time ? day : waited && (waited.day === day || this.now().getTime() - waited.at <= DAILY_LATE_MS) ? waited.day : null; if (!slot || (plan.lastDay && plan.lastDay >= slot)) continue;
       this.dailyWaiting.delete(plan.id);
       try {
         const team = this.teamAt(saved.directory);
         if (team.record?.daily?.id !== plan.id || team.record.daily.lastDay !== plan.lastDay) continue;
-        this.teams.change(saved.directory, (record) => ({ ...record, daily: { ...plan, lastDay: day } }));
+        this.teams.change(saved.directory, (record) => ({ ...record, daily: { ...plan, lastDay: slot } }));
         if (team.record.paused || this.store.data().pausedAll) continue;
         if (this.roomView(team).working.length || this.host.held() || this.halted)
           throw new HubError('PANEL_BUSY', 'The room or Trace is busy.');

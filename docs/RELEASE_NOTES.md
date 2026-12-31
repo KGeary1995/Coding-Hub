@@ -3,7 +3,7 @@
 1.126.2 stops a bot's run from being cut short because the computer went to sleep, and has Google's new prices for the Gemini Flash models.
 
 - **Sleep no longer uses up a bot's time.** A run that began just before the computer slept could be stopped as "Stopped after 10 minutes" without having worked. Time asleep is now left out, with Trace open or closed. Only the **Minutes** you set for a team objective still count all the time that passes, pauses and sleep included.
-- **Nothing scheduled starts in a brief wake.** A sleeping Mac wakes for a few seconds now and then. A bot's scheduled run, or one an event starts, now waits until the computer has been awake for a minute. Anything you start yourself still starts at once.
+- **Nothing scheduled starts in a brief wake.** A sleeping Mac wakes for a few seconds now and then. A bot's scheduled run, or one an event starts, now waits until the computer has been awake for a minute. So does a team's daily review. Anything you start yourself still starts at once.
 - **Gemini Flash prices.** Google doubled the prices of Gemini 3.8 Flash and 3.6 Flash on January 1, 2027. Trace's estimates use the new prices from that day and keep the old ones for the days before.
 - **Ask keeps asking.** A channel that a bot's routine opened for its task still asks before it acts at Ask after you delete that routine or the bot.
 

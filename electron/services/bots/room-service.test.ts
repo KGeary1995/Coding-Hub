@@ -136,6 +136,20 @@ describe('scheduled read-only panels', () => {
     }
   });
 
+  it('starts one whose wait went over midnight for the day it was due, and the next night’s too; none slept through', async () => {
+    const waking = async (time: string) => {
+      const env = await scheduled(); commit(env); env.host.run = () => ({ done: new Promise(() => {}), stop: vi.fn() }); let awake = true; env.host.settled = () => awake; await env.send(command.replace('09:00', time));
+      const tick = async (day: number, clock: string, settled: boolean) => { const [h, m, s] = clock.split(':').map(Number); env.clock.now = new Date(2026, 11, day, h, m, s); awake = settled; await env.service.tick(); await flush(); };
+      return { tick, started: async () => (await env.read()).messages.filter((message) => message.kind === 'person' && message.text.startsWith(`Daily review ${time}`)).length, lastDay: () => env.service.teams.read().teams[0].daily?.lastDay };
+    };
+    const late = await waking('23:59'); await late.tick(16, '23:59:40', false); await late.tick(17, '00:00:40', true); expect(await late.started()).toBe(1); expect(late.lastDay()).toBe('2026-12-16'); await late.tick(17, '00:01:10', true); expect(await late.started()).toBe(1); await late.tick(17, '23:59:20', true); expect(late.lastDay()).toBe('2026-12-17');
+    // Noted, then asleep until the morning: missed, and that night's still comes.
+    const asleep = await waking('23:59'); await asleep.tick(16, '23:59:40', false); await asleep.tick(17, '08:00:00', true); expect(await asleep.started()).toBe(0); expect(asleep.lastDay()).toBeUndefined(); await asleep.tick(17, '23:59:20', true); expect(asleep.lastDay()).toBe('2026-12-17');
+    // Awake only once its minute had passed; and once a day, also with the clock set back.
+    const missed = await waking('09:00'); await missed.tick(16, '09:01:05', false); await missed.tick(16, '09:02:05', true); expect(await missed.started()).toBe(0);
+    const once = await waking('09:00'); await once.tick(16, '09:00:20', false); await once.tick(16, '09:01:20', true); await once.tick(16, '09:00:30', true); expect(await once.started()).toBe(1);
+  });
+
   it('starts none of a review’s turns once the computer is asleep again, and all of them when it stays awake', async () => {
     const env = await scheduled(); commit(env); let awake = true; env.host.settled = () => awake; const revision = env.host.panelRevision!; let first = true; env.host.panelRevision = async (directory) => { if (first) awake = false; first = false; return await revision(directory); }; let calls = 0; env.host.run = () => { calls++; return { done: new Promise(() => {}), stop: () => {} }; };
     await env.send(command); await env.service.tick(); await flush(); expect(calls).toBe(0); awake = true; await env.service.tick(); await vi.waitFor(() => expect(calls).toBe(2), { timeout: 4000 });
