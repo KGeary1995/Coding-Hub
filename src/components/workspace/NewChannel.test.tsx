@@ -3,11 +3,11 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const did = vi.hoisted(() => [] as unknown[][]); const listed = vi.hoisted(() => [] as unknown[][]); const unlisted = vi.hoisted(() => ({ now: false }));
+const did = vi.hoisted(() => [] as unknown[][]); const listed = vi.hoisted(() => [] as unknown[][]); const unlisted = vi.hoisted(() => ({ now: false, defaults: undefined as { model: string } | undefined }));
 vi.mock('../../runtime/cloud-sessions', () => ({ startInCloud: async (directory: string) => { did.push(['cloud', directory]); return true; }, addCloud: async (...args: unknown[]) => { did.push(['add', ...args]); return true; } }));
 vi.mock('../../runtime/new-channel', async (original) => ({ ...await original<typeof import('../../runtime/new-channel')>(), startNewChannel: async (directory: string) => { did.push(['here', directory]); return true; } }));
 vi.mock('../../runtime/use-native-host', () => ({ startSession: async () => {}, removeChannel: () => {}, closeChannel: async () => true, stopSession: async () => true }));
-vi.mock('../../runtime/chat-model', () => ({ changeModel: async () => null, useChatModels: (...args: unknown[]) => { listed.push(args); return unlisted.now ? { models: null, error: 'Sign in first.' } : { models: [{ id: 'one', name: 'Model One', efforts: ['low', 'high'] }], error: '' }; } }));
+vi.mock('../../runtime/chat-model', () => ({ changeModel: async () => null, useChatModels: (...args: unknown[]) => { listed.push(args); return unlisted.now ? { models: null, error: 'Sign in first.' } : { models: [{ id: 'one', name: 'Model One', efforts: ['low', 'high'] }], defaults: unlisted.defaults, error: '' }; } }));
 import { DEFAULT_CHOICE, modelKey, useNewChannel } from '../../runtime/new-channel';
 import { CLOUD_DEFAULT, useCloudChoice } from '../../state/cloud-store';
 import { useSidebar } from '../../state/sidebar';
@@ -60,6 +60,9 @@ describe('the model and effort of a chat before it starts', () => {
   it.each(['claude', 'codex'] as const)('takes an effort for %s on its default model, and lets it go with Default model', async (engine) => {
     await show(engine, false); await chooseModel('Model One'); await chooseModel('Default model'); await act(async () => { useNewChannel.setState({ choice: { ...useNewChannel.getState().choice, models: { [modelKey({ engine })]: { effort: 'high' } } } }); }); expect(button().getAttribute('aria-label')).toContain('High effort');
     await chooseModel('Default model'); expect(useNewChannel.getState().choice.models).toEqual({}); expect(button().getAttribute('aria-label')).not.toContain('High effort');
+  });
+  it.each(['claude', 'codex'] as const)('names the model %s starts with by itself, and offers that one’s efforts', async (engine) => {
+    unlisted.defaults = { model: 'one' }; try { await show(engine, false); await act(async () => { button().click(); }); expect(items()[0].textContent).toBe('Default modelone'); const efforts = items().filter((item) => item.getAttribute('aria-label')?.endsWith(' effort')).map((item) => item.textContent); expect(efforts).toEqual(['Low', 'High']); } finally { unlisted.defaults = undefined; }
   });
   it.each(['claude', 'codex', 'gemini'] as const)('says so when %s on another computer did not list its models', async (engine) => {
     useLinkedStore.setState({ computers: [{ id: 'mini', name: 'Mini', url: null, linked: true, connected: true, error: null, channels: [] }] as never }); useSidebar.setState({ elsewhere: 'mini' }); await show(engine, false); const away = listed.at(-1)![3] as { read: () => Promise<unknown> };

@@ -213,7 +213,11 @@ export async function makeCopy(id: string, directory?: string, target: Target = 
   }
 }
 /** The projects the computer lists for a new channel (full folders), or with `sessionId` those of the computer that channel runs on; none from a Trace that has no such list (it answers 404), where a channel opens as it always did. */
-export const projects = async (sessionId?: string, target: Target = active, signal?: AbortSignal): Promise<RemoteProject[]> => { try { const body = await (await api(sessionId ? `/api/projects?sessionId=${encodeURIComponent(sessionId)}` : '/api/projects', { signal }, target)).json() as { projects?: RemoteProject[] }; return Array.isArray(body.projects) ? body.projects.filter((item) => typeof item?.directory === 'string' && typeof item.name === 'string') : []; } catch { return []; } };
+export const projects = async (sessionId?: string, target: Target = active): Promise<RemoteProject[]> => { try { return await askProjects(sessionId, target); } catch { return []; } };
+/** The same, throwing when the computer gave no list; none from a Trace too old to have one (404). */
+export async function askProjects(sessionId?: string, target: Target = active, signal?: AbortSignal): Promise<RemoteProject[]> {
+  try { const body = await (await api(sessionId ? `/api/projects?sessionId=${encodeURIComponent(sessionId)}` : '/api/projects', { signal }, target)).json() as { projects?: RemoteProject[] }; return Array.isArray(body.projects) ? body.projects.filter((item) => typeof item?.directory === 'string' && typeof item.name === 'string') : []; } catch (error) { if ((error as { status?: number }).status === 404) return []; throw error; }
+}
 
 /** An open event stream: when it last heard from its computer, which one that is, and how to replace it. */
 interface OpenStream { heard: number; restart: () => void; target: Target }

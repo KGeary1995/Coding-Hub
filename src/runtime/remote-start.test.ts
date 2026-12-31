@@ -38,6 +38,10 @@ describe('work started from a phone in one step', () => {
     let started: unknown; host.startSession.mockImplementation(async (id: string) => { started = sessions()[0].config; run(id, { status: 'running', runId: 'run-1' }); return false; });
     expect(await remoteStart({ sessionId: ID, engine, text: TEXT, ...chosen })).toBeUndefined(); expect(started).toMatchObject(config);
   });
+  it.each([['claude', { effort: 'high' }], ['codex', { reasoningEffort: 'high' }]] as const)('gives a %s chat an effort chosen with its default model', async (engine, config) => {
+    let started: unknown; host.startSession.mockImplementation(async (id: string) => { started = sessions()[0].config; run(id, { status: 'running', runId: 'run-1' }); return false; });
+    expect(await remoteStart({ sessionId: ID, engine, text: TEXT, effort: 'high' })).toBeUndefined(); expect(started).toMatchObject({ model: '', ...config });
+  });
   it('is in the open project when none is named, and says so when none is open', async () => {
     await remoteStart({ sessionId: ID, engine: 'claude', text: TEXT }); expect(sessions()[0].binding).toEqual({ mode: 'workspace' });
     useWorkspaceStore.setState({ sessions: [], rootDirectory: null }); expect(await remoteStart({ sessionId: ID, engine: 'claude', text: TEXT })).toBe('No project is open on this computer.');

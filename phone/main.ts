@@ -23,7 +23,7 @@ import { BOT_CHAT_LIMIT, type RemoteBotChat } from '../shared/bot-chat';
 import { PAIRING_PREFIX, START_TEXT, type RemoteStart, type ChannelTranscript, type RemoteChannel, type RemoteChannelFactsMap, type RemoteChannelChange, type RemoteMe, type RemoteProject, type RemoteTask, type RunContext } from '../shared/remote';
 import { type ModelChoice, defaultReasoningLabel, effortChoices, effortFor, effortLabel, LIVE_NOTE, modelLabel } from '../shared/model-name';
 import { previewLabel } from '../shared/app-preview';
-import { addChannel, changeChannel, channelSettings, projects, startModels, chat, control, meOn, whoAmI, activeTarget, alertReplies, alertsNow, alertsSupported, startWork, makeCopy, aside, openRoundTable, roundTables, undoTurn, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
+import { askProjects, addChannel, changeChannel, channelSettings, projects, startModels, chat, control, meOn, whoAmI, activeTarget, alertReplies, alertsNow, alertsSupported, startWork, makeCopy, aside, openRoundTable, roundTables, undoTurn, api, collectKeys, releaseChannel, seeChannel, sizeChannel, disableAlerts, enableAlerts, follow, homeName, INPUT_LIMIT, pair, revive, send, token, unpair, Unpaired, type StreamEvent, type Target } from './api';
 import { draftStore } from './drafts';
 import { NewWork, offered, offeredEfforts } from './new-work';
 import { OwnCopies, type AskedCopy } from './copies';
@@ -550,7 +550,7 @@ function addSheet() {
     model.replaceChildren(h('option', { value: '' }, `Default${found.defaults?.model ? ` (${modelLabel(found.defaults.model)})` : ''}`), ...choices.map((item) => h('option', { value: item.id }, item.name)));
     model.value = choices.some((item) => item.id === last?.model) ? last!.model! : ''; fillEfforts(last?.effort ?? '');
   });
-  const listProjects = () => lists.open(activeTarget(), (on) => projects(undefined, on, AbortSignal.timeout(10000)));
+  const listProjects = () => lists.open(activeTarget(), (on) => askProjects(undefined, on, AbortSignal.timeout(10000)));
   const listModels = () => {
     const kind = chosenKind(); const directory = chosenFolder(places, folder.value);
     lists.models(kind && me?.starts ? (on) => startModels({ engine: kind.engine as RemoteStart['engine'], ...(kind.agent ? { agent: kind.agent } : {}), ...(directory ? { directory } : {}) }, on, AbortSignal.timeout(15000)) : null);
@@ -559,6 +559,15 @@ function addSheet() {
   const here = async (): Promise<Target> => {
     const now = activeTarget(); if (now.id === lists.on.id) return now; places = []; listProjects(); await lists.settled(); again();
     throw Object.assign(new Error(`This phone is on ${now.name ?? homeName() ?? 'another computer'} now. Check the project and the model, then try again.`), { status: 409 });
+  };
+  /**
+   * `here`, once what is asked is answered (`models`: those too). Without the computer's projects nothing starts: it would be
+   * in the one open there, without the person seeing which, and past a copy of its own chosen last. Pressed again, they are asked again.
+   */
+  const ready = async (models: boolean): Promise<Target> => {
+    await here(); const again = lists.silent; if (again) listProjects(); await (models ? lists.settled() : lists.placed()); const target = await here();
+    if (lists.silent) throw Object.assign(new Error(`${target.name ?? homeName() ?? 'The computer'} did not say which projects it has, so nothing was started. It may be asleep. Try again in a moment.`), { status: 504 });
+    if (again && places.length > 1) throw Object.assign(new Error('Its projects are here now. Check the project, then try again.'), { status: 409 }); return target;
   };
   /** In the project's folder or a copy of its own (a worktree): offered for a project in a Git repository, by a Trace that makes one. */
   const place = h('select', { aria: { label: 'Where it works' } }, h('option', { value: 'here' }, 'Project folder'), h('option', { value: 'copy' }, 'Its own copy')); if (localStorage.getItem(LAST_PLACE) === 'copy') place.value = 'copy';
@@ -577,8 +586,8 @@ function addSheet() {
   const go = h('button', { className: 'primary', type: 'submit' }, 'Start'); let close = () => {};
   /** The channel's id, chosen here and kept while the same request is tried again: one whose answer was lost starts nothing twice. */
   let id = crypto.randomUUID(); const again = () => { id = crypto.randomUUID(); };
-  const ready = () => { go.disabled = !text.value.trim(); }; ready();
-  const written = () => { drafts.set(NEW_WORK, text.value); again(); ready(); }; text.addEventListener('input', written); agent.addEventListener('change', () => { again(); listModels(); }); const pick = () => { picked[modelsKey()] = { model: model.value, effort: effort.value }; again(); }; model.addEventListener('change', () => { fillEfforts(); pick(); }); effort.addEventListener('change', pick); folder.addEventListener('change', () => { again(); showPlace(); if (chosenKind()?.engine === 'codex') listModels(); }); place.addEventListener('change', () => { again(); showPlace(); });
+  const enable = () => { go.disabled = !text.value.trim(); }; enable();
+  const written = () => { drafts.set(NEW_WORK, text.value); again(); enable(); }; text.addEventListener('input', written); agent.addEventListener('change', () => { again(); listModels(); }); const pick = () => { picked[modelsKey()] = { model: model.value, effort: effort.value }; again(); }; model.addEventListener('change', () => { fillEfforts(); pick(); }); effort.addEventListener('change', pick); folder.addEventListener('change', () => { again(); showPlace(); if (chosenKind()?.engine === 'codex') listModels(); }); place.addEventListener('change', () => { again(); showPlace(); });
   const work = h('form', { className: 'start-work' }, text,
     folderField, placeField, placeHelp, h('label', { className: 'field' }, 'Agent', agent), modelField, effortField, problem, h('div', { className: 'row' }, ...(dictationSupported() ? [micButton(text, { problem: 'start-error', here: () => text.isConnected, keep: written })] : []), go),
     h('p', { className: 'dim' }, 'It starts on Allow edits. You can change that, the model and the effort later from its Channel button.'));
@@ -589,7 +598,7 @@ function addSheet() {
     try {
       // Pressed before the models arrived, it waits: the ones chosen last time still count. The start goes to the computer
       // the sheet is for: the phone may go over to another while a copy is made there. One it has left is not waited for.
-      await here(); await lists.settled(); const target = await here();
+      const target = await ready(true);
       const wanted = modelField.hidden ? {} : { ...(model.value ? { model: model.value } : {}), ...(effort.value ? { effort: effort.value } : {}) }; const key = modelsKey(); const listed = !modelField.hidden;
       const made = await where(target, () => { go.textContent = 'Making its copy…'; }, id); const { directory, note } = made; copy = made.copy; if (copy) copy.channel = id; go.textContent = 'Starting…';
       // The agent is told of a setup that did not finish, unless the request leaves no room for it.
@@ -610,7 +619,7 @@ function addSheet() {
   };
   // Plain words first (2026-12 critique: "CLI" meant nothing to someone who does not use one): Chat, then Terminal, with a line on each.
   const said = h('p', { className: 'error', aria: { role: 'alert' } });
-  const add = (kind: Kind) => async (event: Event) => { const button = event.currentTarget as HTMLButtonElement; button.disabled = true; said.textContent = ''; const word = button.textContent; try { const target = await here(); const { directory, note, copy } = await where(target, () => { button.textContent = 'Making its copy…'; });
+  const add = (kind: Kind) => async (event: Event) => { const button = event.currentTarget as HTMLButtonElement; button.disabled = true; said.textContent = ''; const word = button.textContent; try { const target = await ready(false); const { directory, note, copy } = await where(target, () => { button.textContent = 'Making its copy…'; });
     // Refused in words, nothing was added, and its copy is free; with no answer it may have been, so the copy stays its own.
     try { await addChannel(kind.engine, kind.chat, undefined, kind.agent, directory, target); } catch (error) { if (copy && (error as { status?: number }).status) copies.keep(copy); throw error; }
     close(); alertText(`${kind.label} added. Start it from its channel.${note ? ` ${note.replace(/^\[Trace setup\] /, '')}` : ''}`); } catch (e) { said.textContent = (e as Error).message; button.disabled = false; button.textContent = word; } };

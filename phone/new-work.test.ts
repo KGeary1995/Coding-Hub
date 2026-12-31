@@ -34,6 +34,14 @@ describe('what the phone’s + lists', () => {
   it('does not wait for a computer that never answers once it is opened for another', async () => {
     const { work, projects } = sheet(); work.open(HERE, () => new Promise(() => {})); work.models(() => new Promise(() => {})); work.open(MINI, async () => project('/there')); await work.settled(); expect(projects).toEqual(['/there']);
   });
+  it('says when a computer did not list its projects, and no longer once it does or for another computer', async () => {
+    const { work, projects } = sheet(); expect(work.silent).toBe(false); work.open(HERE, async () => { throw new TypeError('Failed to fetch'); }); await work.placed(); expect(work.silent).toBe(true); expect(projects).toEqual([]);
+    const late = held<RemoteProject[]>(); work.open(HERE, late.read); expect(work.silent).toBe(false); late.give(project('/app')); await work.placed(); expect(work.silent).toBe(false); expect(projects).toEqual(['/app']);
+    const old = held<RemoteProject[]>(); work.open(HERE, old.read); work.open(MINI, async () => []); old.fail(new Error('off')); await work.placed(); await turn(); expect(work.silent).toBe(false);
+  });
+  it('waits for the projects alone when nothing needs a model', async () => {
+    const { work } = sheet(); const first = held<RemoteProject[]>(); let done = false; work.open(HERE, first.read); work.models(() => new Promise(() => {})); const wait = work.placed().then(() => { done = true; }); await turn(); expect(done).toBe(false); first.give(project('/app')); await wait;
+  });
   it('keeps the model and effort chosen last when the list is not the agent’s own, and only then', () => {
     const last = { model: 'gpt-6.2-sol', effort: 'high' }; const kept = { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' };
     expect(offered({ models: [], unlisted: true }, last)).toEqual({ models: [kept], shown: true }); expect(offered({ ...list('known'), unlisted: true }, last)).toEqual({ models: [...list('known').models, kept], shown: true }); expect(offered({ models: [], unlisted: true }, { effort: 'high' })).toEqual({ models: [], shown: true });

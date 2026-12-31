@@ -21,11 +21,12 @@ export function offeredEfforts(engine: string, found: RemoteStartModels, models:
  * is opened for the other one, so a project or model of one never goes to another.
  */
 export class NewWork<Computer extends { id: string | null }> {
-  found = NONE; private turn = 0; private asked = 0; private wait: Promise<unknown> = Promise.resolve();
+  found = NONE; /** The computer did not say which projects it has: a start would go to its open one without the person seeing which. */ silent = false; private turn = 0; private asked = 0; private wait: Promise<unknown> = Promise.resolve(); private places: Promise<unknown> = Promise.resolve();
   /** `listed`: its projects are there. `show`: its models changed. `on`: the computer the sheet is for. */
   constructor(public on: Computer, private listed: (projects: RemoteProject[]) => void, private show: () => void) {}
   open(on: Computer, read: (on: Computer) => Promise<RemoteProject[]>) {
-    const turn = ++this.turn; this.on = on; this.models(null); this.wait = read(on).then((projects) => { if (turn === this.turn) this.listed(projects); });
+    const turn = ++this.turn; this.on = on; this.silent = false; this.models(null);
+    this.wait = this.places = read(on).then((projects) => ({ projects, silent: false }), () => ({ projects: [] as RemoteProject[], silent: true })).then(({ projects, silent }) => { if (turn !== this.turn) return; this.silent = silent; this.listed(projects); });
   }
   /** Asks the sheet's own computer; only the latest question's answer is shown. None from one that lists none (an older Trace answers 404, and refuses a start that names a model). `read` null: nothing to ask. */
   models(read: ((on: Computer) => Promise<RemoteStartModels>) | null) {
@@ -34,4 +35,6 @@ export class NewWork<Computer extends { id: string | null }> {
   }
   /** Once all that was asked is answered, also what is asked meanwhile: Start pressed before then still sends the model chosen last time. */
   async settled() { for (let seen: unknown; seen !== this.wait;) { seen = this.wait; await seen; } }
+  /** Once the projects alone are answered, for what needs no model. */
+  async placed() { for (let seen: unknown; seen !== this.places;) { seen = this.places; await seen; } }
 }
