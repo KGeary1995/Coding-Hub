@@ -128,12 +128,12 @@ export class Connector {
   /**
    * What an agent may reach with Trace's channel tools ("Let agents see and message other channels"), or null for no
    * limit. An agent an assistant may control must not be its way to other projects, so it reaches only channels every such
-   * assistant may use itself (`act`: write to a chat it controls, not at Full access). Also while paused, and for a run that
+   * assistant may use itself (`act`: write to a chat it controls, at Full access only where it needs no yes of the person's for one). Also while paused, and for a run that
    * took its message also once its project is turned down: what it was told still runs.
    */
   limits(sessionId: string): ((target: string, act: boolean) => boolean) | null {
     const seen = this.controllers(sessionId).map(({ list }) => list);
-    return seen.length ? (target, act) => seen.every((list) => list.some((item) => item.sessionId === target && (!act || (item.project.control && item.chat && item.level !== 'full')))) : null;
+    return seen.length ? (target, act) => seen.every((list) => list.some((item) => item.sessionId === target && (!act || (item.project.control && item.chat && (item.level !== 'full' || item.project.unaskedFull))))) : null;
   }
   /**
    * The same for the project's bots (docs/bots.md, section 26): only one in a project every such assistant controls now, on an
