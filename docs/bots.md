@@ -197,7 +197,9 @@ custom agent's routine, a Gemini CLI bot's and every `task` routine open a chann
   Trace and in the runner; what the person asks for (in a Team room too) or a channel's agent does. What a team lead's scheduled routine sets
   going in the Team room (its jobs to teammates and its checks of them, 23.4) waits as the routine does; after a quit of
   Trace in between, what is taken up again counts as asked for. A team's
-  daily review whose minute passes in that wait, or in a brief wake, starts once the computer stays awake, that day only. Before, a standup that began
+  daily review whose minute passes in that wait, or in a brief wake, starts once the computer stays awake, that day only (not one that came due while its team or every bot was paused). A run
+  the computer fell asleep on while it was being made ready is looked at again before it starts; only one already on its
+  way to the bot's chat, or to a task's channel, may still go in a brief wake. Before, a standup that began
   in a 2-second wake was "Stopped after 10 minutes" 16 minutes later, having worked for none of them. Sleep is seen as a
   look at the clock, taken every 5 seconds, that comes over 30 seconds late, alike on Windows and macOS. A task
   routine's channel (every Gemini CLI bot's runs) has no minutes to run out, only the same minute's wait. A team

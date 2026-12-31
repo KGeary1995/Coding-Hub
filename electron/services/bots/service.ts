@@ -1444,7 +1444,11 @@ export class BotService {
   }
   /** Daily reviews whose minute passed while the computer had only just woken (awakeNow), by plan, with their day: each starts once it stays awake, that day only. */
   private dailyWaiting = new Map<string, string>();
-  private dailyWaits() { const { day, time } = this.localNow(); for (const { daily } of this.teams.read().teams) if (daily?.time === time && !(daily.lastDay && daily.lastDay >= day)) this.dailyWaiting.set(daily.id, day); }
+  private dailyWaits() {
+    const { day, time } = this.localNow(); let all = false; try { all = this.store.data().pausedAll; } catch { /* Said when it would start. */ }
+    // Due while its team or every bot is paused: not made up once they go on, as at its minute (dailyTick).
+    for (const { daily, paused } of this.teams.read().teams) if (daily?.time === time && !paused && !all && !(daily.lastDay && daily.lastDay >= day)) this.dailyWaiting.set(daily.id, day);
+  }
   /** Claim the local calendar slot before any async operation. No catch-up burst, including across DST or restart. */
   private async dailyTick() {
     const { day, time } = this.localNow();
@@ -2188,6 +2192,11 @@ export class BotService {
   /** Time the computer slept since then, which no limit counts, and whether it is awake for good (shared/awake-time.ts). */
   private slept(since: number) { return this.host.slept?.(since) ?? 0; }
   private awakeNow() { return this.host.settled?.() ?? true; }
+  /**
+   * Whether a queued run waits out a computer's brief wake: all but what a person or an agent at work asked for (so also a daily
+   * review, and what came from a team's inbox folder or a lead's scheduled routine).
+   */
+  private waitsAwake(item: Queued) { return !item.manual && !item.channel && (!item.room || Boolean(item.room.dailyId || item.room.inbox || item.room.scheduled)) && !this.awakeNow(); }
   /** Queues each schedule routine that is due, saving its checkedAt. */
   private queueDue() {
     let data; try { data = this.store.data(); } catch { return; }
@@ -2215,8 +2224,7 @@ export class BotService {
     for (const item of [...this.queue]) {
       // A bot whose run is being started (another pump awaits its chat or its CLI) is not started twice.
       if (this.objectives.busy(item.botId) || this.active.has(item.botId) || this.starting.has(item.botId) || !this.queue.includes(item) || this.runnerGoing(item.botId)) continue;
-      // In a computer's brief wake only what a person or an agent at work asked for starts (no daily review, nothing from a team's inbox folder or of a lead's scheduled routine); the rest at a tick once it stays awake.
-      if (!item.manual && !item.channel && (!item.room || item.room.dailyId || item.room.inbox || item.room.scheduled) && !this.awakeNow()) continue;
+      if (this.waitsAwake(item)) continue;
       if (this.host.held()) return;
       if (item.room?.dailyId && this.starting.size + [...this.active.values()].filter((run) => run.room?.dailyId).length >= BOT_CHAT_LIMIT) continue;
       this.starting.add(item.botId);
@@ -2273,6 +2281,8 @@ export class BotService {
     if (!current || current.chatSessionId !== bot.chatSessionId || JSON.stringify(current.engine) !== JSON.stringify(bot.engine) ||
         !this.host.ready() || this.host.held() || this.movedFrom(current, item) || !room.evidence || evidenceHash(panel, room.evidence) !== panel.evidenceHash)
       throw new HubError('PANEL_STALE', 'The daily review changed before delivery.');
+    // The computer slept while this was made ready: it stays queued.
+    if (this.waitsAwake(item)) return;
     this.host.verifyPanelRules?.(directory);
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-readonly-'));
     const cleanup = () => { try { fs.rmdirSync(cwd); } catch { /* Never recursively delete unexpected files. */ } };
@@ -2387,6 +2397,8 @@ export class BotService {
     // Paused or removed while its CLI was being found: it does not start.
     let stays = false; try { stays = !this.pausedBot(this.store.bot(bot.id)); } catch { /* Gone. */ }
     if (!stays) { this.finish(item, { result: 'skipped', note: 'Skipped: the bot was paused.' }, false); return; }
+    // The computer slept meanwhile: queued again, in its place, until it stays awake.
+    if (this.waitsAwake(item)) { this.queue.unshift(item); return; }
     const run = this.host.run(spawn, bot.budgets.minutesPerRun);
     this.active.set(bot.id, { runId: item.id, where, stop: run.stop });
     this.record(item, { result: 'running', where, startedAt: this.now().toISOString(), note: 'Running on its own.' }); this.host.changed();

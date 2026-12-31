@@ -149,6 +149,16 @@ describe('BotService', () => {
     awake = true; clock.now = new Date('2026-12-07T13:16:20Z'); await service.tick(); expect(delivered.map((item) => item.title).sort()).toEqual(['Hooks', 'Ops']); expect(service.store.runs(one.id).at(-1)).toMatchObject({ at: '2026-12-07T13:00:00.000Z', result: 'running' });
   });
 
+  it('does not start a scheduled run whose computer slept while its CLI was being found, until it stays awake; one the person ran starts', async () => {
+    for (const how of ['schedule', 'run now', 'paused'] as const) {
+      const { service, host, clock } = setup('2026-12-07T12:00:00Z'); let awake = true; let runs = 0; host.run = () => { runs++; return { done: new Promise(() => {}), stop: () => {} }; }; host.settled = () => awake; const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0]; const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'fresh' }) }) as BotData).bots[0].routines[0];
+      const prepare = host.prepare; host.prepare = async (...given) => { awake = false; return await prepare(...given); };
+      if (how === 'run now') { await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush(); expect(runs).toBe(1); continue; }
+      clock.now = new Date('2026-12-07T13:00:20Z'); await service.tick(); await flush(); expect(runs).toBe(0); expect(service.data().bots[0].state).toBe('queued'); host.prepare = prepare;
+      if (how === 'paused') await service.execute({ action: 'bot-pause', id: bot.id, paused: true }); awake = true; await service.tick(); await flush(); expect(runs).toBe(how === 'paused' ? 0 : 1); expect(service.store.runs(bot.id)).toHaveLength(1); expect(service.store.runs(bot.id)[0].result).toBe(how === 'paused' ? 'skipped' : 'running');
+    }
+  });
+
   it('takes up no waiting team objective in a brief wake, only once the computer stays awake', async () => {
     const { service, host } = setup('2026-12-07T12:00:00Z'); let awake = false; host.settled = () => awake; const taken = vi.spyOn(service.objectives, 'tick');
     await service.tick(); expect(taken).not.toHaveBeenCalled(); awake = true; await service.tick(); expect(taken).toHaveBeenCalledTimes(1);

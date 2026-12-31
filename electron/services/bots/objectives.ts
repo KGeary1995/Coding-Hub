@@ -86,7 +86,7 @@ export class Objectives {
   private tails = new Map<string, Promise<void>>();
   private creating = Promise.resolve();
   private closed = false;
-  constructor(private root: string, private host: Pick<BotHost, 'prepare' | 'objectives' | 'run' | 'ready' | 'held'>, private services: Services) {}
+  constructor(private root: string, private host: Pick<BotHost, 'prepare' | 'objectives' | 'run' | 'ready' | 'held' | 'settled'>, private services: Services) {}
   get seats() { return new Set([...this.active.keys(), ...[...this.active.values()].map(a => a.goal.lead)]).size; }
   get running() { return this.active.size > 0 || [...this.goals.values()].some(g => g.state === 'running'); }
   busy(bot: string) { return this.active.has(bot); }
@@ -519,6 +519,8 @@ export class Objectives {
       if (g.state !== 'running') continue;
       if (Date.now() >= expires(g)) { this.hold(g, 'blocked', 'Time limit reached. Start another run to continue.'); continue; }
       if ((g.retryAt ?? 0) > Date.now()) continue;
+      // Another objective's step may end in a computer's brief wake: one that waits is taken up once it stays awake (docs/bots.md, 4.3).
+      if (g.retryAt && this.host.settled?.() === false) continue;
       if (g.retryAt) { delete g.retryAt; g.status = 'Resuming after quota wait'; }
       try {
         const team = this.services.team(g.directory);

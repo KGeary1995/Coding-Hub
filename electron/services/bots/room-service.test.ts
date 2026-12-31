@@ -115,6 +115,19 @@ describe('scheduled read-only panels', () => {
     }
   });
 
+  it('makes up no review that came due in a brief wake while its team or every bot was paused', async () => {
+    for (const pause of [(env: ReturnType<typeof setup>, paused: boolean) => env.ask({ action: 'bot-team-pause', directory: env.app, paused }), (env: ReturnType<typeof setup>, paused: boolean) => env.ask({ action: 'bot-pause-all', paused })]) {
+      const env = await scheduled(); commit(env); let awake = false; env.host.settled = () => awake; let calls = 0; env.host.run = () => { calls++; return { done: new Promise(() => {}), stop: () => {} }; };
+      await env.send(command); await pause(env, true); await env.service.tick(); await pause(env, false); awake = true; env.clock.now = new Date(2026, 11, 15, 9, 5); await env.service.tick(); await flush(); expect(calls).toBe(0); expect((await env.works())).toEqual([]);
+    }
+  });
+
+  it('starts none of a review’s turns when the computer slept while they were made ready', async () => {
+    const env = await scheduled(); commit(env); let awake = true; env.host.settled = () => awake; let calls = 0; env.host.run = () => { calls++; return { done: new Promise(() => {}), stop: () => {} }; };
+    const prepare = env.host.prepare; env.host.prepare = async (...given) => { awake = false; return await prepare(...given); }; await env.send(command); await env.service.tick(); await vi.waitFor(() => expect(awake).toBe(false), { timeout: 4000 }); await flush(); expect(calls).toBe(0);
+    env.host.prepare = prepare; awake = true; await env.service.tick(); await vi.waitFor(() => expect(calls).toBe(2), { timeout: 4000 });
+  });
+
   it('names a review that waited by its planned time, and starts none turned off meanwhile', async () => {
     for (const off of [false, true]) {
       const env = await scheduled(); commit(env); let awake = false; env.host.settled = () => awake; let calls = 0; env.host.run = () => { calls++; return { done: new Promise(() => {}), stop: () => {} }; };

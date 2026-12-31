@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AWAKE_STEP_MS, AwakeTimer, SETTLED_MS, SleepWatch } from './awake-time';
+import { AWAKE_STEP_MS, AwakeTimer, SETTLED_MS, SLEPT_MS, SleepWatch } from './awake-time';
 import { sleepFor } from './asleep.fixture';
 
 afterEach(() => { vi.useRealTimers(); });
@@ -28,6 +28,9 @@ describe('time awake', () => {
     for (let n = 0; n < 5; n++) { await vi.advanceTimersByTimeAsync(6999); idle.refresh(); } expect(ended).toBe(0); await vi.advanceTimersByTimeAsync(7000); expect(ended).toBe(1);
     idle.refresh(); await vi.advanceTimersByTimeAsync(minutes(1)); expect(ended).toBe(1);
     const stopped = new AwakeTimer(7000, () => { ended++; }); stopped.clear(); stopped.refresh(); await vi.advanceTimersByTimeAsync(minutes(1)); expect(ended).toBe(1); expect(vi.getTimerCount()).toBe(0);
+  });
+  it('takes a computer that stood still for a moment for no sleep: only a look over 30 seconds late', async () => {
+    vi.useFakeTimers(); for (const [late, slept] of [[20_000, false], [SLEPT_MS + AWAKE_STEP_MS, false], [SLEPT_MS + AWAKE_STEP_MS + 1, true]] as const) { const watch = new SleepWatch().start(); const start = Date.now(); vi.setSystemTime(start + late); expect(watch.settled(), String(late)).toBe(!slept); expect(watch.slept(start)).toBe(slept ? late : 0); watch.stop(); }
   });
   it('is awake for good a minute after a clock that ran ahead is set right, and keeps a sleep whose clock is set back a little on waking', async () => {
     vi.useFakeTimers(); const day = minutes(24 * 60); const watch = new SleepWatch().start(); vi.setSystemTime(Date.now() + day); expect(watch.settled()).toBe(false); vi.setSystemTime(Date.now() - day); const right = Date.now(); expect(watch.settled()).toBe(false);

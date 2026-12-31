@@ -43,7 +43,7 @@ function setup(replies: unknown[]) {
     diagnostics: async () => ({ resources: [], stalls: [], holds: [] }),
   };
   const host = {
-    objectives, ready: () => true, held: () => null,
+    objectives, ready: () => true, held: () => null, settled: () => true as boolean,
     prepare: async (bot, _args, text, profile) => {
       calls.push({ bot: bot.name, profile, text });
       return { file: 'fixture', env: {}, stdin: text, args: [], cwd: directory };
@@ -66,7 +66,7 @@ function setup(replies: unknown[]) {
     for (let i = 0; i < 1000 && service.running; i++) await new Promise(r => setTimeout(r, 30));
     const g = await read(service); expect(g.state, g.status).not.toBe('running'); return g;
   };
-  return { ops, team, directory, git, runs, start, wait, read, calls, alerts, accounts, objectives, open, root };
+  return { host, ops, team, directory, git, runs, start, wait, read, calls, alerts, accounts, objectives, open, root };
 }
 
 it('has a bot that works in a copy of the project edit in the objective’s own worktree, never in its own folder, and tells two of one name apart', async () => {
@@ -131,6 +131,13 @@ it('restores queued jobs after restart and blocks once on an owner decision', as
   const next = f.open(); next.start([f.team]); next.tick(); const g = await f.wait(next);
   expect(g.state).toBe('blocked'); expect(g.status).toContain('Needs input');
   next.tick(); expect(f.alerts).toHaveLength(1); expect(f.calls).toHaveLength(3);
+}, 30000);
+
+it('takes up one that waits for its quota only once the computer stays awake, and goes on with one under way in a brief wake', async () => {
+  const going = setup([{ jobs: [assignment] }, finished, accept, done]); going.host.settled = () => false; await going.start(); expect((await going.wait()).state).toBe('done');
+  const f = setup(['quota', { jobs: [assignment] }, finished, accept, done]); const steps = (f.ops as unknown as { active: Map<string, unknown> }).active; await f.start(); for (let i = 0; i < 200 && !((await f.read()).retryAt && !steps.size); i++) await new Promise(r => setTimeout(r, 30));
+  const at = Date.now() + 16 * 60_000; vi.spyOn(Date, 'now').mockImplementation(() => at); f.host.settled = () => false; f.ops.tick(); expect(steps.size).toBe(0); expect(f.calls).toHaveLength(1);
+  f.host.settled = () => true; f.ops.tick(); expect((await f.wait()).state).toBe('done'); expect(f.calls).toHaveLength(5);
 }, 30000);
 
 it('does not proceed past declined confirmation, quotas, cycles or call limits', async () => {
