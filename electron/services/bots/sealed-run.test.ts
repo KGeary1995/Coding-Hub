@@ -18,6 +18,10 @@ describe('sealedRun: a bot’s run on its own in Trace', () => {
     const one = run(10, 60); expect(one.pid).toBe(7); expect(one.seen).toMatchObject({ written: 'Check the board.', ended: true }); one.say('All '); one.say('green.'); one.fail('a warning'); one.exit(0);
     expect(await one.done).toEqual({ exitCode: 0, output: 'All green.', stderr: 'a warning', timedOut: false }); expect(vi.getTimerCount()).toBe(0); expect(one.seen.stops).toBe(0);
   });
+  it('keeps the end of a long output, where the answer is, and of its errors', async () => {
+    const one = run(10); one.say('first'); one.say('x'.repeat(300 * 1024)); one.say('the answer'); one.fail('early'); one.fail('y'.repeat(20 * 1024)); one.fail('why'); one.exit(0); const { output, stderr } = await one.done;
+    expect([output.length, output.startsWith('x'), output.endsWith('xthe answer')]).toEqual([256 * 1024, true, true]); expect([stderr.length, stderr.startsWith('y'), stderr.endsWith('ywhy')]).toEqual([16 * 1024, true, true]);
+  });
   it('is stopped once its minutes awake are over, not by a sleep', async () => {
     const one = run(10); await vi.advanceTimersByTimeAsync(2000); sleepFor(16 * 60_000); await vi.advanceTimersByTimeAsync(9 * 60_000); expect(one.seen.stops).toBe(0);
     await vi.advanceTimersByTimeAsync(60_000); expect(one.seen.stops).toBe(1); expect(await one.done).toMatchObject({ timedOut: true, exitCode: 143 });

@@ -149,6 +149,11 @@ describe('BotService', () => {
     awake = true; clock.now = new Date('2026-12-07T13:16:20Z'); await service.tick(); expect(delivered.map((item) => item.title).sort()).toEqual(['Hooks', 'Ops']); expect(service.store.runs(one.id).at(-1)).toMatchObject({ at: '2026-12-07T13:00:00.000Z', result: 'running' });
   });
 
+  it('takes up no waiting team objective in a brief wake, only once the computer stays awake', async () => {
+    const { service, host } = setup('2026-12-07T12:00:00Z'); let awake = false; host.settled = () => awake; const taken = vi.spyOn(service.objectives, 'tick');
+    await service.tick(); expect(taken).not.toHaveBeenCalled(); awake = true; await service.tick(); expect(taken).toHaveBeenCalledTimes(1);
+  });
+
   it('leaves the time the computer slept out of a run’s minutes, a hold’s 30, and how long the runner’s run may still go', async () => {
     const { service, host, clock, held, runner, runnerOn } = setup('2026-12-07T13:00:20Z'); let slept = 0; host.slept = () => slept;
     const bot = (await service.execute({ action: 'bot-save', bot: botInput({ budgets: { runsPerDay: 24, minutesPerRun: 10 } }) }) as BotData).bots[0]; const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() }) as BotData).bots[0].routines[0];
