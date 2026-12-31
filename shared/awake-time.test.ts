@@ -39,8 +39,11 @@ describe('time awake', () => {
     await vi.advanceTimersByTimeAsync(SETTLED_MS - 1); expect(next.settled()).toBe(false); await vi.advanceTimersByTimeAsync(1); expect(next.settled()).toBe(true); next.stop();
   });
   it('forgets no sleep of a time that began before them, however many there were', async () => {
-    vi.useFakeTimers(); const watch = new SleepWatch().start(); const start = Date.now(); let slept = 0;
-    for (let n = 0; n < 700; n++) { await vi.advanceTimersByTimeAsync(AWAKE_STEP_MS); vi.setSystemTime(Date.now() + minutes(16)); slept += minutes(16); expect(watch.slept(start)).toBe(slept); }
+    vi.useFakeTimers(); const watch = new SleepWatch().start(); const start = Date.now(); let slept = minutes(8 * 60);
+    await vi.advanceTimersByTimeAsync(AWAKE_STEP_MS); vi.setSystemTime(Date.now() + slept); expect(watch.slept(start)).toBe(slept);
+    // Begun between two of them, with hours awake on either side.
+    for (let n = 0; n < 720; n++) await vi.advanceTimersByTimeAsync(AWAKE_STEP_MS); const between = Date.now(); for (let n = 0; n < 720; n++) await vi.advanceTimersByTimeAsync(AWAKE_STEP_MS); const before = slept;
+    for (let n = 0; n < 700; n++) { await vi.advanceTimersByTimeAsync(AWAKE_STEP_MS); vi.setSystemTime(Date.now() + minutes(16)); slept += minutes(16); expect(watch.slept(start)).toBe(slept); expect(watch.slept(between)).toBe(slept - before); }
     // What began since is still told apart.
     const late = Date.now(); await vi.advanceTimersByTimeAsync(AWAKE_STEP_MS); vi.setSystemTime(Date.now() + minutes(3)); expect(watch.slept(late)).toBe(minutes(3)); watch.stop();
   });

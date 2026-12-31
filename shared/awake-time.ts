@@ -27,7 +27,7 @@ export class AwakeTimer {
 
 /** Notes when the computer slept, from when it starts: how much of a time since was sleep, and whether it is awake for good now. */
 export class SleepWatch {
-  private last: number; private gaps: { from: number; to: number }[] = []; private timer: ReturnType<typeof setInterval> | null = null;
+  private last: number; /** Every sleep since it started: two numbers each, about 90 a day at most seen, and a team objective of days needs the first ones. */ private gaps: { from: number; to: number }[] = []; private timer: ReturnType<typeof setInterval> | null = null;
   constructor(private now: () => number = Date.now) { this.last = now(); }
   start() { if (!this.timer) { this.last = this.now(); this.timer = setInterval(() => this.look(), AWAKE_STEP_MS); this.timer.unref?.(); } return this; }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
@@ -35,11 +35,9 @@ export class SleepWatch {
     const now = this.now();
     // The clock was set back: no sleep ended later than now, or nothing scheduled would start until the clock is there again.
     if (now < this.last) for (const gap of this.gaps) { gap.to = Math.min(gap.to, now); gap.from = Math.min(gap.from, gap.to); }
-    if (this.timer && now - this.last > AWAKE_STEP_MS + SLEPT_MS) { this.gaps.push({ from: this.last, to: now }); if (this.gaps.length > 500) this.join(); }
+    if (this.timer && now - this.last > AWAKE_STEP_MS + SLEPT_MS) { this.gaps.push({ from: this.last, to: now }); }
     this.last = now;
   }
-  /** The two oldest sleeps as one as long as both, so what began before them (a team objective of days) still leaves out all of it. */
-  private join() { const [one, two] = this.gaps.splice(0, 2); this.gaps.unshift({ from: two.from - (one.to - one.from), to: two.to }); }
   /** Milliseconds asleep since a time (as Date.now gives it). */
   slept(since: number): number { this.look(); return this.gaps.reduce((sum, gap) => sum + Math.max(0, gap.to - Math.max(gap.from, since)), 0); }
   /** Whether work nobody asked for just now may start: not in the first minute after sleep, which may be a brief wake. */

@@ -133,9 +133,10 @@ export class Objectives {
   }
   close() {
     this.closed = true; for (const a of this.active.values()) a.stop?.();
-    // Sleep since its last step is kept for the next Trace.
-    for (const g of this.goals.values()) if (g.options.minutes && !g.finished && this.slept(g) > (g.slept ?? 0)) try { this.save(g); } catch { /* It then counts as time awake. */ }
+    this.keepSlept();
   }
+  /** Sleep since an objective's last step is kept for the next Trace: as this one closes, and once the computer is awake again, should Trace not get to close. */
+  private keepSlept() { for (const g of this.goals.values()) if (g.options.minutes && !g.finished && this.slept(g) > (g.slept ?? 0)) try { this.save(g); } catch { /* It then counts as time awake. */ } }
   stopAll(bot?: string) {
     for (const g of this.goals.values()) if (g.state === 'running' && (!bot || g.roster[bot])) this.hold(g, 'paused', 'Paused. Review saved work before resuming.');
   }
@@ -528,7 +529,7 @@ export class Objectives {
   }
 
   tick() {
-    const host = this.host.objectives; if (this.closed || !host || !this.host.ready() || this.host.held()) return;
+    const host = this.host.objectives; if (this.closed || !host || !this.host.ready() || this.host.held()) return; this.keepSlept();
     for (const g of this.goals.values()) {
       if (g.state !== 'running') continue;
       if (Date.now() >= this.expires(g)) { this.hold(g, 'blocked', 'Time limit reached. Start another run to continue.'); continue; }
