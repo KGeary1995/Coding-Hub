@@ -164,6 +164,8 @@ export interface TaskHost {
   changed(): void;
 }
 export const HOLD_LIMIT_MS = 30 * 60_000;
+/** How long the runner's word that a run is going holds while it cannot be asked again. */
+const RUNNER_LISTED_MS = 2 * 60_000;
 /** How long a Stop waits for a room turn whose message has not reached its chat yet (a chat that is a channel in the workspace and was starting: the window sends it when the agent is ready, within 2 minutes; a turn's cap waits 5). A chat the host runs opens its turn as the message goes in (BotChats.deliver), so its Stop is never held. */
 export const STOP_HOLD_MS = 5 * 60_000;
 /** A room's work message that could not be written (its file in use just now) is mirrored again, this many times, this far apart. */
@@ -1436,14 +1438,20 @@ export class BotService {
     });
   }
 
+  private localNow() {
+    const now = this.now(); const pad = (n: number) => String(n).padStart(2, '0');
+    return { day: [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join('-'), time: pad(now.getHours()) + ':' + pad(now.getMinutes()) };
+  }
+  /** Daily reviews whose minute passed while the computer had only just woken (awakeNow), by plan, with their day: each starts once it stays awake, that day only. */
+  private dailyWaiting = new Map<string, string>();
+  private dailyWaits() { const { day, time } = this.localNow(); for (const { daily } of this.teams.read().teams) if (daily?.time === time && !(daily.lastDay && daily.lastDay >= day)) this.dailyWaiting.set(daily.id, day); }
   /** Claim the local calendar slot before any async operation. No catch-up burst, including across DST or restart. */
   private async dailyTick() {
-    const now = this.now(); const pad = (n: number) => String(n).padStart(2, '0');
-    const day = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join('-');
-    const time = pad(now.getHours()) + ':' + pad(now.getMinutes());
+    const { day, time } = this.localNow();
     for (const saved of this.teams.read().teams) {
       const plan = saved.daily;
-      if (!plan || plan.time !== time || (plan.lastDay && plan.lastDay >= day)) continue;
+      if (!plan || (plan.time !== time && this.dailyWaiting.get(plan.id) !== day) || (plan.lastDay && plan.lastDay >= day)) continue;
+      this.dailyWaiting.delete(plan.id);
       try {
         const team = this.teamAt(saved.directory);
         if (team.record?.daily?.id !== plan.id || team.record.daily.lastDay !== plan.lastDay) continue;
@@ -1453,7 +1461,7 @@ export class BotService {
           throw new HubError('PANEL_BUSY', 'The room or Trace is busy.');
         const members = this.dailyRoster(plan, team.bots);
         const targets = members.slice(0, -1);
-        await this.startPanel(saved.directory, 'Daily review ' + time + ' - ' + plan.ask, plan.ask, targets, plan.lead, plan.id);
+        await this.startPanel(saved.directory, 'Daily review ' + plan.time + ' - ' + plan.ask, plan.ask, targets, plan.lead, plan.id);
       } catch (error) {
         this.roomPost(saved.id, { kind: 'note', text: 'Daily review held. ' + (error instanceof HubError ? error.message : 'Unable to verify the schedule or save its run.') });
         this.host.changed();
@@ -2171,7 +2179,7 @@ export class BotService {
       await this.serial(() => this.collectFired());
       // A paused bot's run the runner still has going (not reached at the pause, or not answered): asked to stop again.
       await this.serial(() => this.cancelInRunner(this.pausedInRunner()));
-      const due = this.host.ready() && !this.host.held() && this.awakeNow(); if (due) { this.objectives.tick(); this.queueDue(); await this.dailyTick(); this.inboxTick(); }
+      const ready = this.host.ready() && !this.host.held(); const due = ready && this.awakeNow(); if (ready && !due) this.dailyWaits(); if (due) { this.objectives.tick(); this.queueDue(); await this.dailyTick(); this.inboxTick(); }
       this.inboxCheck();
       await this.serial(() => this.sendTable());
       if (due) await this.pump();
@@ -2207,8 +2215,8 @@ export class BotService {
     for (const item of [...this.queue]) {
       // A bot whose run is being started (another pump awaits its chat or its CLI) is not started twice.
       if (this.objectives.busy(item.botId) || this.active.has(item.botId) || this.starting.has(item.botId) || !this.queue.includes(item) || this.runnerGoing(item.botId)) continue;
-      // In a computer's brief wake only what a person or an agent at work asked for starts; the rest at a tick once it stays awake.
-      if (!item.manual && !item.room && !item.channel && !this.awakeNow()) continue;
+      // In a computer's brief wake only what a person or an agent at work asked for starts (no daily review, nothing from a team's inbox folder); the rest at a tick once it stays awake.
+      if (!item.manual && !item.channel && (!item.room || item.room.dailyId || item.room.inbox) && !this.awakeNow()) continue;
       if (this.host.held()) return;
       if (item.room?.dailyId && this.starting.size + [...this.active.values()].filter((run) => run.room?.dailyId).length >= BOT_CHAT_LIMIT) continue;
       this.starting.add(item.botId);
@@ -2493,12 +2501,13 @@ export class BotService {
 
   /**
    * Whether the runner still runs one of the bot's routines (collected as running): its next run here waits, one run per
-   * bot across Trace and the runner. While the runner lists it as going, as it did at the last look; else only within
+   * bot across Trace and the runner. While the runner lists it as going, as it did when last asked (an answer
+   * it could not give since then changes nothing for RUNNER_LISTED_MS); else only within
    * that run's minutes and one more, awake, so a runner that went away (a reboot) holds nothing.
    */
   private runnerGoing(botId: string): boolean {
     let bot: Bot; try { bot = this.store.bot(botId); } catch { return false; } const now = this.now().getTime(); const limit = (bot.budgets.minutesPerRun + 1) * 60_000;
-    return this.store.runs(botId).some((run) => { if (run.result !== 'running' || run.where !== 'runner') return false; const at = Date.parse(run.startedAt ?? run.at); return this.runnerListed.has(run.id) || now - at - this.slept(at) < limit; });
+    return this.store.runs(botId).some((run) => { if (run.result !== 'running' || run.where !== 'runner') return false; const at = Date.parse(run.startedAt ?? run.at); return (this.runnerListed.ids.has(run.id) && now - this.runnerListed.at - this.slept(this.runnerListed.at) < RUNNER_LISTED_MS) || now - at - this.slept(at) < limit; });
   }
   /**
    * A routine message's closing instructions: the lesson one while the bot learns, the Notify one unless the routine's Tell
@@ -2758,12 +2767,12 @@ export class BotService {
   /** Runner work runs one step at a time, in order. */
   private serial<T>(work: () => Promise<T>): Promise<T> { const next = this.chain.then(work, work); this.chain = next.catch(() => {}); return next; }
   /** The runs the runner said, when last asked, it has going: one whose computer slept, before this Trace started too, is past its minutes and still goes. */
-  private runnerListed = new Set<string>();
+  private runnerListed = { at: 0, ids: new Set<string>() };
   /** Collects the runs the runner made while Trace was away. */
   private async collectFired() {
-    const runner = this.host.runner(); if (!runner) { this.runnerListed.clear(); return; }
-    try { const { runs, forget } = await runner.firedRoutines(); this.runnerListed = new Set(runs.filter((run) => !run.endedAt && !run.missed).map((run) => run.id)); if (runs.length) { const saved = this.collect(runs); forget(saved); } this.closeLost(runs); }
-    catch { this.runnerListed.clear(); /* Read again at the next tick. */ }
+    const runner = this.host.runner(); if (!runner) return;
+    try { const { runs, forget } = await runner.firedRoutines(); this.runnerListed = { at: this.now().getTime(), ids: new Set(runs.filter((run) => !run.endedAt && !run.missed).map((run) => run.id)) }; if (runs.length) { const saved = this.collect(runs); forget(saved); } this.closeLost(runs); }
+    catch { /* Read again at the next tick. */ }
   }
   /**
    * A pause of these bots (docs/bots.md, section 21.5): the runner stops their runs made while Trace was away (only theirs),

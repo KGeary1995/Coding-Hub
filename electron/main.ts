@@ -16,7 +16,7 @@ import { LocalHookServer } from './services/bots/local-hook';
 import { BOT_HOOK_PORT, botMemoryKey } from '../shared/bots';
 import { GitHubWatch } from './services/bots/github';
 import { liveTitles } from '../shared/bot-learning';
-import { AwakeTimer, SleepWatch } from '../shared/awake-time';
+import { SleepWatch } from '../shared/awake-time';
 import type { MemoryNote, DayUsage as DayUsageTotals, UsageRecord } from '../shared/hub';
 import { phoneTaskFields, remoteBots, remoteObjectives, channelFactsMemo, remoteUsagePeriod, runBotAction, runBotRoom } from './services/remote/phone-data';
 import { remoteBotRuns, remoteBotSettings, runBotManage, skillManageSchema } from './services/remote/bot-manage';
@@ -24,8 +24,7 @@ import { MAX_ROOM_TEXT } from '../shared/bot-room';
 import { botAsks } from '../shared/bot-teams';
 import { withBotApps, withBotPrompt } from './services/bots/launch';
 import { withClaudeOwn, withCodexOwn } from './services/bots/isolate';
-import { spawnChatProcess } from './services/chat/chat-process';
-import { stopProcess } from './services/cli/stop-process';
+import { sealedRun } from './services/bots/sealed-run';
 import { inspectAccount } from './services/cli/account-connections';
 import { ChildProcess, execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -2106,17 +2105,7 @@ else app.whenReady().then(() => {
       agentUpdates?.refuse(engine);
       return { file: found.executable.file, args: [...found.executable.prefixArgs, ...args(found.info)], cwd: bots!.store.folderOf(bot), env: signed, stdin } satisfies SealedSpawn;
     },
-    run: (spawn, minutes, idleSeconds) => {
-      const child = spawnChatProcess(spawn.file, spawn.args, { cwd: spawn.cwd, env: spawn.env }); let output = ''; let stderr = ''; let timedOut = false;
-      let exited!: () => void; const exit = new Promise<void>((resolve) => { exited = resolve; });
-      const stop = () => { void stopProcess(child, exit).catch(() => {}); };
-      const timer = new AwakeTimer(minutes * 60_000, () => { timedOut = true; stop(); });
-      const idle = idleSeconds ? new AwakeTimer(idleSeconds * 1000, () => { timedOut = true; stop(); }) : undefined;
-      child.onData((data) => { idle?.refresh(); output = (output + data).slice(-256 * 1024); }); child.onStderr((data) => { idle?.refresh(); stderr = (stderr + data).slice(-16 * 1024); });
-      const done = new Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>((resolve) => child.onExit(({ exitCode }) => { timer.clear(); idle?.clear(); exited(); resolve({ exitCode, output, stderr, timedOut }); }));
-      child.write(spawn.stdin); child.end?.();
-      return { done, stop, pid: child.pid };
-    },
+    run: (spawn, minutes, idleSeconds) => sealedRun(spawn, minutes, idleSeconds),
     slept: (since) => sleepWatch.slept(since), settled: () => sleepWatch.settled(),
     runner: () => { const held = runner(); return held instanceof BackgroundRunner ? held : null; },
     // A superseded note (a retired lesson) and the retiring note are left out (docs/bots.md, section 12).

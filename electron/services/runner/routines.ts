@@ -96,9 +96,9 @@ export class RunnerRoutines {
    */
   handOver() { this.queue = []; this.takeovers++; }
 
-  /** Starts what waits, one run per bot, only while no Trace is connected; a routine paused or removed since it was queued does not run. */
+  /** Starts what waits, one run per bot, only while no Trace is connected and not in a brief wake (a run that ends there starts no other); a routine paused or removed since it was queued does not run. */
   private pump() {
-    if (this.connected()) return;
+    if (this.connected() || !this.settled()) return;
     for (const item of [...this.queue]) {
       const routine = this.table.get(item.id); if (!routine) { this.queue.splice(this.queue.indexOf(item), 1); continue; }
       if (this.running.has(routine.botId)) continue;

@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatEvent, ChatImage } from '../../../../shared/chat';
+import { sleepFor } from '../../../../shared/asleep.fixture';
 import { DISCORD_TURNS_PER_DAY, type DiscordLevel } from '../../../../shared/bot-discord';
 import { HubError } from '../../cli/engine-adapter';
 import { FakeDiscord } from './discord.fixture';
@@ -89,6 +90,17 @@ describe('Discord: owners’ messages become turns in the bot’s chat', () => {
     reply('Done.'); await until(() => last(ops)?.content === 'Done.');
     bots = bots.map((bot) => bot.id === OPS ? { ...bot, permissions: 'ask' } : bot);
     fake.say(PERSON, 'and the changelog', ops, GUILD); await until(() => turns.length === 2); expect(turns[1].level).toBe('ask');
+  });
+
+  it('says so when no reply comes within the bot’s minutes, not counting the time the computer slept', async () => {
+    await paired(); const ops = channelOf('ops'); const waited = () => posts(ops).some((message) => /No reply within 30 minutes/.test(message.content));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true });
+    try {
+      fake.say(PERSON, 'a long job', ops, GUILD); await vi.waitFor(() => expect(fake.typing).toContain(ops), { timeout: 5000 });
+      // Still waited for after a sleep: its reply is posted, and nothing was said before it.
+      sleepFor(40 * 60_000); await vi.advanceTimersByTimeAsync(29 * 60_000); reply('Done.'); await vi.waitFor(() => expect(last(ops)?.content).toBe('Done.'), { timeout: 5000 }); expect(waited()).toBe(false);
+      fake.typing.length = 0; fake.say(PERSON, 'another', ops, GUILD); await vi.waitFor(() => expect(fake.typing).toContain(ops), { timeout: 5000 }); await vi.advanceTimersByTimeAsync(31 * 60_000); await vi.waitFor(() => expect(waited()).toBe(true), { timeout: 5000 });
+    } finally { vi.useRealTimers(); }
   });
 
   it('ignores strangers, bots and webhooks in a bot’s channel: only counted', async () => {

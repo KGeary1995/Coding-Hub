@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BotData, BotInput, BotRun, RoutineInput } from '../../../shared/bots';
+import { sleepFor } from '../../../shared/asleep.fixture';
 import type { EngineInfo } from '../../../shared/ipc';
 import type { FiredRun, RunnerRoutine } from '../runner/routines';
 import { BotService, RUNNER_LOST_NOTE, type BotChatRequest, type BotHost } from './service';
@@ -154,13 +155,15 @@ describe('BotService', () => {
     held('held'); await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); clock.now = new Date('2026-12-07T14:00:00Z'); slept = 50 * 60_000; await service.tick(); expect(service.data().bots[0].state).toBe('held');
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     try {
-      held('sent'); await service.tick(); expect(service.data().bots[0].state).toBe('running'); await vi.advanceTimersByTimeAsync(2000); vi.setSystemTime(Date.now() + 16 * 60_000); await vi.advanceTimersByTimeAsync(9 * 60_000); expect(service.data().bots[0].state).toBe('running');
+      held('sent'); await service.tick(); expect(service.data().bots[0].state).toBe('running'); await vi.advanceTimersByTimeAsync(2000); sleepFor(16 * 60_000); expect(service.data().bots[0].state).toBe('running'); await vi.advanceTimersByTimeAsync(9 * 60_000); expect(service.data().bots[0].state).toBe('running');
       await vi.advanceTimersByTimeAsync(60_000); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'failed', note: expect.stringMatching(/^No reply within 10 minutes\. The chat was left as it is\./) });
     } finally { vi.useRealTimers(); }
     // A run of the runner's that began before a sleep: still going, so the bot's next run waits, also when only the runner knows (this Trace began after the sleep).
     runnerOn(); const going: FiredRun = { id: '11111111-1111-4111-8111-111111111111', routineId: routine.id, botId: bot.id, at: '2026-12-07T14:00:00.000Z', checkedAt: '2026-12-07T14:00:00.000Z', startedAt: '2026-12-07T14:00:00.000Z' };
     const next = async () => { await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }).catch(() => {}); return service.data().bots[0].state; };
     slept = 0; clock.now = new Date('2026-12-07T15:00:00Z'); runner.fired.push(going); await service.tick(); expect(await next()).toBe('queued');
+    // The runner cannot be asked for a moment: its last word holds.
+    const asked = runner.firedRoutines; runner.firedRoutines = async () => { throw new Error('gone'); }; clock.now = new Date('2026-12-07T15:01:00Z'); await service.tick(); expect(service.data().bots[0].state).toBe('queued'); runner.firedRoutines = asked;
     slept = 55 * 60_000; await service.tick(); expect(service.store.runs(bot.id).find((run) => run.id === going.id)?.result).toBe('running'); expect(service.data().bots[0].state).toBe('queued');
     slept = 0; await service.tick(); expect(service.store.runs(bot.id).find((run) => run.id === going.id)).toMatchObject({ result: 'failed', note: RUNNER_LOST_NOTE }); expect(service.data().bots[0].state).toBe('running');
   });
@@ -185,7 +188,7 @@ describe('BotService', () => {
 
   it('is told by the app when the computer slept, and the app’s own runs leave it out too', () => {
     const main = fs.readFileSync(path.join(__dirname, '..', '..', 'main.ts'), 'utf8'); expect(main).toContain('slept: (since) => sleepWatch.slept(since), settled: () => sleepWatch.settled(),'); expect(main).toContain('slept: (since) => sleepWatch.slept(since),\n    bots: () => bots?.store.bots() ?? [],');
-    expect(main).toContain('new AwakeTimer(minutes * 60_000, () => { timedOut = true; stop(); })'); expect(main).toContain('new SleepWatch().start()');
+    expect(main).toContain('run: (spawn, minutes, idleSeconds) => sealedRun(spawn, minutes, idleSeconds),'); expect(main).toContain('new SleepWatch().start()');
   });
 
   it('holds a routine while the person writes in the chat, and gives up after 30 minutes', async () => {

@@ -1,18 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AWAKE_STEP_MS, AwakeTimer, SETTLED_MS, SleepWatch } from './awake-time';
+import { sleepFor } from './asleep.fixture';
 
 afterEach(() => { vi.useRealTimers(); });
 const minutes = (count: number) => count * 60_000;
-/** The computer sleeps: the clock goes on, and what was due meanwhile fires as it wakes. */
-const sleepFor = async (ms: number) => { vi.setSystemTime(Date.now() + ms); await vi.advanceTimersByTimeAsync(AWAKE_STEP_MS); };
 
 describe('time awake', () => {
   it('ends after its time awake, however long the computer slept meanwhile', async () => {
     vi.useFakeTimers(); let ended = 0; new AwakeTimer(minutes(10), () => { ended++; });
     // As on 2026-12-31: 2 seconds awake, then 16 minutes asleep.
-    await vi.advanceTimersByTimeAsync(2000); await sleepFor(minutes(16)); expect(ended).toBe(0);
-    await vi.advanceTimersByTimeAsync(minutes(9)); expect(ended).toBe(0); await sleepFor(minutes(600)); expect(ended).toBe(0);
+    await vi.advanceTimersByTimeAsync(2000); sleepFor(minutes(16)); expect(ended).toBe(0);
+    await vi.advanceTimersByTimeAsync(minutes(9)); expect(ended).toBe(0); sleepFor(minutes(600)); expect(ended).toBe(0);
     await vi.advanceTimersByTimeAsync(minutes(1)); expect(ended).toBe(1); await vi.advanceTimersByTimeAsync(minutes(60)); expect(ended).toBe(1);
+    // What it replaces, for comparison: an ordinary timer is over as the computer wakes.
+    let plain = 0; setTimeout(() => { plain++; }, minutes(10)); await vi.advanceTimersByTimeAsync(2000); sleepFor(minutes(16)); expect(plain).toBe(1);
   });
   it('ends at its time when the computer never slept, also with a clock that stands still or goes back', async () => {
     vi.useFakeTimers(); let ended = 0; new AwakeTimer(12_345, () => { ended++; }); await vi.advanceTimersByTimeAsync(12_344); expect(ended).toBe(0); await vi.advanceTimersByTimeAsync(1); expect(ended).toBe(1);

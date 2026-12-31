@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { encode, FrameReader, Kind, MAX_FRAME_BYTES, RUNNER_PROTOCOL, type Frame, type SpawnRequest } from './protocol';
 import { Runner, type RunnerPty } from './runner';
 import { RunnerClient } from './client';
+import { sleepFor } from '../../../shared/asleep.fixture';
 import { FIRED_PAGE_BYTES, OUTPUT_BYTES, RunnerRoutines, STOP_WAIT_MS, type FiredRun, type RunnerRoutine } from './routines';
 
 class FakePty implements RunnerPty {
@@ -44,10 +45,16 @@ describe('the runner’s bot routines', () => {
       const ptys: FakePty[] = []; const clock = new RunnerRoutines({ spawn: () => { const pty = new FakePty(); ptys.push(pty); return pty; }, stop: async (pty) => { pty.kill(); } }); clock.start(() => false);
       clock.set([routine({ minutesPerRun: 10 }), routine({ id: 'r2', botId: 'b2', cron: '10 8 * * *' })]); await vi.advanceTimersByTimeAsync(30_000); expect(ptys).toHaveLength(1);
       // Asleep for 16 minutes, over the first run's 10 and the second's time; then awake for 40 seconds, and asleep again.
-      vi.setSystemTime(Date.now() + 16 * 60_000); await vi.advanceTimersByTimeAsync(40_000); expect(ptys[0].killed).toBe(false); expect(ptys).toHaveLength(1);
-      vi.setSystemTime(Date.now() + 16 * 60_000); await vi.advanceTimersByTimeAsync(95_000); expect(ptys).toHaveLength(2); expect(ptys[0].killed).toBe(false);
+      sleepFor(16 * 60_000); await vi.advanceTimersByTimeAsync(40_000); expect(ptys[0].killed).toBe(false); expect(ptys).toHaveLength(1);
+      sleepFor(16 * 60_000); await vi.advanceTimersByTimeAsync(95_000); expect(ptys).toHaveLength(2); expect(ptys[0].killed).toBe(false);
       await vi.advanceTimersByTimeAsync(8 * 60_000); expect(ptys[0].killed).toBe(true); expect(clock.fired()[0]).toMatchObject({ routineId: 'r1', timedOut: true }); ptys[1].end(0); clock.stop();
     } finally { vi.useRealTimers(); }
+  });
+
+  it('starts no waiting routine as another run ends in a brief wake, only once the computer stays awake', async () => {
+    const now = { value: new Date('2026-12-06T08:00:20Z') }; let awake = true; const ptys: FakePty[] = []; const clock = new RunnerRoutines({ spawn: () => { const pty = new FakePty(); ptys.push(pty); return pty; }, stop: async (pty) => { pty.kill(); }, now: () => now.value, settled: () => awake });
+    clock.set([routine(), routine({ id: 'r2' })]); clock.tick(); expect(ptys).toHaveLength(1); awake = false; ptys[0].end(0); clock.tick(); expect(ptys).toHaveLength(1); expect(clock.armed()).toBe(true);
+    awake = true; clock.tick(); expect(ptys).toHaveLength(2);
   });
 
   it('tells Discord once that a run ended while no Trace is connected, and never what it said', async () => {

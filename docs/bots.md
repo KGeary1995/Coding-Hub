@@ -188,16 +188,17 @@ custom agent's routine, a Gemini CLI bot's and every `task` routine open a chann
   routine make one run, at the latest of them, and its message says `catching up <time> UTC` when it is more than a
   minute late. This covers Trace closed with no runner, the runner gone or stopped (**Stop all channels and quit**,
   4.4), and the computer asleep or off (nothing runs while it sleeps; what fell due runs once it has been awake a minute).
+  Times that pass while a routine, its bot or every bot is paused are not made up: resuming sets `checkedAt` to now,
+  as resuming a scheduled job did. `missed` stays only on records made before (and on those an older runner sends).
 - **Sleep** (from 1.126.2, `shared/awake-time.ts`): the time the computer slept is left out of a run's minutes (a run on
   its own, in a chat and in the runner), of a chat turn's time with no sign of work, of a hold's 30 minutes and of how
   long a Discord turn is waited for. A sleeping Mac wakes for a moment now and then: 86 of 88 such wakes looked at were
   over within 45 seconds. So in the first minute after sleep nothing starts that a schedule or an event asks for, in
-  Trace and in the runner; what the person, a Team room or a channel's agent asks for does. Before, a standup that began
+  Trace and in the runner; what the person asks for (in a Team room too) or a channel's agent does. A team's
+  daily review whose minute passes in that wait, or in a brief wake, starts once the computer stays awake, that day only. Before, a standup that began
   in a 2-second wake was "Stopped after 10 minutes" 16 minutes later, having worked for none of them. Sleep is seen as a
   look at the clock, taken every 5 seconds, that comes over 30 seconds late, alike on Windows and macOS. A task
   routine's channel (every Gemini CLI bot's runs) has no minutes to run out, only the same minute's wait.
-  Times that pass while a routine, its bot or every bot is paused are not made up: resuming sets `checkedAt` to now,
-  as resuming a scheduled job did. `missed` stays only on records made before (and on those an older runner sends).
 - **A quit with runs waiting or going:** a routine's `checkedAt` moves when its run is queued, so the clock would not
   run it again. The queue is kept in the run records (`queued`, with an event's `details`), and when the next Trace's
   clock first starts (`reconcile`), each run an earlier Trace left `queued` or `running` (not the runner's) is recorded
@@ -640,7 +641,7 @@ task is on the board like any other, so they read and move it as before.
 | Store and schema | `shared/bots.ts`, `electron/services/bots/store.ts` | `store.test.ts` |
 | Cron in a time zone, the picker | `shared/cron.ts` | `shared/cron.test.ts` (daylight-saving nights in New York, London, Auckland, Chatham and Lord Howe, Kiritimati at +14, every wall time of a year, Vixie day matching, Feb 29) |
 | The routine clock (catch-up once however late, rate limits) | `shared/routine-clock.ts` | `shared/routine-clock.test.ts`, `service.test.ts`, `routines.test.ts` (several missed times, a year away, Feb 29, pauses not made up) |
-| Time the computer slept, and brief wakes (4.3) | `shared/awake-time.ts` (`AwakeTimer`, `SleepWatch`), `sleepWatch` in `main.ts`, the runner's own in `routines.ts` | `shared/awake-time.test.ts`, `service.test.ts`, `chats.test.ts`, `routines.test.ts`. Not tried: a real sleep with a run going |
+| Time the computer slept, and brief wakes (4.3) | `shared/awake-time.ts` (`AwakeTimer`, `SleepWatch`), `electron/services/bots/sealed-run.ts`, `sleepWatch` in `main.ts`, the runner's own in `routines.ts` | `shared/awake-time.test.ts`, `service.test.ts`, `chats.test.ts`, `sealed-run.test.ts`, `room-service.test.ts`, `discord/talk.test.ts`, `routines.test.ts`. Not tried: a real sleep with a run going |
 | Trace's scheduler, queue, hold, budgets, fresh runs | `electron/services/bots/service.ts`, `fresh.ts` | `service.test.ts`, `fresh.test.ts` |
 | The runner's scheduler (protocol 1, `routines`, `fired`) | `electron/services/runner/routines.ts`, `runner.ts`, `client.ts`, `background.ts`, `kit.ts` | `routines.test.ts`, `kit.test.ts`, `npm run test:runner` (the real runner from its kit runs a sealed routine while no Trace is connected) |
 | Stop all channels and quit stops routines | `BotService.stopRunnerRoutines`, `RunnerRoutines.stopAll`, the tray in `main.ts` | `service.test.ts`, `routines.test.ts` (over the protocol too) |

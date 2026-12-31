@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { localDay, newTokens, type PriceRate, type UsageRecord } from '../../../shared/hub';
 import { DayUsage } from './day-usage';
 import { repriced, TelemetryService, usageCost } from './telemetry';
-import { billedGemini, pricesOn } from '../../../shared/model-prices';
+import { billedGemini, catalogPrices, PRICES_AS_OF, pricesOn } from '../../../shared/model-prices';
 import { dayTotal } from '../../../src/state/day-usage-store';
 import { geminiUsageFiles, parseGeminiRequest, parseGeminiStepTime, readGeminiRequests } from './gemini-usage';
 
@@ -314,6 +314,8 @@ describe('a price that changes on a day (Gemini Flash, 2027-01-01)', () => {
   });
   it('publishes the list as it stands on the day', () => {
     const input = (day: string) => pricesOn(day).find((rate) => rate.model === 'gemini-3.8-flash')!.input; expect(input('2026-12-31')).toBe(0.75); expect(input('2027-01-01')).toBe(1.5);
+    // The published file never holds the prices of a day before the date it carries.
+    expect(PRICES_AS_OF).toBe('2027-01-01'); for (const day of ['2026-12-31', '2027-01-01', '2027-02-01']) expect(catalogPrices(day), day).toEqual(pricesOn('2027-01-01')); expect(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'scripts', 'make-catalog.cjs'), 'utf8')).toContain('const prices = catalogPrices();');
   });
   it('keeps December’s cost in January, in the days’ totals and in a run over the New Year', async () => {
     const root = home(); const at = (month: number, date: number) => Math.floor(new Date(month ? 2027 : 2026, month ? 0 : 11, date, 12).getTime() / 1000); const now = new Date(2027, 0, 2, 15);

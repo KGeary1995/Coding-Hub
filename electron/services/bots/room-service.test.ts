@@ -107,6 +107,23 @@ describe('scheduled read-only panels', () => {
     }
   });
 
+  it('starts a review whose minute passed in a brief wake once the computer stays awake, that day only and once', async () => {
+    for (const [back, runs] of [[new Date(2026, 11, 15, 9, 1, 20), 1], [new Date(2026, 11, 15, 16, 30), 1], [new Date(2026, 11, 16, 8, 0), 0]] as const) {
+      const env = await scheduled(); commit(env); let awake = false; env.host.settled = () => awake; let starts = 0; env.host.panelRevision = async () => { starts++; return null; };
+      await env.send(command); await env.service.tick(); expect(starts).toBe(0); expect((await env.notes()).some((note) => note.startsWith('Daily review held'))).toBe(false);
+      awake = true; env.clock.now = back; await env.service.tick(); await env.service.tick(); expect(starts, String(back)).toBe(runs);
+    }
+  });
+
+  it('starts none of a review’s turns once the computer is asleep again, and all of them when it stays awake', async () => {
+    const env = await scheduled(); commit(env); let awake = true; env.host.settled = () => awake; const revision = env.host.panelRevision!; let first = true; env.host.panelRevision = async (directory) => { if (first) awake = false; first = false; return await revision(directory); }; let calls = 0; env.host.run = () => { calls++; return { done: new Promise(() => {}), stop: () => {} }; };
+    await env.send(command); await env.service.tick(); await flush(); expect(calls).toBe(0); awake = true; await env.service.tick(); await vi.waitFor(() => expect(calls).toBe(2), { timeout: 4000 });
+  });
+
+  it('starts what the person asks in a Team room in a brief wake too', async () => {
+    const env = setup(); const { Vera } = await env.team(); env.host.settled = () => false; await env.send('@Vera look at this'); expect(env.to(Vera.chatSessionId)).toHaveLength(1);
+  });
+
   it('rejects missing evidence and stops both active reviewers on opt-out', async () => {
     const env = await scheduled(); commit(env);
     await expect(env.send('/daily 09:00 @Vera @Tess check')).rejects.toThrow(/source file/);
@@ -1084,6 +1101,13 @@ describe('a team’s inbox folder', () => {
     const done = await set(inbox); expect(done.teams!.find((team) => team.directory === env.app)!.inbox).toBe(inbox); expect(done.inboxes).toMatchObject([{ folder: inbox, recent: [] }]);
     expect(fs.readdirSync(inbox).sort()).toEqual(['reports', 'requests']); expect(await refused(set(inbox, env.academy))).toMatchObject({ code: 'INBOX_FOLDER', message: expect.stringContaining('Another team') });
     expect((await set(null)).inboxes).toBeUndefined();
+  });
+
+  it('is not asked while the computer is only just awake', async () => {
+    const { env, Scout, inbox } = await inboxed(); let looks = 0; drop(inbox, 'a.md', 'Check the login page.', env); env.host.settled = () => false; await env.service.tick(); await flush(); expect(await env.works()).toEqual([]);
+    // Taken, and then asleep again before it is asked.
+    env.host.settled = () => looks++ < 1; await env.service.tick(); await flush(); expect(await env.works()).toHaveLength(1); expect(env.to(Scout.chatSessionId)).toHaveLength(0);
+    env.host.settled = () => true; await env.service.tick(); await flush(); expect(env.to(Scout.chatSessionId)).toHaveLength(1);
   });
 
   it('takes a file as a fenced, untrusted request to the lead at the lower of its two levels, in the room as a note and a request line, once', async () => {
