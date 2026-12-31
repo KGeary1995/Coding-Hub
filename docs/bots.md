@@ -4090,7 +4090,7 @@ bots as the others can.
 | `list_bots` | The project's bots: name, title, agent, what it is doing, whether it waits for the person, and whether it takes messages (or why not) |
 | `message_bot` | Sends a message (2,000 characters at most). With `as_person`, asks the person to send it as theirs (26.4) |
 | `read_bot` | The bot's last replies (1 to 20) in its chat, also while it is paused. For a bot on an added agent, whose chat Trace does not keep, only what its runs answered, and the tool says so |
-| `wait_for_bot` | Waits (10 minutes unless told, 30 at most) for the answer to what this channel sent, and gives it; says when the bot waits for the person, or that nothing is under way. It is refused, answer and all, once **Messages from channels** or the channel tools are turned off, or an outside assistant may control the channel, and it stops when whoever asked is gone |
+| `wait_for_bot` | Waits (10 minutes unless told, 30 at most) for the answer to what this channel sent, and gives it; says when the bot waits for the person, or that nothing is under way. It is refused, answer and all, once **Messages from channels** or the channel tools are turned off, or an outside assistant that may not reach the bot can control the channel, and it stops when whoever asked is gone |
 
 Claude Code, Codex and Gemini CLI run the three that only look without asking, as `list_channels` (`LOOK_ONLY_TOOLS`), and
 ask before `message_bot` (Claude Code not at Full access). A channel started before the update gets them when it restarts,
@@ -4098,8 +4098,15 @@ and says so (`shared/new-at-start.ts`). **Long waits** (this and `wait_for_chann
 server's request would otherwise give up after 5, and each CLI is given a limit past the longest wait
 (`CHANNEL_TOOL_SECONDS`: Claude Code's `timeout`, Codex's `tool_timeout_sec`, Gemini CLI's `timeoutSeconds` in Trace's
 plugin); an added agent keeps its own. Refused to anything that is not a channel (a bot's own chat, also one an earlier
-Trace saved as a channel, and a Round Table seat), and to a channel an assistant outside Trace may control: otherwise the
-connector would reach bots through it.
+Trace saved as a channel, and a Round Table seat).
+
+**A channel an assistant outside Trace may control** (Claude or ChatGPT through the Trace connector) could not use the bot
+tools until 1.128.0. Now it reaches bots as it reaches channels: only those every such assistant could reach itself, so a
+bot of a project that assistant controls, on an account it may use, and no added agent (`Connector.botLimits`; looked at
+again for each call and at each look of a wait). So such an assistant can have an agent it controls message those bots, as it
+can have it message chats. What the bot gets is the same as from any channel (26.3): a request at Ask, never the person's
+words. The bot's own **Messages from channels** still has to be on. The owner asked for it on 2026-12-31: the agent working
+on Trace, whose project such assistants control, could not message Trace's bots at all.
 
 ### 26.3 What the bot gets
 

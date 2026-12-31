@@ -44,12 +44,15 @@ const waitSchema = z.object({ bot, timeoutSeconds: z.number().int().min(1).max(1
 /** How often a wait looks, in its first minute and after: a run may end in several ways (its reply, a pause, Stop, a timeout), and this sees them all. */
 const LOOK_MS = 500; const LATER_LOOK_MS = 2000;
 
-/** `still`: throws once a wait may not go on (the tools turned off, the channel shared with an assistant, its agent gone). */
-export async function runBotTool(host: BotToolsHost, caller: { runId: string; sessionId: string; channel: number; name: string }, action: BotAction, body: unknown, still: () => void = () => {}): Promise<unknown> {
+/** `still`: throws once a wait may not go on (the tools turned off, its agent gone). `reaches`: whether this channel may reach a bot, which one an assistant outside Trace may control does only where that assistant may (Connector.botLimits). */
+export async function runBotTool(host: BotToolsHost, caller: { runId: string; sessionId: string; channel: number; name: string }, action: BotAction, body: unknown, still: () => void = () => {}, reaches: (bot: Bot) => boolean = () => true): Promise<unknown> {
   const folder = host.folderOf(caller.runId); if (!folder) throw new HubError('BOT_TOOLS_FOLDER', 'Trace cannot tell which project this channel works in.');
+  const find = (name: string, reading?: boolean) => {
+    const found = host.bot(folder, name, reading); if (!reaches(found.bot)) throw new HubError('CHANNEL_TOOLS_SHARED', `${found.name} is out of reach from here: an assistant outside Trace may control this channel, so it only reaches bots whose project that assistant controls, on an account it may use (Settings → Phone and computers → Assistants).`); return found;
+  };
   if (action === 'bot-list') {
     listSchema.parse(body);
-    return { bots: host.bots(folder).map(({ bot: item, name, takes }) => ({ name, ...(item.title ? { title: item.title } : {}), agent: item.engine.engine === 'custom' ? 'An added agent' : ENGINE_TITLE[item.engine.engine], ...(host.doing(item) ? { doing: host.doing(item) } : {}), ...(host.waiting(item) ? { waitingForThePerson: true } : {}), takesMessages: takes === true, ...(takes === true ? {} : { why: takes }) })) };
+    return { bots: host.bots(folder).filter((item) => reaches(item.bot)).map(({ bot: item, name, takes }) => ({ name, ...(item.title ? { title: item.title } : {}), agent: item.engine.engine === 'custom' ? 'An added agent' : ENGINE_TITLE[item.engine.engine], ...(host.doing(item) ? { doing: host.doing(item) } : {}), ...(host.waiting(item) ? { waitingForThePerson: true } : {}), takesMessages: takes === true, ...(takes === true ? {} : { why: takes }) })) };
   }
   if (action === 'bot-message') {
     const request = messageSchema.parse(body);
@@ -58,17 +61,18 @@ export async function runBotTool(host: BotToolsHost, caller: { runId: string; se
     if (!text) throw new HubError('BOT_TOOLS_TEXT', 'There is nothing in it to send.');
     if (text.length > MAX_CHANNEL_MESSAGE) throw new HubError('BOT_TOOLS_TEXT', `A message holds ${MAX_CHANNEL_MESSAGE.toLocaleString('en')} characters, a tab counting as four.`);
     if (AT_FILE.test(text)) throw new HubError('BOT_TOOLS_AT_SIGN', AT_FILE_REFUSED);
+    const target = find(request.bot);
     if (!request.as_person) { const { name, ahead } = host.message(folder, request.bot, { sessionId: caller.sessionId, channel: caller.channel, title: caller.name }, text); return { sent: true, bot: name, message: `${ahead ? `${ahead} ahead of it. ` : ''}It works at Ask: anything it may not do by itself waits for the person in its chat. wait_for_bot gives its answer.` }; }
-    const target = host.bot(folder, request.bot); const asked = host.askAsPerson({ sessionId: caller.sessionId, label: channelLabel(caller.channel, caller.name) }, target, folder, text);
+    const asked = host.askAsPerson({ sessionId: caller.sessionId, label: channelLabel(caller.channel, caller.name) }, target, folder, text);
     if (asked === 'open') throw new HubError('BOT_TOOLS_ASKED', 'The person has not answered your last one yet. Wait for that.');
     if (asked === 'declined') throw new HubError('BOT_TOOLS_DECLINED', 'The person said no to sending that. Do not ask again unless they tell you to.');
     return { sent: false, asked: true, bot: target.name, message: `The person is shown your text, with Send as me and Cancel. Only they can send it, as their own message to ${target.name}. You are told in your channel what they chose.` };
   }
-  if (action === 'bot-read') { const request = readSchema.parse(body); const target = host.bot(folder, request.bot, true); return { bot: target.name, replies: host.replies(target.bot, request.replies), ...(target.bot.engine.engine === 'custom' ? { note: 'It runs an added agent, whose chat Trace does not keep: these are its answers to its runs (messages from channels, routines, jobs), not to what the person wrote to it.' } : {}) }; }
-  const request = waitSchema.parse(body); const target = host.bot(folder, request.bot, true); const since = Date.now(); const until = since + request.timeoutSeconds * 1000; let own = false; let worked = false;
+  if (action === 'bot-read') { const request = readSchema.parse(body); const target = find(request.bot, true); return { bot: target.name, replies: host.replies(target.bot, request.replies), ...(target.bot.engine.engine === 'custom' ? { note: 'It runs an added agent, whose chat Trace does not keep: these are its answers to its runs (messages from channels, routines, jobs), not to what the person wrote to it.' } : {}) }; }
+  const request = waitSchema.parse(body); const target = find(request.bot, true); const since = Date.now(); const until = since + request.timeoutSeconds * 1000; let own = false; let worked = false;
   for (;;) {
     // Looked at again each time: turned off meanwhile, its answer is no longer this channel's to read.
-    still(); if (host.bot(folder, request.bot, true).bot.id !== target.bot.id) throw new HubError('BOT_TOOLS_REFUSED', `${target.name} is another bot now.`);
+    still(); if (find(request.bot, true).bot.id !== target.bot.id) throw new HubError('BOT_TOOLS_REFUSED', `${target.name} is another bot now.`);
     if (host.asking(caller.sessionId, target.bot.id)) return { bot: target.name, outcome: 'waiting', waiting: 'The person has not answered Send as me yet. You are told in your channel when they do.' };
     const run = host.run(target.bot.id, caller.sessionId); const working = host.working(target.bot); const waiting = host.waiting(target.bot); const ended = run && { note: run.note, ...(run.reply ? { reply: run.reply } : {}) };
     // This channel's own message: how it went, and the answer.

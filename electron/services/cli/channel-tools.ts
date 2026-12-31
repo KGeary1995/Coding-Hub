@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { channelLabel } from '../../../shared/bot-channel';
 import type { SessionEvent } from '../../../shared/ipc';
 import type { ChatEnvelope } from '../../../shared/chat';
+import type { Bot } from '../../../shared/bots';
 import { HubError } from './engine-adapter';
 import { runTaskTool, type TaskAction, type TaskToolsHost } from './task-tools';
 import { runBotTool, type BotAction, type BotToolsHost } from './bot-tools';
@@ -30,6 +31,8 @@ export interface ChannelToolsHost {
   replies(sessionId: string, count: number): string[];
   /** What this channel's agent may reach (`act`: write to), when that is less than all: Connector.limits. */
   limits?(sessionId: string): ((target: string, act: boolean) => boolean) | null;
+  /** Which bots it may reach, when `limits` holds for it: Connector.botLimits. */
+  botLimits?(sessionId: string): ((bot: Bot) => boolean) | null;
   /** Types `text` into a running channel as a message, as a phone would; 'held' while the person is typing there (drafts.ts), and `dropped` is called if it never goes in. */
   send(sessionId: string, text: string, dropped?: (reason: string) => void): Promise<'sent' | 'held' | void>;
   /** Why a message just held for a channel waits (drafts.ts reason); typing when not told. */
@@ -140,9 +143,9 @@ export class ChannelTools {
       if (!this.bots) throw new HubError('BOT_TOOLS_OFF', 'Trace’s bots are not ready yet. Try again in a moment.');
       // Only a channel's own agent: a bot's chat or a Round Table's seat is none, and hands work on its own way.
       const own = channels.find((item) => item.sessionId === self); if (!own || !self || this.bots.botChat(self)) throw new HubError('BOT_TOOLS_CHANNEL', 'Only an agent in one of Trace’s channels can use the bot tools.');
-      const apart = () => { if (this.host.limits?.(self)) throw new HubError('CHANNEL_TOOLS_SHARED', 'An assistant outside Trace may control this channel, so it cannot reach bots (Settings → Phone and computers → Assistants).'); }; apart();
-      const still = () => { this.live(gone); apart(); };
-      return runBotTool(this.bots, { runId, sessionId: self, channel: own.channel, name: own.name }, action as BotAction, body, still);
+      // Asked anew for each bot and at each look: what an assistant may control can change while a wait goes on.
+      const reaches = (bot: Bot) => !this.host.limits?.(self) || this.host.botLimits?.(self)?.(bot) === true;
+      return runBotTool(this.bots, { runId, sessionId: self, channel: own.channel, name: own.name }, action as BotAction, body, () => this.live(gone), reaches);
     }
     const target = (channel: number) => {
       const found = channels.find((item) => item.channel === channel); if (!found) throw new HubError('CHANNEL_TOOLS_CHANNEL', `There is no CH${channel}. list_channels lists them.`);

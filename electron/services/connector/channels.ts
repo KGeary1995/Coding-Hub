@@ -1,3 +1,4 @@
+import type { Bot } from '../../../shared/bots';
 import type { PermissionLevel } from '../../../shared/types';
 import { LEVEL_RANK } from '../cli/pty-manager';
 import type { AccountLabels, ProfileProvider } from '../../../shared/accounts';
@@ -43,6 +44,10 @@ export function connectorAccount(config: { engine: string; accountProfileId?: st
   if (!config || !Object.hasOwn(AGENTS, config.engine)) return null;
   const id = config.accountProfileId ?? (config.engine === 'claude' ? labels.defaultProfile : undefined); if (!id) return { id: `default-${config.engine}`, name: 'Default' };
   const label = labels.profiles[id]; return label ? { id, name: label.name } : null;
+}
+/** A bot as Connector.botLimits looks at it: its project's folder (none for one in a folder of its own) and the account it runs on, null when Trace cannot tell. */
+export function connectorBot({ engine: { engine }, folder }: Pick<Bot, 'engine' | 'folder'>, profile: string | null, labels: AccountLabels): { engine: string; directory: string | null; account: string | null } {
+  return { engine, directory: folder.kind === 'project' ? folder.directory : null, account: connectorAccount({ engine, ...(profile ? { accountProfileId: profile } : {}) }, labels)?.id ?? null };
 }
 /** Every account an agent of the three can run on: the CLIs' own sign-ins, then the profiles. */
 export function connectorAccounts(profiles: { id: string; name: string; provider?: ProfileProvider }[], labels: AccountLabels, on: (engine: Engine) => boolean): ConnectorAccount[] {

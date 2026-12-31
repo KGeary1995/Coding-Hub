@@ -13,7 +13,7 @@ const RUN = '11111111-1111-4111-8111-111111111111'; const SEAT = '22222222-2222-
 const made: ChannelTools[] = []; afterEach(() => { vi.useRealTimers(); for (const item of made.splice(0)) item.close(); });
 const bram = { id: 'b1', name: 'Bram', title: 'Builder', engine: { engine: 'claude', model: '' }, permissions: 'edits', chatSessionId: 'chat-b1' } as unknown as Bot;
 function setup(change: Partial<BotToolsHost> = {}, limited = false) {
-  const state = { takes: true as true | string, run: null as ChannelRun | null, working: false, waiting: null as string | null, on: true, id: 'b1', open: false, full: false, fails: '', reads: true, looks: 0, limited, more: {} as Partial<Bot> }; const sent: unknown[][] = []; const told: [string, string][] = []; const said: string[][] = []; const alerts: string[] = []; const bounds: Bound[] = [];
+  const state = { takes: true as true | string, run: null as ChannelRun | null, working: false, waiting: null as string | null, on: true, id: 'b1', open: false, full: false, fails: '', reads: true, looks: 0, limited, reach: false, more: {} as Partial<Bot> }; const sent: unknown[][] = []; const told: [string, string][] = []; const said: string[][] = []; const alerts: string[] = []; const bounds: Bound[] = [];
   const known = (): ChannelBot => ({ bot: { ...bram, id: state.id, ...state.more }, name: 'Bram', takes: state.takes });
   const bot = (_folder: string, name: string, reading = false) => { state.looks += 1; if (!state.reads) throw new HubError('BOT_TOOLS_REFUSED', 'Bram cannot be read from here.'); if (name !== 'Bram') throw new HubError('BOT_TOOLS_BOT', 'This project has no bot of that name.'); if (state.takes !== true && !reading) throw new HubError('BOT_TOOLS_REFUSED', `Bram cannot be messaged from here. ${state.takes}`); return known(); };
   const asks = new SendAsMe({ bot, open: () => state.open, say: async (id, text, bound) => { if (state.fails) throw new HubError('BOT_CHAT_STOPPED', state.fails); said.push([id, text]); bounds.push(bound); return state.full ? { queued: true } : {}; }, tell: (sessionId, text) => { told.push([sessionId, text]); }, asked: (title) => { alerts.push(title); }, changed: () => {} });
@@ -21,7 +21,7 @@ function setup(change: Partial<BotToolsHost> = {}, limited = false) {
   const channels: ChannelSummary[] = [{ channel: 1, sessionId: 'me', name: 'Fix the login', engine: 'codex', running: true, waiting: null, folder: '/p/app' },
     // A bot's chat an earlier Trace saved as a channel.
     { channel: 2, sessionId: bram.chatSessionId, name: 'Bram', engine: 'claude', running: true, waiting: null, folder: '/p/app' }];
-  const tools = new ChannelTools({ enabled: () => state.on, channels: () => channels, sessionOf: (id) => id === RUN ? 'me' : id === SEAT ? 'seat' : id === OWN ? bram.chatSessionId : null, replies: () => [], send: async () => {}, limits: () => state.limited ? () => true : null }, 20); made.push(tools); tools.bots = host;
+  const tools = new ChannelTools({ enabled: () => state.on, channels: () => channels, sessionOf: (id) => id === RUN ? 'me' : id === SEAT ? 'seat' : id === OWN ? bram.chatSessionId : null, replies: () => [], send: async () => {}, limits: () => state.limited ? () => true : null, botLimits: () => state.limited ? () => state.reach : null }, 20); made.push(tools); tools.bots = host;
   return { state, sent, told, said, bounds, alerts, asks, tools, run: (action: 'bot-list' | 'bot-message' | 'bot-read' | 'bot-wait', body: unknown, id = RUN) => tools.run(id, action, body) };
 }
 
@@ -37,10 +37,16 @@ describe('the bot tools', () => {
     env.state.more = { engine: { engine: 'custom', agent: 'a1' } } as unknown as Partial<Bot>; expect(await env.run('bot-read', { bot: 'Bram' })).toMatchObject({ replies: ['Bram:1'], note: expect.stringContaining('whose chat Trace does not keep') }); env.state.more = {};
     await expect(env.run('bot-message', { bot: 'Bram', text: 'x'.repeat(2001) })).rejects.toThrow(); await expect(env.run('bot-message', { bot: 'Bram', text: 'x', level: 'full' })).rejects.toThrow();
   });
-  it('is for a channel’s own agent only: no Round Table seat, no bot’s own chat (also while it is open as a channel), and none an assistant outside Trace may control', async () => {
+  it('is for a channel’s own agent only: no Round Table seat, no bot’s own chat (also while it is open as a channel)', async () => {
     const env = setup(); for (const id of [SEAT, OWN]) { await expect(env.run('bot-list', {}, id)).rejects.toMatchObject({ code: 'BOT_TOOLS_CHANNEL' }); await expect(env.run('bot-message', { bot: 'Bram', text: 'x' }, id)).rejects.toMatchObject({ code: 'BOT_TOOLS_CHANNEL' }); } expect(env.sent).toEqual([]);
-    const limited = setup({}, true); for (const [action, body] of [['bot-list', {}], ['bot-message', { bot: 'Bram', text: 'x' }], ['bot-message', { bot: 'Bram', text: 'x', as_person: true }], ['bot-read', { bot: 'Bram' }], ['bot-wait', { bot: 'Bram' }]] as const) await expect(limited.run(action, body)).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_SHARED' });
+  });
+  it('reaches, from a channel an assistant outside Trace may control, only the bots that assistant may, and then as from any channel', async () => {
+    const limited = setup({}, true); expect(await limited.run('bot-list', {})).toEqual({ bots: [] }); for (const [action, body] of [['bot-message', { bot: 'Bram', text: 'x' }], ['bot-message', { bot: 'Bram', text: 'x', as_person: true }], ['bot-read', { bot: 'Bram' }], ['bot-wait', { bot: 'Bram' }]] as const) await expect(limited.run(action, body)).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_SHARED' });
     expect(limited.sent).toEqual([]); expect(limited.asks.open()).toEqual([]);
+    limited.state.reach = true; expect(await limited.run('bot-list', {})).toMatchObject({ bots: [{ name: 'Bram' }] }); expect(await limited.run('bot-message', { bot: 'Bram', text: 'Check it.' })).toMatchObject({ sent: true }); expect(limited.sent).toHaveLength(1); expect(limited.said).toEqual([]);
+    expect(await limited.run('bot-read', { bot: 'Bram' })).toMatchObject({ replies: ['Bram:1'] }); expect(await limited.run('bot-wait', { bot: 'Bram' })).toMatchObject({ outcome: 'idle' }); expect(await limited.run('bot-message', { bot: 'Bram', text: 'Yes.', as_person: true })).toMatchObject({ sent: false, asked: true });
+    // The bot's own switch still decides.
+    limited.state.takes = 'It is off.'; await expect(limited.run('bot-message', { bot: 'Bram', text: 'x' })).rejects.toMatchObject({ code: 'BOT_TOOLS_REFUSED' }); expect(limited.sent).toHaveLength(1);
   });
   it('refuses a file named with @, which an agent would open unasked, and a message with nothing to see in it', async () => {
     const env = setup(); for (const as_person of [false, true]) {
@@ -63,8 +69,8 @@ describe('the bot tools', () => {
     env.state.run = { going: false, result: 'done', note: 'n', reply: 'All good.' }; const text = await response.text(); expect(text).toMatch(/^ +\{/); expect(JSON.parse(text)).toMatchObject({ outcome: 'done', reply: 'All good.' });
     env.state.run = { going: true, result: 'running', note: 'n', reply: null }; const broken = await wait(); Object.defineProperty(env.state, 'run', { get: () => { throw new HubError('BOT_TOOLS_REFUSED', 'It is gone.'); } }); expect(broken.status).toBe(200); expect(await broken.json()).toEqual({ error: 'It is gone.' });
   });
-  it('gives no answer to a wait once the bot’s setting or the tools are off, the bot is another, or an outside assistant controls the channel', async () => {
-    vi.useFakeTimers(); const cases: [(state: ReturnType<typeof setup>['state']) => void, string | RegExp][] = [[(state) => { state.reads = false; }, /cannot be read/], [(state) => { state.on = false; }, /Channel tools are off/], [(state) => { state.id = 'b2'; }, /another bot now/], [(state) => { state.limited = true; }, /An assistant outside Trace/]];
+  it('gives no answer to a wait once the bot’s setting or the tools are off, the bot is another, or an outside assistant that may not reach it controls the channel', async () => {
+    vi.useFakeTimers(); const cases: [(state: ReturnType<typeof setup>['state']) => void, string | RegExp][] = [[(state) => { state.reads = false; }, /cannot be read/], [(state) => { state.on = false; }, /Channel tools are off/], [(state) => { state.id = 'b2'; }, /another bot now/], [(state) => { state.limited = true; }, /out of reach from here: an assistant outside Trace/]];
     for (const [change, why] of cases) {
       const env = setup(); env.state.run = { going: true, result: 'running', note: 'n', reply: null }; const wait = env.run('bot-wait', { bot: 'Bram' }); const refused = expect(wait, String(why)).rejects.toThrow(why); await vi.advanceTimersByTimeAsync(600);
       change(env.state); env.state.run = { going: false, result: 'done', note: 'n', reply: 'A secret.' }; await vi.advanceTimersByTimeAsync(600); await refused;

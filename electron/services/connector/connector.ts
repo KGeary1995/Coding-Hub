@@ -132,10 +132,23 @@ export class Connector {
    * took its message also once its project is turned down: what it was told still runs.
    */
   limits(sessionId: string): ((target: string, act: boolean) => boolean) | null {
-    const assistants = this.preview ? this.saved.assistants.filter((item) => this.known(item.id)) : []; if (!assistants.length) return null;
-    const run = this.host.channels().find((item) => item.sessionId === sessionId)?.run; const told = this.steered.get(`${sessionId}:${run}`);
-    const seen = assistants.map((item) => ({ item, list: this.visible(item) })).filter(({ item, list }) => told?.has(item.id) || list.some((one) => one.sessionId === sessionId && one.project.control)).map(({ list }) => list);
+    const seen = this.controllers(sessionId).map(({ list }) => list);
     return seen.length ? (target, act) => seen.every((list) => list.some((item) => item.sessionId === target && (!act || (item.project.control && item.chat && item.level !== 'full')))) : null;
+  }
+  /**
+   * The same for the project's bots (docs/bots.md, section 26): only one in a project every such assistant controls now, on an
+   * account it is given, and no added agent, which the connector has nothing to do with. Its level does not count: what an
+   * agent sends it runs at Ask.
+   */
+  botLimits(sessionId: string): ((bot: { engine: string; directory: string | null; account: string | null }) => boolean) | null {
+    const by = this.controllers(sessionId).map(({ item }) => item);
+    return by.length ? ({ engine, directory, account }) => engine !== 'custom' && by.every((item) => this.shared(item)(directory)?.control === true && this.onAccount(item, { accounts: [account] })) : null;
+  }
+  /** The assistants that may control a channel's agent, or whose message its run took, with the channels each may use. */
+  private controllers(sessionId: string) {
+    const assistants = this.preview ? this.saved.assistants.filter((item) => this.known(item.id)) : []; if (!assistants.length) return [];
+    const run = this.host.channels().find((item) => item.sessionId === sessionId)?.run; const told = this.steered.get(`${sessionId}:${run}`);
+    return assistants.map((item) => ({ item, list: this.visible(item) })).filter(({ item, list }) => told?.has(item.id) || list.some((one) => one.sessionId === sessionId && one.project.control));
   }
 
   start() { if (this.preview && this.on) this.connect(); }
@@ -310,7 +323,7 @@ export class Connector {
   private accountsOf(assistant: ConnectedAssistant) { return this.host.accounts().filter((item) => !assistant.accounts || assistant.accounts.includes(item.id)); }
   private accountId(account: ConnectorAccount) { const key = `account:${account.id}`; const id = this.places.get(key) ?? randomUUID(); this.places.set(key, id); return id; }
   /** Whether it is given a channel, by the accounts its every seat runs on. One Trace cannot tell is not given to an assistant kept to some. */
-  private onAccount(assistant: ConnectedAssistant, channel: ConnectorChannel) { return !assistant.accounts || channel.accounts.every((id) => id !== null && assistant.accounts!.includes(id)); }
+  private onAccount(assistant: ConnectedAssistant, channel: Pick<ConnectorChannel, 'accounts'>) { return !assistant.accounts || channel.accounts.every((id) => id !== null && assistant.accounts!.includes(id)); }
   /** A project as the person's card names it: with the folder it is in, where two have the same name. */
   private placeName(assistant: ConnectedAssistant, place: Place) { return this.own(assistant).some((item) => item.name === place.name && item.key !== place.key) ? `${place.name} (in ${this.plain(path.basename(path.dirname(place.directory)))})` : place.name; }
   private access(place: Place) { return place.control ? 'read and control' : 'read'; }
