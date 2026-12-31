@@ -89,7 +89,7 @@ export class Objectives {
   /** Milliseconds the computer slept in an objective's time before this Trace started, by its id, as its record had it. */
   private sleptBefore = new Map<string, number>();
   constructor(private root: string, private host: Pick<BotHost, 'prepare' | 'objectives' | 'run' | 'ready' | 'held' | 'slept' | 'settled'>, private services: Services) {}
-  /** Time the computer slept since the objective started (docs/bots.md, 4.3): kept in its record, as this Trace knows only the sleep since it started itself. */
+  /** Time the computer slept since the objective started (docs/bots.md, 4.3): kept in its record, as this Trace knows only the sleep since it started itself. Time with Trace closed counts, asleep or not: nothing sees it. */
   private slept(g: Objective) { return (this.sleptBefore.get(g.id) ?? 0) + (this.host.slept?.(g.started) ?? 0); }
   /** When its Minutes are over: pauses count, sleep does not. */
   private expires(g: Objective) { return g.options.minutes ? g.started + g.options.minutes * 60000 + this.slept(g) : Infinity; }
@@ -500,9 +500,13 @@ export class Objectives {
       if (job) await this.work(g, job, bot, lead);
       else await this.plan(g, lead, team.bots);
     };
-    const timeout = g.options.minutes ? new AwakeTimer(Math.max(0, this.expires(g) - Date.now()), () => {
-      if (g.state === 'running') this.block(g, lead, 'Time limit reached. Start another run to continue.', job);
-    }) : undefined;
+    let timeout: AwakeTimer | undefined;
+    // An AwakeTimer counts a few seconds of each sleep, so after many brief wakes it can be over early: what is left then is waited for.
+    const limit = () => { timeout = new AwakeTimer(Math.max(0, this.expires(g) - Date.now()), () => {
+      if (g.state !== 'running') return;
+      if (Date.now() < this.expires(g)) limit(); else this.block(g, lead, 'Time limit reached. Start another run to continue.', job);
+    }); };
+    if (g.options.minutes) limit();
     void run().catch(error => {
       if (g.state !== 'running' || this.closed) return;
       if (error instanceof Limited && (g.waits ?? 0) < 3) {

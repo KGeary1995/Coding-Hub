@@ -38,6 +38,12 @@ describe('time awake', () => {
     const next = new SleepWatch().start(); const start = Date.now(); vi.setSystemTime(start + minutes(16)); expect(next.settled()).toBe(false); vi.setSystemTime(Date.now() - 1000); expect(next.settled()).toBe(false); expect(next.slept(start)).toBe(minutes(16) - 1000);
     await vi.advanceTimersByTimeAsync(SETTLED_MS - 1); expect(next.settled()).toBe(false); await vi.advanceTimersByTimeAsync(1); expect(next.settled()).toBe(true); next.stop();
   });
+  it('forgets no sleep of a time that began before them, however many there were', async () => {
+    vi.useFakeTimers(); const watch = new SleepWatch().start(); const start = Date.now(); let slept = 0;
+    for (let n = 0; n < 700; n++) { await vi.advanceTimersByTimeAsync(AWAKE_STEP_MS); vi.setSystemTime(Date.now() + minutes(16)); slept += minutes(16); expect(watch.slept(start)).toBe(slept); }
+    // What began since is still told apart.
+    const late = Date.now(); await vi.advanceTimersByTimeAsync(AWAKE_STEP_MS); vi.setSystemTime(Date.now() + minutes(3)); expect(watch.slept(late)).toBe(minutes(3)); watch.stop();
+  });
   it('says how much of a time since was sleep, and that a brief wake is not yet a wake', async () => {
     vi.useFakeTimers(); const watch = new SleepWatch().start(); const start = Date.now(); expect(watch.settled()).toBe(true); await vi.advanceTimersByTimeAsync(minutes(2)); expect(watch.slept(start)).toBe(0); expect(watch.settled()).toBe(true);
     // Asked before the watch's own next look: it looks first.

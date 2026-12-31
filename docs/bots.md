@@ -204,7 +204,8 @@ custom agent's routine, a Gemini CLI bot's and every `task` routine open a chann
   look at the clock, taken every 5 seconds, that comes over 30 seconds late, alike on Windows and macOS. A task
   routine's channel (every Gemini CLI bot's runs) has no minutes to run out, only the same minute's wait. A team
   objective's own Minutes leave sleep out too (from 1.126.3), and count its pauses (Limits and recovery); its record
-  keeps how long the computer slept (`slept`), for the next Trace. In the minute after sleep a waiting one is not taken up, while one under
+  keeps how long the computer slept (`slept`), for the next Trace. Time with Trace closed counts, asleep or not, as
+  nothing sees it. In the minute after sleep a waiting one is not taken up, while one under
   way goes on to its next step.
 - **A quit with runs waiting or going:** a routine's `checkedAt` moves when its run is queued, so the clock would not
   run it again. The queue is kept in the run records (`queued`, with an event's `details`), and when the next Trace's
@@ -4049,7 +4050,7 @@ Choose zero to three repair attempts for failed typechecks or tests. Each repair
 
 Under **Workflow profiles**, save up to 20 sets of workflow and budget choices per team. Applying one clears network access, publishing and alternate accounts. **Use settings again** also brings back the objective text. Neither starts work without confirmation.
 
-Optional limits cover elapsed minutes (pauses count; time the computer sleeps does not), idle seconds per model call and estimated US dollars. The estimate uses the CLI’s reported cost when available, otherwise published model prices for input and output. It can differ from subscription charges and cache pricing. Calls in progress can exceed it. With a dollar limit, an unpriced response blocks further work. A timed-out objective can be cancelled and started again.
+Optional limits cover elapsed minutes (pauses and time with Trace closed count; time the computer sleeps while Trace is open does not), idle seconds per model call and estimated US dollars. The estimate uses the CLI’s reported cost when available, otherwise published model prices for input and output. It can differ from subscription charges and cache pricing. Calls in progress can exceed it. With a dollar limit, an unpriced response blocks further work. A timed-out objective can be cancelled and started again.
 
 Trace keeps the latest objective for each team in a local objective-<team id>.json record under its storage folder. This includes work in progress and source excerpts needed to resume unfinished jobs. Completed jobs discard the excerpts. Starting another objective archives the previous one under **Runs**. Each local `objective-run-*.json` includes job results, changed paths, checks, decision history and available cost estimates. Trace omits the working source excerpts and account mappings. Workflow settings live in `objective-profiles-<team id>.json`. Cancelling keeps all worktrees and existing drafts. Use the worktree manager to clean up after inspecting them.
 

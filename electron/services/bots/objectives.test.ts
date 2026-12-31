@@ -311,9 +311,12 @@ async function timed() {
   const f = setup([]); let begun = 0; let release = () => {};
   f.host.run = () => { begun++; let end!: (value: { output: string; timedOut: boolean; exitCode: number; stderr: string }) => void; const done = new Promise<Parameters<typeof end>[0]>((resolve) => { end = resolve; });
     release = () => end({ output: '', timedOut: false, exitCode: 1, stderr: '' }); return { stop: release, done }; };
-  const idle = async (service = f.ops) => { for (let i = 0; i < 2000 && service.seats; i++) await new Promise((r) => setImmediate(r)); expect(service.seats).toBe(0); };
-  const calling = async (count: number) => { for (let i = 0; i < 20000 && begun < count; i++) await new Promise((r) => setImmediate(r)); expect(begun).toBe(count); };
-  const sleep = (ms: number) => { const from = Date.now(); const before = f.host.slept; sleepFor(ms); const gap = sleptBetween(from, Date.now()); f.host.slept = (since) => before(since) + gap(since); };
+  // Git runs for real before a call, however slow the machine: a time that is not faked bounds the wait, not a number of turns.
+  const until = async (check: () => boolean) => { const end = performance.now() + 20_000; while (!check() && performance.now() < end) await new Promise((r) => setImmediate(r)); };
+  const idle = async (service = f.ops) => { await until(() => !service.seats); expect(service.seats).toBe(0); };
+  const calling = async (count: number) => { await until(() => begun >= count); expect(begun).toBe(count); };
+  // Told before the timers that come due as it wakes, as SleepWatch looks at the clock when it is asked.
+  const sleep = (ms: number) => { const before = f.host.slept; const gap = sleptBetween(Date.now(), Date.now() + ms); f.host.slept = (since) => before(since) + gap(since); sleepFor(ms); };
   const goal = await f.start({ minutes: 5 }); await calling(1);
   const control = (command: 'pause' | 'resume', service = f.ops) => service.execute({ action: 'bot-ops-control', directory: f.directory, id: goal.id, command });
   return { ...f, goal, idle, calling, sleep, control, release: () => release() };
@@ -357,8 +360,31 @@ it('keeps an objective’s sleep for the next Trace, which knows only its own, a
     second.close(); f.host.slept = () => 0;
     const third = f.open(); third.start([f.team]);
     expect((await f.read(third)).slept).toBe(120 * MINUTE); expect(third.progress(f.team.id)?.canResume).toBe(true);
-    await vi.advanceTimersByTimeAsync(5 * MINUTE); expect(third.progress(f.team.id)?.canResume).toBe(false);
-    await expect(f.control('resume', third)).rejects.toThrow('Time limit reached');
+    // Closed, a Trace sees no sleep: that time counts.
+    third.close(); await vi.advanceTimersByTimeAsync(5 * MINUTE); const last = f.open(); last.start([f.team]); expect(last.progress(f.team.id)?.canResume).toBe(false);
+    await expect(f.control('resume', last)).rejects.toThrow('Time limit reached');
+  } finally { vi.useRealTimers(); }
+});
+
+it('does not end an objective early after many brief wakes', async () => {
+  try {
+    const f = await timed();
+    // Each wake takes up to 5 seconds of the timer: 70 of them more than the 5 minutes.
+    for (let i = 0; i < 70; i++) { await vi.advanceTimersByTimeAsync(100); f.sleep(16 * MINUTE); }
+    expect((await f.read()).state).toBe('running');
+    await vi.advanceTimersByTimeAsync(4 * MINUTE); expect((await f.read()).state).toBe('running');
+    await vi.advanceTimersByTimeAsync(MINUTE + 5_000); expect((await f.read()).status).toContain('Time limit reached'); await f.idle();
+  } finally { vi.useRealTimers(); }
+});
+
+it('goes on with a running objective after a restart, for the minutes awake it has left', async () => {
+  try {
+    const f = await timed();
+    // Kept as it closes, not only once its call has ended: Trace is gone by then.
+    f.sleep(60 * MINUTE); f.ops.close(); expect(JSON.parse(fs.readFileSync(path.join(f.root, `objective-${f.team.id}.json`), 'utf8')).slept).toBe(60 * MINUTE); await f.idle(); f.host.slept = () => 0;
+    const next = f.open(); next.start([f.team]); next.tick(); await f.calling(2);
+    expect(await f.read(next)).toMatchObject({ state: 'running', slept: 60 * MINUTE });
+    await vi.advanceTimersByTimeAsync(5 * MINUTE + 5_000); expect((await f.read(next)).status).toContain('Time limit reached'); await f.idle(next);
   } finally { vi.useRealTimers(); }
 });
 

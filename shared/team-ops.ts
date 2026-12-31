@@ -30,7 +30,7 @@ export interface Objective {
   state: 'running' | 'paused' | 'blocked' | 'cancelled' | 'done'; status: string;
   finalReview?: { tree: string; approved: boolean; reason: string };
   costUsd?: number; unpriced?: boolean;
-  /** Milliseconds of its time the computer slept, as last saved: its Minutes leave them out. */
+  /** Milliseconds of its time the computer slept with Trace open, as last saved: its Minutes leave them out. */
   slept?: number;
   finished?: number; snapshot?: string; endpoint?: string; verification?: ObjectiveCheck[]; fixes?: number;
   retryAt?: number; waits?: number; calls: number; tokens: number; retries: number; batch: number; jobs: ObjectiveJob[];

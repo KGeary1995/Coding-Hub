@@ -2008,7 +2008,7 @@ else app.whenReady().then(() => {
             ' Failed output may go to your bots. Up to ' + (options.repairs ?? 0) + ' repair jobs.'] : []),
           ...(options.maxUsd ? ['Estimated cost limit $' + options.maxUsd + ' between calls. In-flight calls can exceed this.'] : []),
           ...(options.idleSeconds ? ['Stop a silent model call after ' + options.idleSeconds + ' seconds.'] : []),
-          ...(options.minutes ? ['Stop after ' + options.minutes + ' minutes, including pauses but not this computer’s sleep.'] : []),
+          ...(options.minutes ? ['Stop after ' + options.minutes + ' minutes, including pauses and time with Trace closed, but not this computer’s sleep while Trace is open.'] : []),
           origin ? 'Push new branches and open draft pull requests on github.com/' + origin + '. No merges.' : 'No publishing.',
           'Fallback accounts: ' + (selected.join(', ') || 'none') + '.',
           options.maxJobs + ' jobs, ' + options.maxCalls + ' calls, ' + options.maxTokens + ' tokens (checked between calls). Continues after restart.',

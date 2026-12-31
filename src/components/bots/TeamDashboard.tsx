@@ -125,7 +125,7 @@ export function TeamDashboard({ directory, team }: { directory: string; team: Bo
             <label>Idle seconds<input type="number" min={10} max={300} placeholder="Use call limit" value={options.idleSeconds ?? ''} onChange={e => set({ ...options, idleSeconds: e.target.value ? Number(e.target.value) : undefined })}/></label>
             <label>Estimated USD<input type="number" min={0.01} max={100000} step={0.01} placeholder="No limit" value={options.maxUsd ?? ''} onChange={e => set({ ...options, maxUsd: e.target.value ? Number(e.target.value) : undefined })}/></label>
           </div>
-          <small>Time includes pauses, but not this computer’s sleep. A dollar limit stops work if pricing is unavailable. Calls in progress can exceed the estimate.</small>
+          <small>Time includes pauses and time with Trace closed, but not this computer’s sleep while Trace is open. A dollar limit stops work if pricing is unavailable. Calls in progress can exceed the estimate.</small>
           <label><input type="checkbox" checked={options.edits} onChange={e => set({ ...options, edits: e.target.checked, draft: false, mode: 'separate', repairs: 0, network: false })}/> Allow reviewed source edits</label>
           {options.edits && <>
             <label>Workflow<select value={options.mode ?? 'separate'} onChange={e => set({ ...options, mode: e.target.value as ObjectiveMode, repairs: 0, network: false, draft: false })}>
