@@ -12,8 +12,8 @@ import { RUNNER_GENERATION, RUNNER_PROTOCOL } from './protocol';
  * into Trace's storage folder, into a folder named by their contents, once for each version of them.
  */
 const RUNNER_SCRIPTS = ['runner-main.js', 'runner.js', 'protocol.js', 'tail.js', 'journal.js', 'jobs.js', 'routines.js', 'notice.js'];
-/** Shared pure modules the runner's scripts import (bot routines' clock and quiet hours, docs/bots.md section 4.4). */
-const SHARED_SCRIPTS = ['routine-clock.js', 'cron.js', 'quiet-hours.js'];
+/** Shared pure modules the runner's scripts import (bot routines' clock, quiet hours and time awake, docs/bots.md section 4.4). */
+const SHARED_SCRIPTS = ['routine-clock.js', 'cron.js', 'quiet-hours.js', 'awake-time.js'];
 /** Electron as Node needs only these beside its executable (checked 2026-11-24 with node-pty under Electron 39). */
 const WINDOWS_RUNTIME = ['ffmpeg.dll', 'icudtl.dat', 'snapshot_blob.bin', 'v8_context_snapshot.bin'];
 export const RUNNER_EXECUTABLE = 'Trace Runner.exe';

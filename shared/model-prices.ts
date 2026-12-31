@@ -3,13 +3,13 @@ import type { PriceRate } from './hub';
 /**
  * The providers' published prices (USD per million tokens), so cost estimates need nothing typed in. From
  * https://platform.claude.com/docs/en/about-claude/pricing, https://developers.openai.com/api/docs/pricing and (Gemini,
- * from 1.28) https://aistudio.google.com/docs/pricing, catalog updated on PRICES_AS_OF. Check provider rates again with each release. A rate the person enters in Settings for the same model
+ * from 1.28) https://aistudio.google.com/docs/pricing, the prices of PRICES_AS_OF (read 2026-12-31, when Gemini's page had those of the next day too). Check provider rates again with each release. A rate the person enters in Settings for the same model
  * comes first (rateFor in electron/services/hub/telemetry.ts).
  *
  * What the estimates leave out: a prompt over a model's long-context threshold costs more (Claude Haiku 5.5 over 100K
  * tokens, OpenAI's models over 272K), and the logs Trace reads do not say which requests those were.
  */
-export const PRICES_AS_OF = '2026-12-23';
+export const PRICES_AS_OF = '2027-01-01';
 
 /**
  * Claude: cache reads at the model's own rate. Cache writes at the 1-hour rate (2x input), which Claude Code uses in a
@@ -45,7 +45,7 @@ export const BUILT_IN_PRICES: readonly PriceRate[] = [
   openai('gpt-5.3-codex', 1.75, 0.175, 14), openai('gpt-5.2', 1.75, 0.175, 14), openai('gpt-5.2-pro', 21, null, 168), openai('gpt-5.1', 1.25, 0.125, 10),
   openai('gpt-5', 1.25, 0.125, 10), openai('gpt-5-mini', 0.25, 0.025, 2), openai('gpt-5-nano', 0.05, 0.005, 0.4), openai('gpt-5-pro', 15, null, 120),
   gemini4('gemini-4-neon', 3, 15, 0.15), gemini4('gemini-4-hydrogen', 1.5, 7.5, 0.075), gemini4('gemini-helium', 1.5, 7.5, 0.075),
-  // Argon and Carbon doubled on 2026-12-01, and Google runs a request for Argon on Carbon since 2026-12-15; the Flash models double on 2027-01-01 (as the price page announces; read again 2026-12-26): EARLIER has their price until then.
+  // Argon and Carbon doubled on 2026-12-01, and Google runs a request for Argon on Carbon since 2026-12-15; the Flash models double on 2027-01-01 (as the price page announces; read again 2026-12-31): EARLIER has their price until then.
   gemini4('gemini-4-argon', 4, 20, 0.2), gemini4('gemini-4-carbon', 4, 20, 0.2),
   gemini('gemini-3.8-flash', 1.5, 7.5, 0.15), gemini('gemini-3.6-flash', 1.5, 7.5, 0.15),
   gemini('gemini-3.5-flash-lite', 0.3, 2.5, 0.03),

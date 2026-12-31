@@ -45,6 +45,9 @@ describe('bots and added agents in backups', () => {
     const id = await make(); expect(names(id).map((entry) => entry.path).sort()).toEqual(['agents/aider.json', 'bots-extra.json']); expect(names(id).some((entry) => Buffer.from(entry.content, 'base64').toString().includes('PRIVATE'))).toBe(false);
     const restored = await restore(id); expect(JSON.parse(fs.readFileSync(path.join(restored, 'agents/aider.json'), 'utf8'))).toEqual({ id: 'aider' }); expect(fs.existsSync(path.join(restored, 'agents-confirmed.json'))).toBe(false);
   });
+  it('holds which channels bots’ tasks opened, so a restored one still asks', async () => {
+    const { write, make, restore } = service(); write('bot-task-channels.json', [TASK]); expect(new BotStore(await restore(await make())).taskChannels()).toEqual([TASK]);
+  });
   it('keeps damaged bots as they are, and leaves out alert settings it cannot read', async () => {
     const { write, make, names, restore } = service(); write('bots.json', '{ broken'); write('bots-extra.json', '{ "url": "https://example.com/PRIVATE'); const id = await make();
     expect(names(id).map((entry) => entry.path)).toEqual(['bots.json']); const restored = await restore(id); expect(fs.readFileSync(path.join(restored, 'bots.json'), 'utf8')).toBe('{ broken'); expect(() => new BotStore(restored).data()).toThrow(/could not be read/);

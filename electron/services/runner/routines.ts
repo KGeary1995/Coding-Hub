@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { dueRun, RATE_LIMIT_PAUSE_MS, rateLimited, ROUTINE_TICK_MS } from '../../../shared/routine-clock';
+import { AwakeTimer, SleepWatch } from '../../../shared/awake-time';
 import { postNotice, type NoticeOptions, type NoticeResult, type RunnerNotice } from './notice';
 import type { SpawnRequest } from './protocol';
 import type { RunnerPty } from './runner';
@@ -9,7 +10,7 @@ import type { RunnerPty } from './runner';
  * the runner a table of routines it may run while Trace is away, each with a sealed spawn Trace prepared (the one-shot
  * run's program, arguments, environment and folder). The runner builds no launch: it only finds what is due with the
  * rule Trace uses (routine-clock.ts), runs it as a pipe run, keeps its output, and gives Trace the records when it
- * connects again. Copied into the runner kit with notice.ts, routine-clock.ts, quiet-hours.ts and cron.ts, so it imports nothing else of Trace.
+ * connects again. Copied into the runner kit with notice.ts, routine-clock.ts, quiet-hours.ts, cron.ts and awake-time.ts, so it imports nothing else of Trace.
  */
 export interface RunnerRoutine {
   id: string; botId: string; cron: string; timezone: string; checkedAt: string; paused?: boolean; pausedUntil?: string;
@@ -45,7 +46,7 @@ export const OUTPUT_BYTES = 256 * 1024; const ERROR_BYTES = 16 * 1024;
  */
 export const FIRED_PAGE_BYTES = 4 * 1024 * 1024;
 /** `ended`: a routine run ended (the runner may now be idle). */
-export interface RoutineDependencies { spawn(request: SpawnRequest): RunnerPty; stop(pty: RunnerPty, exited: Promise<void>): Promise<unknown>; now?: () => Date; ended?: () => void; notice?: NoticeOptions }
+export interface RoutineDependencies { spawn(request: SpawnRequest): RunnerPty; stop(pty: RunnerPty, exited: Promise<void>): Promise<unknown>; now?: () => Date; ended?: () => void; notice?: NoticeOptions; /** Whether the computer is awake for good (a test's; else its own watch). */ settled?: () => boolean }
 
 const keep = (text: string, add: string, limit: number) => { const all = text + add; return all.length > limit ? all.slice(all.length - limit) : all; };
 
@@ -58,9 +59,10 @@ export class RunnerRoutines {
   private posting = 0;
   /** How often a Trace took over: a notice begun before one did is never sent after it, though that Trace has left again. */
   private takeovers = 0;
-  private timer: ReturnType<typeof setInterval> | null = null; private connected: () => boolean = () => false;
+  private timer: ReturnType<typeof setInterval> | null = null; private connected: () => boolean = () => false; private sleep = new SleepWatch();
   constructor(private deps: RoutineDependencies) {}
   private now() { return this.deps.now?.() ?? new Date(); }
+  private settled() { return this.deps.settled?.() ?? this.sleep.settled(); }
 
   /** Replaces the table. A routine the runner already advanced keeps the later checkedAt, so a run is never made twice. */
   set(routines: RunnerRoutine[]) {
@@ -73,11 +75,12 @@ export class RunnerRoutines {
   }
   /** Something to run later or now: the runner stays while this is so, even with no Trace and no terminal. */
   armed() { return this.running.size > 0 || this.posting > 0 || this.queue.length > 0 || [...this.table.values()].some((routine) => !routine.paused); }
-  start(connected: () => boolean) { this.connected = connected; if (!this.timer) { this.timer = setInterval(() => { if (!connected()) this.tick(); }, ROUTINE_TICK_MS); this.timer.unref?.(); } }
-  stop() { if (this.timer) clearInterval(this.timer); this.timer = null; }
+  start(connected: () => boolean) { this.connected = connected; if (!this.timer) { this.timer = setInterval(() => { if (!connected()) this.tick(); }, ROUTINE_TICK_MS); this.timer.unref?.(); this.sleep.start(); } }
+  stop() { if (this.timer) clearInterval(this.timer); this.timer = null; this.sleep.stop(); }
 
-  /** One look at the table (only while no Trace is connected; the caller checks). */
+  /** One look at the table (only while no Trace is connected; the caller checks). Not in a brief wake: what is due then runs once the computer stays awake. */
   tick() {
+    if (!this.settled()) return;
     const now = this.now();
     for (const routine of this.table.values()) {
       const due = dueRun(routine, now); if (!due) continue;
@@ -121,9 +124,9 @@ export class RunnerRoutines {
     this.running.set(routine.botId, { pty, exited, record }); let output = ''; let error = '';
     pty.onData((data) => { output = keep(output, data, OUTPUT_BYTES); });
     pty.onStderr?.((data) => { error = keep(error, data, ERROR_BYTES); });
-    const limit = setTimeout(() => { record.timedOut = true; void this.deps.stop(pty, exited).catch(() => {}); }, routine.minutesPerRun * 60_000); limit.unref?.();
+    const limit = new AwakeTimer(routine.minutesPerRun * 60_000, () => { record.timedOut = true; void this.deps.stop(pty, exited).catch(() => {}); });
     pty.onExit(({ exitCode }) => {
-      clearTimeout(limit); ended(); this.running.delete(routine.botId);
+      limit.clear(); ended(); this.running.delete(routine.botId);
       Object.assign(record, { endedAt: this.now().toISOString(), exitCode, output, ...(error ? { error: error.slice(-4000) } : {}) });
       // Rate limited: the routine waits an hour before its schedule is looked at again (Trace's rule).
       if (exitCode !== 0 && rateLimited(`${error}\n${output.slice(-4000)}`)) {

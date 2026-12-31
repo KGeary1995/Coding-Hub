@@ -26,6 +26,13 @@ const FILE = 'bots.json'; const SECRETS = 'bot-secrets.json';
  */
 const STARTS = 'bot-starts.json'; const MAX_STARTS = 1000;
 const startsSchema = z.object({ day: z.string().max(20), bots: z.record(z.uuid(), z.array(z.uuid()).max(MAX_STARTS)) });
+/**
+ * `bot-task-channels.json`: the channels bots' routines opened for their tasks, the newest last, where Ask always asks
+ * (docs/bots.md, section 7). Kept apart from the routine, whose own note of its last one goes when it is deleted while
+ * that channel is still open. Only ids.
+ */
+const TASK_CHANNELS = 'bot-task-channels.json'; const MAX_TASK_CHANNELS = 500;
+const taskChannelsSchema = z.array(z.uuid()).max(MAX_TASK_CHANNELS);
 /** This computer's day for a time, `YYYY-MM-DD` (local midnight to midnight, as `Date.toDateString` counts it). */
 export const localDay = (at: Date) => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`;
 const level = z.enum(['ask', 'edits', 'full']);
@@ -236,6 +243,15 @@ export class BotStore {
   /** Whether some webhook secret is kept in plain text (this computer cannot encrypt): Settings says so. */
   plainSecrets(): boolean { try { return Object.values(this.secrets().routines).some((entry) => entry.secret); } catch { return false; } }
 
+  private taskChannelIds: string[] | null = null;
+  /** The channels bots' tasks opened; read once, as each message in a channel asks. Unreadable: those of this Trace alone, and the file is left as it is. */
+  taskChannels(): readonly string[] { if (!this.taskChannelIds) try { this.taskChannelIds = load(this.root, TASK_CHANNELS, taskChannelsSchema, []); } catch { this.taskChannelIds = []; } return this.taskChannelIds; }
+  /** Notes channels a task opens in, before they open. Not saved (a full disk, an unreadable file): it holds until Trace quits. */
+  addTaskChannels(ids: readonly string[]) {
+    const had = this.taskChannels(); const added = ids.filter((id) => !had.includes(id)); if (!added.length) return;
+    this.taskChannelIds = [...had, ...added].slice(-MAX_TASK_CHANNELS);
+    try { load(this.root, TASK_CHANNELS, taskChannelsSchema, []); save(this.root, TASK_CHANNELS, this.taskChannelIds); } catch { /* Kept in memory. */ }
+  }
   /** The bot's runs started today as counted (`bot-starts.json`); empty on another day, or when the file cannot be read. */
   startsToday(botId: string): Set<string> {
     try { const file = load(this.root, STARTS, startsSchema, { day: '', bots: {} }); return new Set(file.day === localDay(this.now()) ? file.bots[botId] ?? [] : []); } catch { return new Set(); }

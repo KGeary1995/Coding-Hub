@@ -38,6 +38,18 @@ describe('the runner’s bot routines', () => {
     clock.forget([record.id]); expect(clock.fired()).toEqual([]);
   });
 
+  it('leaves the time the computer slept out of a run’s minutes, and starts nothing in a brief wake', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-06T07:59:50Z') });
+    try {
+      const ptys: FakePty[] = []; const clock = new RunnerRoutines({ spawn: () => { const pty = new FakePty(); ptys.push(pty); return pty; }, stop: async (pty) => { pty.kill(); } }); clock.start(() => false);
+      clock.set([routine({ minutesPerRun: 10 }), routine({ id: 'r2', botId: 'b2', cron: '10 8 * * *' })]); await vi.advanceTimersByTimeAsync(30_000); expect(ptys).toHaveLength(1);
+      // Asleep for 16 minutes, over the first run's 10 and the second's time; then awake for 40 seconds, and asleep again.
+      vi.setSystemTime(Date.now() + 16 * 60_000); await vi.advanceTimersByTimeAsync(40_000); expect(ptys[0].killed).toBe(false); expect(ptys).toHaveLength(1);
+      vi.setSystemTime(Date.now() + 16 * 60_000); await vi.advanceTimersByTimeAsync(95_000); expect(ptys).toHaveLength(2); expect(ptys[0].killed).toBe(false);
+      await vi.advanceTimersByTimeAsync(8 * 60_000); expect(ptys[0].killed).toBe(true); expect(clock.fired()[0]).toMatchObject({ routineId: 'r1', timedOut: true }); ptys[1].end(0); clock.stop();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('tells Discord once that a run ended while no Trace is connected, and never what it said', async () => {
     const now = { value: new Date('2026-12-06T08:00:20Z') }; const posts: { url: string; content: string }[] = []; const ptys: FakePty[] = []; let here = false; let ended = 0; let status = 200;
     const answer = (async (url: string, init: RequestInit) => { posts.push({ url, content: (JSON.parse(String(init.body)) as { content: string }).content }); return new Response('{}', { status }); }) as unknown as typeof fetch;

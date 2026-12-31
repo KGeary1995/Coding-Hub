@@ -1,5 +1,14 @@
 ## What's new
 
+1.126.2 stops a bot's run from being cut short because the computer went to sleep, and has Google's new prices for the Gemini Flash models.
+
+- **Sleep no longer uses up a bot's time.** A run that began just before the computer slept could be stopped as "Stopped after 10 minutes" without having worked. Time asleep is now left out, with Trace open or closed.
+- **Nothing scheduled starts in a brief wake.** A sleeping Mac wakes for a few seconds now and then. A bot's scheduled run, or one an event starts, now waits until the computer has been awake for a minute. Anything you start yourself still starts at once.
+- **Gemini Flash prices.** Google doubled the prices of Gemini 3.8 Flash and 3.6 Flash on January 1, 2027. Trace's estimates use the new prices from that day and keep the old ones for the days before.
+- **Ask keeps asking.** A channel that a bot's routine opened for its task still asks before it acts at Ask after you delete that routine or the bot.
+
+Apart from the prices, this is the same for bots on Claude Code, Codex and Gemini.
+
 1.126.1 finishes two details of messaging your project's bots.
 
 - **Send as me checks the bot once more.** Your message can wait when every bot chat is busy. If the bot was paused, or given more access or another agent meanwhile, Trace no longer sends it. It says so in the bot's chat and to the agent that asked.

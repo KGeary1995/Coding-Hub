@@ -187,7 +187,15 @@ custom agent's routine, a Gemini CLI bot's and every `task` routine open a chann
   (`dueRun`, `shared/routine-clock.ts`, looking back to `checkedAt`, at most eight years): several missed times of one
   routine make one run, at the latest of them, and its message says `catching up <time> UTC` when it is more than a
   minute late. This covers Trace closed with no runner, the runner gone or stopped (**Stop all channels and quit**,
-  4.4), and the computer asleep or off (nothing runs while it sleeps; the first tick after waking catches up).
+  4.4), and the computer asleep or off (nothing runs while it sleeps; what fell due runs once it has been awake a minute).
+- **Sleep** (from 1.126.2, `shared/awake-time.ts`): the time the computer slept is left out of a run's minutes (a run on
+  its own, in a chat and in the runner), of a chat turn's time with no sign of work, of a hold's 30 minutes and of how
+  long a Discord turn is waited for. A sleeping Mac wakes for a moment now and then: 86 of 88 such wakes looked at were
+  over within 45 seconds. So in the first minute after sleep nothing starts that a schedule or an event asks for, in
+  Trace and in the runner; what the person, a Team room or a channel's agent asks for does. Before, a standup that began
+  in a 2-second wake was "Stopped after 10 minutes" 16 minutes later, having worked for none of them. Sleep is seen as a
+  look at the clock, taken every 5 seconds, that comes over 30 seconds late, alike on Windows and macOS. A task
+  routine's channel (every Gemini CLI bot's runs) has no minutes to run out, only the same minute's wait.
   Times that pass while a routine, its bot or every bot is paused are not made up: resuming sets `checkedAt` to now,
   as resuming a scheduled job did. `missed` stays only on records made before (and on those an older runner sends).
 - **A quit with runs waiting or going:** a routine's `checkedAt` moves when its run is queued, so the clock would not
@@ -480,7 +488,9 @@ the logic in `shared/bot-pickers.ts` and `modelChoices` in `shared/model-name.ts
 
 - **The hold** (4.3): never into a chat the person is writing in.
 - **Ask asks** (the owner's rule of 2026-12-27, from 1.119.0): a bot set to Ask really asks, in its chat (the person's own
-  messages too), in the channel its routine's task runs in (`BotService.ownsChannel`), and in every turn held at Ask for a
+  messages too), in the channel its routine's task runs in (`BotService.ownsChannel`; also once that routine or bot is
+  deleted or its next run has another channel: from 1.126.2 `bot-task-channels.json` keeps the newest 500 such channels'
+  ids), and in every turn held at Ask for a
   routine, a team or a Round Table it leads, each seat included (`PtyManager.holdAsk`, before each message). Ask otherwise
   follows the person's own settings, which may ask for nothing. *Claude Code:* its `default` mode, whatever mode the person's
   settings start it in; if Claude refuses that, the turn is stopped, each later message asks it again first, and none runs
@@ -608,8 +618,8 @@ clock starts):
 (section 8), so nothing else reads them. An older Trace started on this computer after the move finds no jobs file and
 shows no jobs.
 
-**Backups** (the owner's decision of 2026-12-27, from 1.120.0; before, bots were not in them): `bots.json`, `bot-teams.json` and
-`bots-extra.json` are, for bots of every agent. Left out (`allowed`, `workbench/backups.ts`): Discord's token and state, the
+**Backups** (the owner's decision of 2026-12-27, from 1.120.0; before, bots were not in them): `bots.json`, `bot-teams.json`,
+`bots-extra.json` and (from 1.126.2) `bot-task-channels.json` are, for bots of every agent. Left out (`allowed`, `workbench/backups.ts`): Discord's token and state, the
 routines' webhook secrets, the web addresses results go to (`withoutAddresses` also takes out one an earlier Trace kept in
 `bots-extra.json`), and what a bot did or made: its runs, its Team room, its conversation and its own folder. Its memory is
 with the other notes. After a restore every bot is paused (`pausedAll`) with no run going on (`settleBots`), until the person
@@ -630,6 +640,7 @@ task is on the board like any other, so they read and move it as before.
 | Store and schema | `shared/bots.ts`, `electron/services/bots/store.ts` | `store.test.ts` |
 | Cron in a time zone, the picker | `shared/cron.ts` | `shared/cron.test.ts` (daylight-saving nights in New York, London, Auckland, Chatham and Lord Howe, Kiritimati at +14, every wall time of a year, Vixie day matching, Feb 29) |
 | The routine clock (catch-up once however late, rate limits) | `shared/routine-clock.ts` | `shared/routine-clock.test.ts`, `service.test.ts`, `routines.test.ts` (several missed times, a year away, Feb 29, pauses not made up) |
+| Time the computer slept, and brief wakes (4.3) | `shared/awake-time.ts` (`AwakeTimer`, `SleepWatch`), `sleepWatch` in `main.ts`, the runner's own in `routines.ts` | `shared/awake-time.test.ts`, `service.test.ts`, `chats.test.ts`, `routines.test.ts`. Not tried: a real sleep with a run going |
 | Trace's scheduler, queue, hold, budgets, fresh runs | `electron/services/bots/service.ts`, `fresh.ts` | `service.test.ts`, `fresh.test.ts` |
 | The runner's scheduler (protocol 1, `routines`, `fired`) | `electron/services/runner/routines.ts`, `runner.ts`, `client.ts`, `background.ts`, `kit.ts` | `routines.test.ts`, `kit.test.ts`, `npm run test:runner` (the real runner from its kit runs a sealed routine while no Trace is connected) |
 | Stop all channels and quit stops routines | `BotService.stopRunnerRoutines`, `RunnerRoutines.stopAll`, the tray in `main.ts` | `service.test.ts`, `routines.test.ts` (over the protocol too) |
@@ -4126,5 +4137,6 @@ worktree of it, Ask, the limits, what it hands on, a bot changed while a message
 of that name, another level or agent, its chat open as a channel), `electron/services/bots/chats.test.ts` (a Send as me that
 waited, its bot changed meanwhile),
 `scripts/channel-tools-smoke.cjs` (the tools over MCP) and `scripts/message-bots-smoke.cjs` (the real app with stand-in
-Claude Code and Codex: the setting, a message that asks before it writes, Send as me in the window, Cancel on a phone).
+Claude Code and Codex: the setting, a message that asks before it writes, Send as me in the window, one that waits not sent once
+its bot may do more, Cancel on a phone).
 Not tried: a real Claude Code, Codex or Gemini CLI channel messaging a real bot.

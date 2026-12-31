@@ -30,7 +30,7 @@ const entrySchema = z.object({ path: z.string().min(1).max(500), hash: z.string(
 const manifestSchema = z.object({ version: z.literal(1), sourceRoot: z.string().max(4096).optional(), record: recordSchema, entries: z.array(entrySchema).max(10000) }).strict();
 /** design-annotations.json and designs/ belong to the removed Design workspace. They stay in backups so existing copies are kept and restore as before; nothing reads them now. */
 const profileRegistries = ['claude', 'codex', 'gemini', 'hermes'].map((provider) => provider + '-profiles/profiles.json');
-const exact = ['storage.db', 'telemetry/usage.db', 'preferences.json', 'shared-rules.json', APPROVED_FILE, 'updates.json', 'worktrees.json', ...profileRegistries, 'tasks.json', 'experiments.json', 'verification.json', 'design-annotations.json', 'conversation-labels.json', 'project-templates.json', 'bots.json', 'bot-teams.json', 'bots-extra.json'];
+const exact = ['storage.db', 'telemetry/usage.db', 'preferences.json', 'shared-rules.json', APPROVED_FILE, 'updates.json', 'worktrees.json', ...profileRegistries, 'tasks.json', 'experiments.json', 'verification.json', 'design-annotations.json', 'conversation-labels.json', 'project-templates.json', 'bots.json', 'bot-teams.json', 'bots-extra.json', 'bot-task-channels.json'];
 /**
  * Bots and the agents a person added (the owner's rule of 2026-12-27, from 1.120.0): what they are, never a secret. Discord's
  * token and state, the routines' webhook secrets and the web addresses results go to stay out, and so does what a bot did (its

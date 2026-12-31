@@ -1,0 +1,39 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AWAKE_STEP_MS, AwakeTimer, SETTLED_MS, SleepWatch } from './awake-time';
+
+afterEach(() => { vi.useRealTimers(); });
+const minutes = (count: number) => count * 60_000;
+/** The computer sleeps: the clock goes on, and what was due meanwhile fires as it wakes. */
+const sleepFor = async (ms: number) => { vi.setSystemTime(Date.now() + ms); await vi.advanceTimersByTimeAsync(AWAKE_STEP_MS); };
+
+describe('time awake', () => {
+  it('ends after its time awake, however long the computer slept meanwhile', async () => {
+    vi.useFakeTimers(); let ended = 0; new AwakeTimer(minutes(10), () => { ended++; });
+    // As on 2026-12-31: 2 seconds awake, then 16 minutes asleep.
+    await vi.advanceTimersByTimeAsync(2000); await sleepFor(minutes(16)); expect(ended).toBe(0);
+    await vi.advanceTimersByTimeAsync(minutes(9)); expect(ended).toBe(0); await sleepFor(minutes(600)); expect(ended).toBe(0);
+    await vi.advanceTimersByTimeAsync(minutes(1)); expect(ended).toBe(1); await vi.advanceTimersByTimeAsync(minutes(60)); expect(ended).toBe(1);
+  });
+  it('ends at its time when the computer never slept, also with a clock that stands still or goes back', async () => {
+    vi.useFakeTimers(); let ended = 0; new AwakeTimer(12_345, () => { ended++; }); await vi.advanceTimersByTimeAsync(12_344); expect(ended).toBe(0); await vi.advanceTimersByTimeAsync(1); expect(ended).toBe(1);
+    vi.useRealTimers(); vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); new AwakeTimer(minutes(5), () => { ended++; }); await vi.advanceTimersByTimeAsync(minutes(5) - 1); expect(ended).toBe(1); await vi.advanceTimersByTimeAsync(1); expect(ended).toBe(2);
+    vi.useRealTimers(); vi.useFakeTimers(); new AwakeTimer(minutes(1), () => { ended++; }); await vi.advanceTimersByTimeAsync(1000); vi.setSystemTime(Date.now() - minutes(60)); await vi.advanceTimersByTimeAsync(minutes(1)); expect(ended).toBe(3);
+  });
+  it('counts a late look as time awake while it is short of sleep', async () => {
+    vi.useFakeTimers(); let ended = 0; new AwakeTimer(minutes(1), () => { ended++; }); vi.setSystemTime(Date.now() + 20_000); await vi.advanceTimersByTimeAsync(39_999); expect(ended).toBe(0); await vi.advanceTimersByTimeAsync(1); expect(ended).toBe(1);
+  });
+  it('starts again from the whole time when refreshed, and does nothing once cleared or over', async () => {
+    vi.useFakeTimers(); let ended = 0; const idle = new AwakeTimer(7000, () => { ended++; });
+    for (let n = 0; n < 5; n++) { await vi.advanceTimersByTimeAsync(6999); idle.refresh(); } expect(ended).toBe(0); await vi.advanceTimersByTimeAsync(7000); expect(ended).toBe(1);
+    idle.refresh(); await vi.advanceTimersByTimeAsync(minutes(1)); expect(ended).toBe(1);
+    const stopped = new AwakeTimer(7000, () => { ended++; }); stopped.clear(); stopped.refresh(); await vi.advanceTimersByTimeAsync(minutes(1)); expect(ended).toBe(1); expect(vi.getTimerCount()).toBe(0);
+  });
+  it('says how much of a time since was sleep, and that a brief wake is not yet a wake', async () => {
+    vi.useFakeTimers(); const watch = new SleepWatch().start(); const start = Date.now(); expect(watch.settled()).toBe(true); await vi.advanceTimersByTimeAsync(minutes(2)); expect(watch.slept(start)).toBe(0); expect(watch.settled()).toBe(true);
+    // Asked before the watch's own next look: it looks first.
+    vi.setSystemTime(Date.now() + minutes(16)); expect(watch.settled()).toBe(false); const woke = Date.now(); expect(watch.slept(start)).toBeGreaterThanOrEqual(minutes(16)); expect(watch.slept(start)).toBeLessThanOrEqual(minutes(16) + AWAKE_STEP_MS); expect(watch.slept(woke)).toBe(0); expect(watch.slept(woke - minutes(4))).toBe(minutes(4));
+    await vi.advanceTimersByTimeAsync(SETTLED_MS - 1); expect(watch.settled()).toBe(false); await vi.advanceTimersByTimeAsync(1); expect(watch.settled()).toBe(true);
+    // A second sleep: both are counted, and the minute starts again.
+    vi.setSystemTime(Date.now() + minutes(30)); expect(watch.settled()).toBe(false); expect(watch.slept(start)).toBeGreaterThanOrEqual(minutes(46)); watch.stop(); expect(vi.getTimerCount()).toBe(0);
+  });
+});

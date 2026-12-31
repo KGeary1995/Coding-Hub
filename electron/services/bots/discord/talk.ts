@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { askedQuestions, toolSummary, type ChatEvent, type ChatImage } from '../../../../shared/chat';
 import { approvalMinutes, APPROVAL_TEXT, BUTTON_STYLE, CATCH_UP_MAX, COMPONENT, discordCommand, discordLevel, DISCORD_LEVEL_WORDS, discordMarker, DISCORD_TURNS_PER_DAY, imageHostAllowed, imageType, INTERACTION, INTERACTION_TOKEN, LATE_COMMAND_MS, laterId, MAX_BUTTONS, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LABEL, MESSAGE_FLAGS, sentAt, talksFromDiscord, type DiscordBotSettings, type DiscordCommand, type DiscordLevel } from '../../../../shared/bot-discord';
 import { pausedWorkWords } from '../../../../shared/bot-teams';
+import { AwakeTimer } from '../../../../shared/awake-time';
 import type { BotView } from '../../../../shared/bots';
 import { HubError } from '../../cli/engine-adapter';
 import { STRICT_REFUSED } from '../../chat/claude-stream';
@@ -70,7 +71,7 @@ interface Waiting { text: string; images: ChatImage[]; author: string; late: boo
  * A turn from Discord under way: `seen` once the chat said it took the message (its first line), so the next `done` is its end;
  * `stopped`: Discord's stop came before the chat took it, so it is stopped when it does and nothing is posted. Its timers start once it is sent.
  */
-interface Turn { botId: string; sessionId: string; marker: string; late: boolean; seen: boolean; stopped?: boolean; /** An error ended a reply before the chat took this message: how it is said if the chat never does (arm). */ failed?: string; reply: string; problem?: string; typing: ReturnType<typeof setInterval> | null; limit: ReturnType<typeof setTimeout> | null }
+interface Turn { botId: string; sessionId: string; marker: string; late: boolean; seen: boolean; stopped?: boolean; /** An error ended a reply before the chat took this message: how it is said if the chat never does (arm). */ failed?: string; reply: string; problem?: string; typing: ReturnType<typeof setInterval> | null; limit: AwakeTimer | null }
 /** An approval posted in Discord: what answers it, the message that shows it, who may answer, and when it counts as No. */
 interface Approval { botId: string; bot: string; sessionId: string; runId: string; requestId: string; channelId: string; messageId: string | null; content: string; what: string; minutes: number; options: string[] | null; question: string | null; timer: ReturnType<typeof setTimeout> | null; settled: boolean; /** Whether "Yes, and allow edits for this chat" was offered: a press of `e` counts only then. */ edits: boolean }
 /** How long a message waits while its bot is busy, how often it is tried again, and how often the typing indicator is sent (Discord's lasts 10 s). */
@@ -110,7 +111,7 @@ export class DiscordTalk {
     for (const approval of this.approvals.values()) { if (approval.timer) clearTimeout(approval.timer); if (approval.messageId) this.dropped.push({ channel: approval.channelId, message: approval.messageId, content: approval.content }); }
     this.turns.clear(); this.retries.clear(); this.waiting.clear(); this.approvals.clear(); this.byRequest.clear(); this.sending.clear(); this.rejected.clear();
   }
-  private quiet(turn: Turn) { if (turn.typing) clearInterval(turn.typing); if (turn.limit) clearTimeout(turn.limit); turn.typing = turn.limit = null; }
+  private quiet(turn: Turn) { if (turn.typing) clearInterval(turn.typing); if (turn.limit) turn.limit.clear(); turn.typing = turn.limit = null; }
   /** A turn let go with nothing posted: it was not sent, or it was stopped from Discord. */
   private drop(turn: Turn) { if (this.turns.get(turn.botId) === turn) this.turns.delete(turn.botId); this.quiet(turn); }
 
@@ -229,8 +230,8 @@ export class DiscordTalk {
    * error may have been another reply's and the message still on its way.
    */
   private arm(turn: Turn) {
-    if (turn.limit) clearTimeout(turn.limit); const minutes = this.bot(turn.botId)?.minutesPerRun ?? 30; const failed = turn.seen ? undefined : turn.failed;
-    turn.limit = setTimeout(() => { if (turn.stopped) { this.drop(turn); void this.pump(turn.botId).catch(() => {}); } else void this.finish(turn, failed ?? `No reply within ${minutes} minutes. It may still answer in Trace.`).catch(() => {}); }, failed ? this.host.timing?.failedMs ?? FAILED_MS : minutes * 60_000); turn.limit.unref?.();
+    turn.limit?.clear(); const minutes = this.bot(turn.botId)?.minutesPerRun ?? 30; const failed = turn.seen ? undefined : turn.failed;
+    turn.limit = new AwakeTimer(failed ? this.host.timing?.failedMs ?? FAILED_MS : minutes * 60_000, () => { if (turn.stopped) { this.drop(turn); void this.pump(turn.botId).catch(() => {}); } else void this.finish(turn, failed ?? `No reply within ${minutes} minutes. It may still answer in Trace.`).catch(() => {}); });
   }
   /** A turn's end: its reply (keys and passwords masked) posted in the channel, then the next waiting message. */
   private async finish(turn: Turn, problem?: string) {

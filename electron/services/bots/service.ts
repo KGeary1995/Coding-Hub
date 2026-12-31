@@ -13,6 +13,7 @@ import { validBotModel } from '../../../shared/bot-pickers';
 import { BotTeams, BotTrash, type Removal } from './teams';
 export type { BotChatRequest } from '../../../shared/bots';
 import { dueRun, nextRunOf, RATE_LIMIT_PAUSE_MS, ROUTINE_TICK_MS } from '../../../shared/routine-clock';
+import { AwakeTimer } from '../../../shared/awake-time';
 import type { EngineInfo } from '../../../shared/ipc';
 import type { ScheduledRunRequest } from '../../../shared/remote';
 import type { ChannelConfig } from '../../../shared/types';
@@ -102,6 +103,8 @@ export interface BotHost {
   prepare(bot: Bot, args: (info: EngineInfo) => string[], stdin: string, profileOverride?: string | null): Promise<SealedSpawn>;
   /** Runs a sealed spawn in Trace; `done` has its output. */
   run(spawn: SealedSpawn, minutes: number, idleSeconds?: number): { pid?: number; done: Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>; stop(): void };
+  /** Milliseconds the computer slept since a time, and whether it is awake for good now, not in a brief wake (SleepWatch); none: never slept. */
+  slept?(since: number): number; settled?(): boolean;
   /** The background runner, when it is on. */
   /** `cancelRoutines`: stops these bots' runs going in it (a pause); their records once ended, false from an earlier runner that cannot, null when it cannot say. */
   runner(): { setRoutines(table: RunnerRoutine[], start: boolean, stop?: boolean): Promise<boolean>; firedRoutines(): Promise<{ runs: FiredRun[]; forget(ids: string[]): void }>; cancelRoutines?(stops: RoutineStop[]): Promise<FiredRun[] | null | false> } | null;
@@ -273,7 +276,7 @@ const countsToday = (room: RoomContext | undefined) => Boolean(room?.inbox && !r
 /** The routine as one run asks it: a Run now's `extra` after its instruction. */
 const asked = (routine: Routine, extra?: string): Routine => extra ? { ...routine, instruction: `${routine.instruction.trim()}\n\n${extra}` } : routine;
 /** `untrusted`: the run carried outside input (its lessons wait for the person); `reply` and `denied`: a chat run's last answer and whether an approval was declined in it. */
-interface Active { projectCheck?: 'available' | 'pending' | 'used'; validating?: boolean; runId: string; where: 'chat' | 'fresh'; sessionId?: string; timer?: ReturnType<typeof setTimeout>; stop?: () => void; untrusted?: boolean; reply?: string; denied?: boolean; /** Its chain, for a Handoff line in its reply. */ chain?: Chain; /** A Team room request. */ room?: RoomContext }
+interface Active { projectCheck?: 'available' | 'pending' | 'used'; validating?: boolean; runId: string; where: 'chat' | 'fresh'; sessionId?: string; timer?: AwakeTimer; stop?: () => void; untrusted?: boolean; reply?: string; denied?: boolean; /** Its chain, for a Handoff line in its reply. */ chain?: Chain; /** A Team room request. */ room?: RoomContext }
 /** A run's place in a hand-off chain: the chain's id and the run's step in it (0 for a routine's own run). */
 interface Chain { chain: string; step: number }
 const chainOfItem = (item: Pick<Queued, 'id' | 'handoff' | 'room' | 'channel'>): Chain => item.room?.chain ?? (item.channel ? { chain: item.channel.chain, step: 1 } : undefined) ?? (item.handoff ? { chain: item.handoff.chain, step: item.handoff.step } : { chain: chainOf(item.id), step: 0 });
@@ -413,7 +416,10 @@ export class BotService {
   private opening = new Set<string>();
 
   /** `changed`: the window and the tray read the bots again (the tray offers Stop all channels and quit when routines are armed). */
-  start() { this.purgeRemoved(); this.reconcile(); this.halted = false; this.settleTeams();
+  start() {
+    // Those a Trace before that list opened, while their routines still say so.
+    try { this.store.addTaskChannels(this.store.bots().flatMap((bot) => bot.routines.flatMap((routine) => routine.active ? [routine.active.sessionId] : []))); } catch { /* Read from the routines themselves. */ }
+    this.purgeRemoved(); this.reconcile(); this.halted = false; this.settleTeams();
     try { this.objectives.start(this.teams.records()); } catch { /* Teams unavailable. */ } if (!this.timer) { this.timer = setInterval(() => void this.tick().catch(() => {}), ROUTINE_TICK_MS); this.timer.unref?.(); } this.syncHooks(); this.host.changed(); }
   /** The local webhook listener runs while some routine takes webhooks (paused ones too: they answer 401, as on the phone server). */
   private syncHooks() { let on = false; try { on = this.store.bots().some((bot) => bot.routines.some((routine) => routine.trigger.kind === 'webhook')); } catch { /* Unreadable: as it was. */ return; } this.host.hooks?.want(on); }
@@ -582,8 +588,8 @@ export class BotService {
   data(): BotData { const saved = this.store.data(); const webhook = this.host.hooks?.address(); const extra = this.extraData(); const teams = this.teams.read(); const gone = new Set(this.teams.joined(teams).map((item) => item.record.id)); const shown = teams.teams.filter((team) => !gone.has(team.id)); return { bots: (saved.bots as Bot[]).map((bot) => this.view(bot, extra, teams, saved.pausedAll)), pausedAll: saved.pausedAll, runnerRoutines: Boolean(this.host.runner()), teams: shown, ...(this.inboxViews(shown)), ...(this.teams.unreadable() ? { teamsUnread: true as const } : {}), ...(this.trash.unreadable() ? { removedUnread: true as const } : {}), quiet: extra.quiet, ...(webhook ? { webhook } : {}), ...(this.store.plainSecrets() ? { plainSecrets: true } : {}), ...(this.host.discord ? { discord: this.host.discord.summary() } : {}) }; }
   /** The bot whose chat this channel is, if any (the launch adds its prompt: docs/bots.md section 3). */
   botOfChat(sessionId: string): Bot | null { try { return this.store.bots().find((bot) => bot.chatSessionId === sessionId) ?? null; } catch { return null; } }
-  /** Whether this channel is a bot's: its chat, or the one its routine's last task runs in. At Ask it really asks (PtyManager.holdAsk). */
-  ownsChannel(sessionId: string): boolean { try { return this.store.bots().some((bot) => bot.chatSessionId === sessionId || bot.routines.some((routine) => routine.active?.sessionId === sessionId)); } catch { return false; } }
+  /** Whether this channel is a bot's: its chat, or one a routine's task opened, also once that routine or bot is deleted. At Ask it really asks (PtyManager.holdAsk). */
+  ownsChannel(sessionId: string): boolean { if (this.store.taskChannels().includes(sessionId)) return true; try { return this.store.bots().some((bot) => bot.chatSessionId === sessionId || bot.routines.some((routine) => routine.active?.sessionId === sessionId)); } catch { return false; } }
   /** The bot whose own folder this is (its chat, runs and side chats work there), if any. */
   botOfFolder(cwd: string): Bot | null {
     const same = (a: string, b: string) => { const norm = (value: string) => { const full = path.resolve(value); return process.platform === 'win32' ? full.toLowerCase() : full; }; return norm(a) === norm(b); };
@@ -1131,7 +1137,7 @@ export class BotService {
       const active = this.active.get(bot.id);
       if (active) {
         // No longer its run before it is stopped: what its process or its chat says as it ends is not read as a result (no lesson, hand-off or alert from half an answer).
-        if (active.timer) clearTimeout(active.timer); this.active.delete(bot.id);
+        active.timer?.clear(); this.active.delete(bot.id);
         const run = this.store.runs(bot.id).find((item) => item.id === active.runId);
         if (run) this.record({ id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false, ...(active.room ? { room: active.room } : {}) }, { result: 'failed', endedAt: ended, note: by === 'you' ? 'Stopped by you.' : `Stopped: ${why}` });
         try { active.stop?.(); } catch { /* It ends at its minutes. */ }
@@ -2064,7 +2070,7 @@ export class BotService {
     const waiting = this.queue.filter((item) => item.botId === bot.id && Boolean(item.room) && (!work || item.room!.work === work)).length;
     if (active?.room && running) {
       // No longer its run before its chat is stopped: what the chat says as it ends is not read as a result (no lesson, no hand-off).
-      if (active.timer) clearTimeout(active.timer); this.active.delete(bot.id);
+      active.timer?.clear(); this.active.delete(bot.id);
       const run = this.store.runs(bot.id).find((item) => item.id === active.runId);
       if (run) this.record({ id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false, room: active.room }, { result: 'failed', endedAt: this.now().toISOString(), note });
       if (active.where === 'fresh') active.stop?.(); else this.stopRoomTurn(bot, active.runId);
@@ -2165,12 +2171,15 @@ export class BotService {
       await this.serial(() => this.collectFired());
       // A paused bot's run the runner still has going (not reached at the pause, or not answered): asked to stop again.
       await this.serial(() => this.cancelInRunner(this.pausedInRunner()));
-      const due = this.host.ready() && !this.host.held(); if (due) { this.objectives.tick(); this.queueDue(); await this.dailyTick(); this.inboxTick(); }
+      const due = this.host.ready() && !this.host.held() && this.awakeNow(); if (due) { this.objectives.tick(); this.queueDue(); await this.dailyTick(); this.inboxTick(); }
       this.inboxCheck();
       await this.serial(() => this.sendTable());
       if (due) await this.pump();
     } finally { this.ticking = false; }
   }
+  /** Time the computer slept since then, which no limit counts, and whether it is awake for good (shared/awake-time.ts). */
+  private slept(since: number) { return this.host.slept?.(since) ?? 0; }
+  private awakeNow() { return this.host.settled?.() ?? true; }
   /** Queues each schedule routine that is due, saving its checkedAt. */
   private queueDue() {
     let data; try { data = this.store.data(); } catch { return; }
@@ -2198,6 +2207,8 @@ export class BotService {
     for (const item of [...this.queue]) {
       // A bot whose run is being started (another pump awaits its chat or its CLI) is not started twice.
       if (this.objectives.busy(item.botId) || this.active.has(item.botId) || this.starting.has(item.botId) || !this.queue.includes(item) || this.runnerGoing(item.botId)) continue;
+      // In a computer's brief wake only what a person or an agent at work asked for starts; the rest at a tick once it stays awake.
+      if (!item.manual && !item.room && !item.channel && !this.awakeNow()) continue;
       if (this.host.held()) return;
       if (item.room?.dailyId && this.starting.size + [...this.active.values()].filter((run) => run.room?.dailyId).length >= BOT_CHAT_LIMIT) continue;
       this.starting.add(item.botId);
@@ -2348,16 +2359,16 @@ export class BotService {
       if (!this.queue.includes(item)) { if (item.room && answer === 'sent') this.stopRoomTurn(bot, item.id); return; }
       if (answer === 'held' || answer === 'full') {
         item.heldSince ??= this.now().getTime();
-        if (this.now().getTime() - item.heldSince > HOLD_LIMIT_MS) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'held', note: answer === 'full' ? `Not sent: for 30 minutes all ${BOT_CHAT_LIMIT} bots’ chats were busy.` : 'Not sent: for 30 minutes you were writing in the bot’s chat, or it was busy.' }); }
+        if (this.now().getTime() - item.heldSince - this.slept(item.heldSince) > HOLD_LIMIT_MS) { this.queue.splice(this.queue.indexOf(item), 1); this.finish(item, { result: 'held', note: answer === 'full' ? `Not sent: for 30 minutes all ${BOT_CHAT_LIMIT} bots’ chats were busy.` : 'Not sent: for 30 minutes you were writing in the bot’s chat, or it was busy.' }); }
         else { this.record(item, { result: 'queued', note: answer === 'full' ? `Waiting: all ${BOT_CHAT_LIMIT} bots’ chats are busy. It goes as soon as one is free.` : 'Waiting: you are writing in the bot’s chat, or it is busy.' }); this.host.changed(); }
         return;
       }
       this.queue.splice(this.queue.indexOf(item), 1);
-      const timer = setTimeout(() => {
+      const timer = new AwakeTimer(bot.budgets.minutesPerRun * 60_000, () => {
         if (this.active.get(bot.id)?.runId !== item.id) return;
         this.finish(item, { result: 'failed', note: 'No reply within ' + bot.budgets.minutesPerRun + ' minutes.' + (item.room?.panel ? ' Panel turn stopped.' : ' The chat was left as it is.') });
         if (item.room?.panel) this.stopRoomTurn(bot, item.id);
-      }, bot.budgets.minutesPerRun * 60_000); timer.unref?.();
+      });
       this.active.set(bot.id, { runId: item.id, where, sessionId: bot.chatSessionId, timer, untrusted, chain, ...(reviewTeam?.projectChecks ? { projectCheck: 'available' as const } : {}), ...(item.room ? { room: item.room } : {}) });
       this.record(item, { result: 'running', where, startedAt: this.now().toISOString(), note: 'Sent to the bot’s chat.' }); this.host.changed(); return;
     }
@@ -2482,12 +2493,12 @@ export class BotService {
 
   /**
    * Whether the runner still runs one of the bot's routines (collected as running): its next run here waits, one run per
-   * bot across Trace and the runner. Only within that run's minutes and one more, so a runner that went away (a reboot)
-   * holds nothing.
+   * bot across Trace and the runner. While the runner lists it as going, as it did at the last look; else only within
+   * that run's minutes and one more, awake, so a runner that went away (a reboot) holds nothing.
    */
   private runnerGoing(botId: string): boolean {
-    let bot: Bot; try { bot = this.store.bot(botId); } catch { return false; } const since = this.now().getTime() - (bot.budgets.minutesPerRun + 1) * 60_000;
-    return this.store.runs(botId).some((run) => run.result === 'running' && run.where === 'runner' && Date.parse(run.startedAt ?? run.at) > since);
+    let bot: Bot; try { bot = this.store.bot(botId); } catch { return false; } const now = this.now().getTime(); const limit = (bot.budgets.minutesPerRun + 1) * 60_000;
+    return this.store.runs(botId).some((run) => { if (run.result !== 'running' || run.where !== 'runner') return false; const at = Date.parse(run.startedAt ?? run.at); return this.runnerListed.has(run.id) || now - at - this.slept(at) < limit; });
   }
   /**
    * A routine message's closing instructions: the lesson one while the bot learns, the Notify one unless the routine's Tell
@@ -2552,7 +2563,7 @@ export class BotService {
       // Paused while its task was being saved (its own switch or its team's): its channel does not open.
       let held = false; try { held = this.pausedBot(this.store.bot(bot.id)); } catch { /* Gone: handled above. */ }
       if (held) { try { tasks.note(task.id, 'It did not start: its bot was paused.'); } catch { /* Removed too. */ } this.finish(item, { result: 'skipped', where: 'task', note: 'Skipped: the bot was paused.', taskId: task.id }, false); tasks.changed(); return; }
-      this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, active: { taskId: task.id, sessionId } }));
+      this.store.addTaskChannels([sessionId]); this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, active: { taskId: task.id, sessionId } }));
       this.record(item, { result: 'running', where: 'task', startedAt: this.now().toISOString(), note: 'Opening its channel.', taskId: task.id, sessionId }); this.host.changed();
       try { await tasks.open({ taskId: task.id, sessionId, engine: bot.engine.engine, ...(bot.engine.engine === 'custom' ? { agent: bot.engine.agent } : {}), directory: task.directory, title: routine.name, permissions: bot.routineLevel, ...(bot.engine.model ? { model: bot.engine.model } : {}), ...(bot.engine.effort ? { effort: bot.engine.effort } : {}), ...(this.profileOf(bot) ? { profile: this.profileOf(bot)! } : {}), ...(replace ? { replace } : {}) }); }
       catch (error) {
@@ -2595,7 +2606,7 @@ export class BotService {
 
   /** `end`: what telling the person reads of the run besides its record (section 14); false when its end is told later (a task run's reply). */
   private finish(item: Queued, change: Partial<BotRun> & Pick<BotRun, 'result' | 'note'>, end: Omit<RunEnd, 'result' | 'note'> & { closedAt?: string; untrusted?: boolean } | false = {}) {
-    const active = this.active.get(item.botId); if (active?.runId === item.id) { if (active.timer) clearTimeout(active.timer); this.active.delete(item.botId); }
+    const active = this.active.get(item.botId); if (active?.runId === item.id) { active.timer?.clear(); this.active.delete(item.botId); }
     this.record(item, { ...change, endedAt: this.now().toISOString() });
     // A Team room request's end is told in the room only (section 23): no alert, Discord post or web address.
     if (end && item.routineId !== roomRoutineId(item.botId)) this.report(item.botId, item.routineId, item.id, { untrusted: Boolean(item.untrusted), ...end, result: change.result, note: change.note });
@@ -2746,11 +2757,13 @@ export class BotService {
   private reseal(botId?: string, discord = true) { this.generation++; if (botId) this.staleBots.add(botId); this.syncHooks(); if (discord) { try { this.host.discord?.botsChanged(); } catch { /* Its channels follow at the next change. */ } } this.host.changed(); void this.serial(() => this.sendTable()).catch(() => {}); }
   /** Runner work runs one step at a time, in order. */
   private serial<T>(work: () => Promise<T>): Promise<T> { const next = this.chain.then(work, work); this.chain = next.catch(() => {}); return next; }
+  /** The runs the runner said, when last asked, it has going: one whose computer slept, before this Trace started too, is past its minutes and still goes. */
+  private runnerListed = new Set<string>();
   /** Collects the runs the runner made while Trace was away. */
   private async collectFired() {
-    const runner = this.host.runner(); if (!runner) return;
-    try { const { runs, forget } = await runner.firedRoutines(); if (runs.length) { const saved = this.collect(runs); forget(saved); } this.closeLost(runs); }
-    catch { /* Read again at the next tick. */ }
+    const runner = this.host.runner(); if (!runner) { this.runnerListed.clear(); return; }
+    try { const { runs, forget } = await runner.firedRoutines(); this.runnerListed = new Set(runs.filter((run) => !run.endedAt && !run.missed).map((run) => run.id)); if (runs.length) { const saved = this.collect(runs); forget(saved); } this.closeLost(runs); }
+    catch { this.runnerListed.clear(); /* Read again at the next tick. */ }
   }
   /**
    * A pause of these bots (docs/bots.md, section 21.5): the runner stops their runs made while Trace was away (only theirs),
@@ -2779,7 +2792,7 @@ export class BotService {
   private closeLost(listed: FiredRun[]) {
     let data; try { data = this.store.data(); } catch { return; } const now = this.now(); let closed = false;
     for (const bot of data.bots as Bot[]) for (const run of this.store.runs(bot.id)) {
-      if (run.result !== 'running' || run.where !== 'runner' || listed.some((fired) => fired.id === run.id) || Date.parse(run.startedAt ?? run.at) > now.getTime() - (bot.budgets.minutesPerRun + 2) * 60_000) continue;
+      if (run.result !== 'running' || run.where !== 'runner' || listed.some((fired) => fired.id === run.id) || now.getTime() - Date.parse(run.startedAt ?? run.at) - this.slept(Date.parse(run.startedAt ?? run.at)) < (bot.budgets.minutesPerRun + 2) * 60_000) continue;
       this.record({ id: run.id, botId: bot.id, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false }, { result: 'failed', endedAt: now.toISOString(), note: RUNNER_LOST_NOTE }); closed = true;
     }
     if (closed) this.host.changed();

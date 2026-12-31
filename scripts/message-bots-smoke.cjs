@@ -68,16 +68,19 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
     const asks = page.locator('.assistant-ask'); const answer = async (name) => { const button = asks.getByRole('button', { name, exact: true }); await button.scrollIntoViewIfNeeded(); await sleep(300); await button.click(); await asks.waitFor({ state: 'detached' }); };
     const mine = async (text) => (await received('recv')).filter((entry) => entry.text.includes(text)).map((entry) => entry.text);
     assert.equal((await claude('bot-message', { bot: 'Bram', text: 'Yes, go ahead with the plan.', as_person: true })).asked, true); await asks.waitFor(); assert.match(await asks.textContent(), /wants to send this to “Bram” as you.*Yes, go ahead with the plan\./s); await shot('2-ask');
-    assert.equal((await claude('bot-wait', { bot: 'Bram' })).outcome, 'waiting'); assert.match((await claude('bot-message', { bot: 'Bram', text: 'And more', as_person: true })).refused, /has not answered your last one/); await sleep(500); assert.deepEqual(await mine('go ahead with the plan'), []);
+    assert.equal((await claude('bot-wait', { bot: 'Bram' })).outcome, 'waiting'); assert.match((await claude('bot-message', { bot: 'Bram', text: 'And more', as_person: true })).refused, /has not answered your last one/);
     await answer('Send as me'); await until(async () => (await mine('go ahead with the plan')).length, 'Bram gets it');
-    const [sent] = await mine('go ahead with the plan'); assert.doesNotMatch(sent, /Message from|untrusted/, 'It is the person’s own message'); await until(async () => (await mine('The person sent your message to Bram as their own')).length, 'the channel is told');
+    // Once, and only now: one that had gone before the click would be there too.
+    const all = (await mine('go ahead with the plan')).filter((text) => !text.includes('The person sent your message')); assert.equal(all.length, 1); const [sent] = all; assert.doesNotMatch(sent, /Message from|untrusted/, 'It is the person’s own message'); await until(async () => (await mine('The person sent your message to Bram as their own')).length, 'the channel is told');
     await page.locator('.bot-talk').getByText('Yes, go ahead with the plan.', { exact: false }).first().waitFor(); await shot('3-sent'); await until(async () => (await claude('bot-wait', { bot: 'Bram', timeoutSeconds: 30 })).outcome !== 'timeout', 'Bram is done');
 
     // On a phone that may start and stop agents, with no assistant connected: Cancel, and it is not asked again.
     await openSettings(page, 'Phone and computers'); const access = page.locator('.phone-access'); await access.getByRole('switch', { name: 'Allow paired phones to read and type into channels', exact: true }).check(); await access.getByRole('button', { name: 'Pair a phone', exact: true }).click(); const pair = (await access.locator('p.phone-code').textContent()).replace(/\s/g, '');
     await openPhoneWindow(app, `http://127.0.0.1:${PORT}/#pair=${pair}`); const phone = await until(() => app.windows().find((item) => item.url().startsWith(`http://127.0.0.1:${PORT}`)), 'the phone opens'); phone.setDefaultTimeout(20000); phone.on('pageerror', (error) => errors.push(error.stack ?? String(error)));
     await phone.getByRole('button', { name: 'Pair', exact: true }).click(); await phone.locator('#channel-list button').first().waitFor(); const need = phone.locator('#needs-you .need').filter({ hasText: 'wants to send this to “Bram” as you' });
-    await claude('bot-message', { bot: 'Bram', text: 'Merge it now.', as_person: true }); await asks.waitFor(); await sleep(500); assert.equal(await need.count(), 0, 'A phone that may only watch is told nothing');
+    await claude('bot-message', { bot: 'Bram', text: 'Merge it now.', as_person: true }); await asks.waitFor();
+    // Read afresh, with the channels it may see: what it shows then is all it was given.
+    await phone.reload(); await phone.locator('#channel-list button').first().waitFor(); assert.equal(await need.count(), 0, 'A phone that may only watch is told nothing');
     await access.getByRole('switch', { name: 'Can start and stop agents' }).click(); await need.click(); const sheet = phone.getByRole('dialog'); await sheet.getByText('Merge it now.').waitFor(); if (SHOTS) await phone.screenshot({ path: path.join(SHOTS, '4-phone.png') });
     await sheet.getByRole('button', { name: 'Cancel', exact: true }).click(); await asks.waitFor({ state: 'detached' }); assert.match((await claude('bot-message', { bot: 'Bram', text: 'merge it  now.', as_person: true })).refused, /said no/); assert.deepEqual(await mine('Merge it now.').then((all) => all.filter((text) => !text.includes('chose not to send'))), []);
 
@@ -86,8 +89,18 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
     const turn = (await received('recv')).filter((entry) => entry.text.includes('Test the parser')).at(-1); assert.deepEqual([turn.approval, turn.sandbox], ['untrusted', 'readOnly'], 'Codex works read-only and asks, though Tess may edit');
     assert.equal((await received('recv')).filter((entry) => entry.engine === 'codex' && /^\[Message from CH\d+|\n\[Message from CH\d+/.test(entry.text)).length, 1);
 
+    // Every bot chat is busy, so a Send as me waits; its bot is given more access meanwhile, so it is not sent after all, and the channel hears why. Claude Code and Codex alike.
+    const fill = []; for (let n = 1; n <= 8; n++) { const bot = await save(`Fill ${n}`, 'claude', { kind: 'own' }); fill.push(bot); await ok({ action: 'bot-chat-say', botId: bot.id, text: 'hold:fill' }); }
+    await until(async () => (await received('recv')).filter((entry) => entry.text === 'hold:fill').length === 8, 'eight bots are busy', 60000);
+    for (const [ask, bot, engine] of [[claude, bram, 'claude'], [codex, tess, 'codex']]) {
+      const words = `Finish it, ${bot.name}.`; assert.equal((await ask('bot-message', { bot: bot.name, text: words, as_person: true })).asked, true); await asks.waitFor(); await answer('Send as me'); await until(async () => (await ok({ action: 'bot-chat-list' })).find((chat) => chat.botId === bot.id)?.queued === 1, `${bot.name}'s message waits`);
+      await ok({ action: 'bot-save', bot: { ...chatBot(bot.name, engine), id: bot.id, title: 'Builder', folder: here, permissions: 'full', routineLevel: 'edits' }, channels: true });
+    }
+    await fs.writeFile(path.join(root, 'release-fill'), '');
+    for (const { name } of [bram, tess]) { await until(async () => (await received('recv')).some((entry) => entry.text.includes(`did not reach it after all: ${name} is at Full access now, not Allow edits`)), `the channel is told ${name} did not get it`); assert.equal((await received('recv')).filter((entry) => entry.text === `Finish it, ${name}.`).length, 0, `${name} did not get it`); }
+
     // Off again with the channel tools: nothing answers.
     assert.equal((await page.evaluate(() => window.codingHub.hub({ action: 'update-preferences', changes: { channelTools: false } }))).ok, true); assert.ok((await claude('bot-list')).refused); assert.deepEqual(errors, []);
-    console.log('PASS: agents in channels and the project’s bots (off until a bot’s settings say so, a message at Ask and its answer for Claude Code and Codex, Send as me in the window, Cancel on a phone, off again with the channel tools).');
+    console.log('PASS: agents in channels and the project’s bots (off until a bot’s settings say so, a message at Ask and its answer for Claude Code and Codex, Send as me in the window, one that waits not sent once its bot may do more, Cancel on a phone, off again with the channel tools).');
   } catch (error) { await shot('failed').catch(() => {}); throw error; } finally { await app?.close().catch(() => {}); await removeFolder(root); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

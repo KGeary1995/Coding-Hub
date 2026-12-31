@@ -16,6 +16,7 @@ import { LocalHookServer } from './services/bots/local-hook';
 import { BOT_HOOK_PORT, botMemoryKey } from '../shared/bots';
 import { GitHubWatch } from './services/bots/github';
 import { liveTitles } from '../shared/bot-learning';
+import { AwakeTimer, SleepWatch } from '../shared/awake-time';
 import type { MemoryNote, DayUsage as DayUsageTotals, UsageRecord } from '../shared/hub';
 import { phoneTaskFields, remoteBots, remoteObjectives, channelFactsMemo, remoteUsagePeriod, runBotAction, runBotRoom } from './services/remote/phone-data';
 import { remoteBotRuns, remoteBotSettings, runBotManage, skillManageSchema } from './services/remote/bot-manage';
@@ -1511,6 +1512,8 @@ function applyLoginItem(changed = false) {
     app.setLoginItemSettings(windows ? { openAtLogin: wanted, path: process.execPath, args: LOGIN_ARGS, name: 'Trace' } : { openAtLogin: wanted });
   } catch { hostHealth?.record('login-item-failed'); }
 }
+/** When this computer slept: bots' limits leave it out, and nothing scheduled starts in a brief wake (docs/bots.md, section 4.3). */
+const sleepWatch = new SleepWatch().start();
 /** Settings → Keep this computer awake: looked at every 10 seconds with Tailscale (below), and at once when the setting or the power changes. */
 const awake = new KeepAwake(powerSaveBlocker, () => ({ wanted: hub?.preferences().keepAwake !== false, onBattery: powerMonitor.isOnBatteryPower(), reached: Boolean(connector?.forPhones()?.on) || Boolean(remote?.enabled && remote.status().devices.length) }));
 /**
@@ -2107,13 +2110,14 @@ else app.whenReady().then(() => {
       const child = spawnChatProcess(spawn.file, spawn.args, { cwd: spawn.cwd, env: spawn.env }); let output = ''; let stderr = ''; let timedOut = false;
       let exited!: () => void; const exit = new Promise<void>((resolve) => { exited = resolve; });
       const stop = () => { void stopProcess(child, exit).catch(() => {}); };
-      const timer = setTimeout(() => { timedOut = true; stop(); }, minutes * 60_000); timer.unref?.();
-      const idle = idleSeconds ? setTimeout(() => { timedOut = true; stop(); }, idleSeconds * 1000) : undefined;
+      const timer = new AwakeTimer(minutes * 60_000, () => { timedOut = true; stop(); });
+      const idle = idleSeconds ? new AwakeTimer(idleSeconds * 1000, () => { timedOut = true; stop(); }) : undefined;
       child.onData((data) => { idle?.refresh(); output = (output + data).slice(-256 * 1024); }); child.onStderr((data) => { idle?.refresh(); stderr = (stderr + data).slice(-16 * 1024); });
-      const done = new Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>((resolve) => child.onExit(({ exitCode }) => { clearTimeout(timer); clearTimeout(idle); exited(); resolve({ exitCode, output, stderr, timedOut }); }));
+      const done = new Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>((resolve) => child.onExit(({ exitCode }) => { timer.clear(); idle?.clear(); exited(); resolve({ exitCode, output, stderr, timedOut }); }));
       child.write(spawn.stdin); child.end?.();
       return { done, stop, pid: child.pid };
     },
+    slept: (since) => sleepWatch.slept(since), settled: () => sleepWatch.settled(),
     runner: () => { const held = runner(); return held instanceof BackgroundRunner ? held : null; },
     // A superseded note (a retired lesson) and the retiring note are left out (docs/bots.md, section 12).
     memoryTitles: (key) => liveTitles(hub?.memory.list(key) ?? []),
@@ -2147,7 +2151,7 @@ else app.whenReady().then(() => {
    */
   const testIdle = !app.isPackaged && Number(process.env.CODING_HUB_TEST_BOT_CHAT_IDLE_MS) > 0 ? { idleMs: Number(process.env.CODING_HUB_TEST_BOT_CHAT_IDLE_MS) } : {};
   botChats = new BotChats(storageRoot, {
-    reserved: () => bots?.objectives.seats ?? 0,
+    reserved: () => bots?.objectives.seats ?? 0, slept: (since) => sleepWatch.slept(since),
     bots: () => bots?.store.bots() ?? [],
     // Only a pause of the bot or its team holds its chat; Pause all leaves chats as they were (docs/bots.md, section 7).
     refusal: (bot) => bots?.chatRefusal(bot.chatSessionId) ?? null,

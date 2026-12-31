@@ -25,6 +25,8 @@ export interface BotChatsHost {
   bots(): Bot[];
   /** Why a message may not reach this bot's chat now (it, its team or every bot is paused; BotService.chatRefusal), or null. */
   refusal(bot: Bot): string | null;
+  /** Milliseconds the computer slept since a time (SleepWatch): a reply is not silent while it sleeps. */
+  slept?(since: number): number;
   /** A bot removed with Undo still to come: its conversation is kept for it. */
   removed?(botId: string): boolean;
   folderOf(bot: Bot): string;
@@ -562,14 +564,15 @@ export class BotChats {
    * A turn with no sign of work for too long (a routine's: its bot's minutes a run; the person's own: silentMs) is given
    * an honest end: its reply is stopped as Stop stops it and the thread says why, so the chat can stop when idle, its
    * place is free again and a backup is not held for good. One that does not end within a minute of that is stopped
-   * whole. Never one waiting for the person's answer.
+   * whole. Never one waiting for the person's answer. Time the computer slept is not counted.
    */
+  private slept(since: number) { return this.host.slept?.(since) ?? 0; }
   private silent(bots: readonly Bot[], now: number) {
     for (const chat of this.chats.values()) {
       if (chat.status !== 'running' || !chat.runId) continue; const state = this.host.state(chat.sessionId); if (!state?.turnOpen || state.awaiting) continue;
-      if (chat.silencedAt !== null) { if (now - chat.silencedAt >= 60_000) void this.end(chat); continue; }
+      if (chat.silencedAt !== null) { if (now - chat.silencedAt - this.slept(chat.silencedAt) >= 60_000) void this.end(chat); continue; }
       const bot = bots.find((item) => item.id === chat.botId); const limit = chat.turn === 'routine' && bot ? bot.budgets.minutesPerRun * 60_000 : this.silentMs;
-      if (now - chat.activeAt < limit) continue;
+      if (now - chat.activeAt - this.slept(chat.activeAt) < limit) continue;
       chat.silencedAt = now; const minutes = Math.round(limit / 60_000);
       try { this.host.interrupt?.(chat.sessionId); } catch { /* Stopped whole in a minute. */ }
       try { this.host.notice?.(chat.sessionId, `Trace stopped this reply: there was no sign of work for ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}. Send a message to go on.`); } catch { /* Its thread says Stopped. */ }

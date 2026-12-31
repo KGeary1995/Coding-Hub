@@ -138,6 +138,56 @@ describe('BotService', () => {
     clock.now = new Date('2026-12-12T13:00:20Z'); await service.tick(); expect(delivered).toHaveLength(1);
   });
 
+  it('starts nothing scheduled or sent by an event in a computer’s brief wake, only what the person asks for, and the rest once it stays awake', async () => {
+    const { service, host, clock, delivered, spawns } = setup('2026-12-07T12:00:00Z'); let awake = false; host.settled = () => awake;
+    const one = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0]; const two = (await service.execute({ action: 'bot-save', bot: botInput({ name: 'Hooks' }) }) as BotData).bots[1];
+    await service.execute({ action: 'bot-routine-save', botId: one.id, routine: routineInput() }); const hook = (await service.execute({ action: 'bot-routine-save', botId: two.id, routine: routineInput({ name: 'Hook', trigger: { kind: 'webhook' } }) }) as BotData).bots[1].routines[0];
+    clock.now = new Date('2026-12-07T13:00:20Z'); await service.tick(); service.fire(two.id, hook.id, 'webhook', '{}'); await flush(); expect(delivered).toHaveLength(0); expect(service.data().bots.map((bot) => bot.state)).toEqual(['idle', 'queued']);
+    const three = (await service.execute({ action: 'bot-save', bot: botInput({ name: 'Mine' }) }) as BotData).bots[2]; const mine = (await service.execute({ action: 'bot-routine-save', botId: three.id, routine: routineInput({ target: 'fresh', trigger: { kind: 'schedule', cron: '0 1 * * *', timezone: 'UTC' } }) }) as BotData).bots[2].routines[0];
+    await service.execute({ action: 'bot-run-now', botId: three.id, routineId: mine.id }); expect(spawns).toHaveLength(1);
+    awake = true; clock.now = new Date('2026-12-07T13:16:20Z'); await service.tick(); expect(delivered.map((item) => item.title).sort()).toEqual(['Hooks', 'Ops']); expect(service.store.runs(one.id).at(-1)).toMatchObject({ at: '2026-12-07T13:00:00.000Z', result: 'running' });
+  });
+
+  it('leaves the time the computer slept out of a run’s minutes, a hold’s 30, and how long the runner’s run may still go', async () => {
+    const { service, host, clock, held, runner, runnerOn } = setup('2026-12-07T13:00:20Z'); let slept = 0; host.slept = () => slept;
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput({ budgets: { runsPerDay: 24, minutesPerRun: 10 } }) }) as BotData).bots[0]; const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() }) as BotData).bots[0].routines[0];
+    held('held'); await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); clock.now = new Date('2026-12-07T14:00:00Z'); slept = 50 * 60_000; await service.tick(); expect(service.data().bots[0].state).toBe('held');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    try {
+      held('sent'); await service.tick(); expect(service.data().bots[0].state).toBe('running'); await vi.advanceTimersByTimeAsync(2000); vi.setSystemTime(Date.now() + 16 * 60_000); await vi.advanceTimersByTimeAsync(9 * 60_000); expect(service.data().bots[0].state).toBe('running');
+      await vi.advanceTimersByTimeAsync(60_000); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'failed', note: expect.stringMatching(/^No reply within 10 minutes\. The chat was left as it is\./) });
+    } finally { vi.useRealTimers(); }
+    // A run of the runner's that began before a sleep: still going, so the bot's next run waits, also when only the runner knows (this Trace began after the sleep).
+    runnerOn(); const going: FiredRun = { id: '11111111-1111-4111-8111-111111111111', routineId: routine.id, botId: bot.id, at: '2026-12-07T14:00:00.000Z', checkedAt: '2026-12-07T14:00:00.000Z', startedAt: '2026-12-07T14:00:00.000Z' };
+    const next = async () => { await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }).catch(() => {}); return service.data().bots[0].state; };
+    slept = 0; clock.now = new Date('2026-12-07T15:00:00Z'); runner.fired.push(going); await service.tick(); expect(await next()).toBe('queued');
+    slept = 55 * 60_000; await service.tick(); expect(service.store.runs(bot.id).find((run) => run.id === going.id)?.result).toBe('running'); expect(service.data().bots[0].state).toBe('queued');
+    slept = 0; await service.tick(); expect(service.store.runs(bot.id).find((run) => run.id === going.id)).toMatchObject({ result: 'failed', note: RUNNER_LOST_NOTE }); expect(service.data().bots[0].state).toBe('running');
+  });
+
+  it('goes on asking in a task’s channel once its routine or bot is deleted, its next run has another, and after a restart', async () => {
+    for (const engine of ['claude', 'codex', 'gemini'] as const) for (const how of ['routine', 'bot', 'next run'] as const) {
+      const { service, host, board, root, clock } = setup('2026-12-07T13:00:20Z'); const bot = (await service.execute({ action: 'bot-save', bot: botInput({ engine: { engine, model: '' }, folder: { kind: 'project', directory: os.tmpdir() }, permissions: 'ask' }) }) as BotData).bots[0];
+      const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'task' }) }) as BotData).bots[0].routines[0]; await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); const [{ sessionId }] = board.opened; expect(service.ownsChannel(sessionId)).toBe(true);
+      if (how === 'routine') await service.execute({ action: 'bot-routine-delete', botId: bot.id, routineId: routine.id }); else if (how === 'bot') await service.execute({ action: 'bot-delete', id: bot.id });
+      else { board.tasks[0].status = 'done'; await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); expect(board.opened).toHaveLength(2); }
+      expect([sessionId, randomUUID()].map((id) => service.ownsChannel(id)), `${engine} ${how}`).toEqual([true, false]); expect(new BotService(root, host, () => clock.now).ownsChannel(sessionId), `${engine} ${how}, restarted`).toBe(true);
+    }
+  });
+
+  it('takes up the task channels a Trace before the list opened, and keeps a list it cannot read as it is', async () => {
+    const { service, host, board, root, clock } = setup('2026-12-07T13:00:20Z'); const file = path.join(root, 'bot-task-channels.json'); const bot = (await service.execute({ action: 'bot-save', bot: botInput({ folder: { kind: 'project', directory: os.tmpdir() } }) }) as BotData).bots[0];
+    const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ target: 'task' }) }) as BotData).bots[0].routines[0]; await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); const [{ sessionId }] = board.opened; fs.rmSync(file);
+    const next = new BotService(root, host, () => clock.now); next.start(); next.stop(); await next.execute({ action: 'bot-routine-delete', botId: bot.id, routineId: routine.id }); expect(next.ownsChannel(sessionId)).toBe(true); expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual([sessionId]);
+    fs.writeFileSync(file, '{ broken'); const broken = new BotService(root, host, () => clock.now); const added = randomUUID(); broken.store.addTaskChannels([added]); expect([sessionId, added].map((id) => broken.ownsChannel(id))).toEqual([false, true]); expect(fs.readFileSync(file, 'utf8')).toBe('{ broken');
+    fs.rmSync(file); const many = Array.from({ length: 505 }, () => randomUUID()); broken.store.addTaskChannels(many); expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(many.slice(-500));
+  });
+
+  it('is told by the app when the computer slept, and the app’s own runs leave it out too', () => {
+    const main = fs.readFileSync(path.join(__dirname, '..', '..', 'main.ts'), 'utf8'); expect(main).toContain('slept: (since) => sleepWatch.slept(since), settled: () => sleepWatch.settled(),'); expect(main).toContain('slept: (since) => sleepWatch.slept(since),\n    bots: () => bots?.store.bots() ?? [],');
+    expect(main).toContain('new AwakeTimer(minutes * 60_000, () => { timedOut = true; stop(); })'); expect(main).toContain('new SleepWatch().start()');
+  });
+
   it('holds a routine while the person writes in the chat, and gives up after 30 minutes', async () => {
     const { service, clock, delivered, held, alerts } = setup('2026-12-07T13:00:20Z');
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];

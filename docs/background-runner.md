@@ -313,8 +313,9 @@ real runner**.
 
 Built on branch `feat-bots`, protocol 1 still: frames `routines` (21, Trace's table of schedule routines, each with a
 sealed spawn Trace prepared) and `fired` (22, the runs made while Trace was away, then `{ forget }`), announced as
-`routines: true` in the welcome (and, after 1.116.0, `notices: true`: it posts a routine's short Discord notice, `notice.ts`, [bots.md](bots.md) section 18.13); `RUNNER_SCRIPTS` gains `routines.js` and the kit copies `shared/routine-clock.js` and
-`shared/cron.js`. The runner still builds no launch: it ticks every 30 s only while no Trace is connected, runs a due
+`routines: true` in the welcome (and, after 1.116.0, `notices: true`: it posts a routine's short Discord notice, `notice.ts`, [bots.md](bots.md) section 18.13); `RUNNER_SCRIPTS` gains `routines.js` and the kit copies `shared/routine-clock.js`,
+`shared/cron.js` and (from 1.126.2) `shared/awake-time.js`: a run's minutes leave out the time the computer slept, and nothing
+starts in the first minute after sleep (docs/bots.md, section 4.3). The runner still builds no launch: it ticks every 30 s only while no Trace is connected, runs a due
 routine's spawn as a pipe run with its message on stdin, and keeps the output (256 KB) for Trace. It does not leave idle
 while routines are armed; a drain drops the table. `npm run test:runner` checks it with the real runner. Since audit
 finding 8 (1.79.0), `cancel` (23, announced as `cancel: true`) stops only the named bots' runs going when Trace pauses a

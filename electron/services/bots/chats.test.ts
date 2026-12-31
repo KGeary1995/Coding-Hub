@@ -371,6 +371,14 @@ describe('BotChats: starts and stops that take time, and what the review found (
     broken.quitting([]); expect(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).toBe('{ not json');
   });
 
+  it('does not take a computer’s sleep for a reply with no sign of work', async () => {
+    const { bots: [scout, vera], chats, clock, host, interrupted, stopped } = setup(2); vera.budgets = { runsPerDay: 24, minutesPerRun: 10 }; let slept = 0; host.slept = () => slept;
+    await chats.say(scout.id, 'a long job'); await chats.deliver(request(vera), turn); clock.now += 600 * 60_000; slept = 595 * 60_000; chats.tick(); expect(interrupted).toEqual([]);
+    clock.now += 6 * 60_000; chats.tick(); expect(interrupted).toEqual([vera.chatSessionId]);
+    // Nor for one that does not end within a minute of being stopped.
+    slept = 60 * 60_000; clock.now += 60 * 60_000 + 30_000; chats.tick(); await flush(); expect(stopped).toEqual([]); slept = 0; chats.tick(); await flush(); expect(stopped).toContain(vera.chatSessionId);
+  });
+
   it('gives a turn with no sign of work an honest end: stopped, said in the thread, and its place freed; never one waiting for an answer', async () => {
     const { bots: [scout, vera], chats, clock, runs, interrupted, notices, stopped, view } = setup(2);
     vera.budgets = { runsPerDay: 24, minutesPerRun: 10 };
@@ -550,6 +558,16 @@ describe('BotChats: a message the person let an agent send as them (Send as me)'
       expect(sent.map((item) => item.text)).toEqual(why ? ['as me'] : ['as me', 'as me']); expect(mine.dropped).toEqual(why ? [FULL] : []);
     }
   });
+  it('is not sent to a new conversation that started on settings its bot no longer has, and says so once', async () => {
+    for (const change of [{ engine: { engine: 'claude', model: 'sonnet' } }, { engine: { engine: 'codex', model: '' } }, { permissions: 'ask' }] as Partial<Bot>[]) {
+      const { bots: [scout], state, started, sent, exit, root, host, use, hold, release } = setup(); const conversation = '11111111-2222-4333-8444-555555555555'; state.conversations.add(conversation); const mine = made();
+      fs.writeFileSync(path.join(root, BOT_CHATS_FILE), JSON.stringify({ chats: { [scout.id]: { conversation, engine: 'claude' } } })); const again = new BotChats(root, host, { now: () => 1 }); use(again);
+      await again.say(scout.id, 'as me', [], false, mine.bound); hold.start = true; exit(scout, 1, 'CLI exited with code 1.\nError: No conversation found'); await flush(); await flush(); expect(started).toHaveLength(2);
+      // Its card would still allow it: what changed is only what the new run was started on.
+      Object.assign(scout, change); hold.start = false; release('start'); for (let n = 0; n < 6; n++) await flush(); again.tick(); await flush();
+      expect(sent.filter((item) => item.text === 'as me')).toHaveLength(1); expect(mine.dropped).toEqual([expect.stringContaining('still runs on the settings it had before they changed')]);
+    }
+  });
   it('tells whoever sent it when its bot was removed and every chat stayed busy', async () => {
     const env = await waiting(); const mine = made(); await env.chats.say(env.rhea.id, 'as me', [], false, mine.bound); env.bots.splice(env.bots.indexOf(env.rhea), 1);
     env.chats.tick(); await flush(); expect(mine.dropped).toEqual(['This bot is no longer here.']); env.chats.tick(); await flush(); expect(mine.dropped).toHaveLength(1);
@@ -582,9 +600,10 @@ describe('BotChats: a message the person let an agent send as them (Send as me)'
     env.bots.splice(env.bots.indexOf(last), 1); env.chats.tick(); env.hold.start = false; env.release('start'); await flush(); await flush(); expect(env.sent.at(-1)?.text).toBe('typed'); expect(mine.dropped).toEqual(['This bot is no longer here.']);
   });
   it('never goes into a reply still on its bot’s earlier agent or level, whatever the card says of the new one', async () => {
-    for (const change of [{ engine: { engine: 'codex', model: '' } }, { engine: { engine: 'codex', model: '' }, permissions: 'edits' }, { engine: { engine: 'claude', model: 'sonnet' } }, { permissions: 'ask' }] as Partial<Bot>[]) {
-      const { bots: [scout], chats, started, sent, replied } = setup(); scout.permissions = 'full'; await chats.say(scout.id, 'long job'); expect(started[0].config).toMatchObject({ engine: 'claude', permissions: 'full' });
-      Object.assign(scout, change); chats.refresh(); const mine = made(); await expect(chats.say(scout.id, 'as me', [], false, mine.bound)).rejects.toMatchObject({ code: 'BOT_CHAT_OUTDATED' }); expect(sent).toHaveLength(1);
+    for (const change of [{ engine: { engine: 'codex', model: '' } }, { engine: { engine: 'codex', model: '' }, permissions: 'edits' }, { engine: { engine: 'claude', model: 'sonnet' } }, { permissions: 'ask' }, { engine: { engine: 'claude', model: 'opus', effort: 'low' } },
+      { from: { engine: 'custom', agent: 'a1', model: '' }, engine: { engine: 'custom', agent: 'a2', model: '' } }, { from: { engine: 'codex', model: 'gpt-5.5', effort: 'high' }, engine: { engine: 'codex', model: 'gpt-5.5', effort: 'low' } }] as (Partial<Bot> & { from?: Bot['engine'] })[]) {
+      const { from, ...next } = change; const { bots: [scout], chats, started, sent, replied } = setup(); scout.permissions = 'full'; if (from) scout.engine = from; await chats.say(scout.id, 'long job'); expect(started[0].config).toMatchObject({ engine: scout.engine.engine, permissions: 'full' });
+      Object.assign(scout, next); chats.refresh(); const mine = made(); await expect(chats.say(scout.id, 'as me', [], false, mine.bound)).rejects.toMatchObject({ code: 'BOT_CHAT_OUTDATED' }); expect(sent).toHaveLength(1);
       // The person's own typing there still joins the reply they see.
       await chats.say(scout.id, 'typed'); expect(sent.at(-1)?.text).toBe('typed');
       replied(scout); await flush(); expect(await chats.say(scout.id, 'as me', [], false, mine.bound)).toEqual({}); expect(started).toHaveLength(2); expect(started[1].config).toMatchObject({ engine: scout.engine.engine, permissions: scout.permissions }); expect(sent.at(-1)?.text).toBe('as me');
