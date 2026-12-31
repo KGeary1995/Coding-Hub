@@ -40,7 +40,7 @@ export const objectiveRecord: z.ZodType<Objective> = z.object({
   state: z.enum(['running', 'paused', 'blocked', 'cancelled', 'done']), status: text,
   finalReview: z.object({ tree: text, approved: z.boolean(), reason: text }).optional(),
   costUsd: z.number().nonnegative().optional(), unpriced: z.boolean().optional(),
-  finished: count.optional(), snapshot: z.string().regex(/^[a-f0-9]{40,64}$/).optional(), endpoint: text.optional(),
+  slept: count.optional(), finished: count.optional(), snapshot: z.string().regex(/^[a-f0-9]{40,64}$/).optional(), endpoint: text.optional(),
   verification: z.array(z.object({ at: count, duration: count, tree: text, passed: z.boolean(), summary: text })).max(24).optional(),
   fixes: count.max(3).optional(),
   retryAt: count.optional(), waits: count.optional(), calls: count, tokens: count, retries: count, batch: count, jobs: z.array(objectiveJob).max(64),

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
 import { z } from 'zod';
+import { AwakeTimer } from '../../../shared/awake-time';
 import { builtInRate } from '../../../shared/model-prices';
 import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
 import type { Bot } from '../../../shared/bots';
@@ -62,7 +63,6 @@ const file = (id: string) => 'objective-' + z.uuid().parse(id) + '.json';
 
 const combined = (options: GoalOptions) => !!options.mode && options.mode !== 'separate';
 const sandboxed = (options: GoalOptions) => verifiedMode(options.mode);
-const expires = (g: Objective) => g.options.minutes ? g.started + g.options.minutes * 60000 : Infinity;
 function report({ roster, profiles, endpoint, jobs, ...g }: Objective) {
   return { ...g, jobs: jobs.map(({ evidence, ...job }) => job) };
 }
@@ -86,7 +86,13 @@ export class Objectives {
   private tails = new Map<string, Promise<void>>();
   private creating = Promise.resolve();
   private closed = false;
-  constructor(private root: string, private host: Pick<BotHost, 'prepare' | 'objectives' | 'run' | 'ready' | 'held' | 'settled'>, private services: Services) {}
+  /** Milliseconds the computer slept in an objective's time before this Trace started, by its id, as its record had it. */
+  private sleptBefore = new Map<string, number>();
+  constructor(private root: string, private host: Pick<BotHost, 'prepare' | 'objectives' | 'run' | 'ready' | 'held' | 'slept' | 'settled'>, private services: Services) {}
+  /** Time the computer slept since the objective started (docs/bots.md, 4.3): kept in its record, as this Trace knows only the sleep since it started itself. */
+  private slept(g: Objective) { return (this.sleptBefore.get(g.id) ?? 0) + (this.host.slept?.(g.started) ?? 0); }
+  /** When its Minutes are over: pauses count, sleep does not. */
+  private expires(g: Objective) { return g.options.minutes ? g.started + g.options.minutes * 60000 + this.slept(g) : Infinity; }
   get seats() { return new Set([...this.active.keys(), ...[...this.active.values()].map(a => a.goal.lead)]).size; }
   get running() { return this.active.size > 0 || [...this.goals.values()].some(g => g.state === 'running'); }
   busy(bot: string) { return this.active.has(bot); }
@@ -98,12 +104,12 @@ export class Objectives {
       edits: g.options.edits, draft: g.options.draft, network: !!g.options.network,
       managed: managedMode(g.options.mode) ? g.options.mode : undefined,
       docker: g.options.mode === 'remote' ? 'remote' : g.options.mode === 'docker' || g.options.mode === 'sandbox' ? 'local' : undefined,
-      canResume: g.state === 'paused' && Date.now() < expires(g) && !g.jobs.some(j => j.delivery) && ![...this.active.values()].some(a => a.goal === g) };
+      canResume: g.state === 'paused' && Date.now() < this.expires(g) && !g.jobs.some(j => j.delivery) && ![...this.active.values()].some(a => a.goal === g) };
   }
   /** Whether a team's record has an objective that is neither done nor cancelled, read without taking it up; one that cannot be read counts, so nothing is lost by it. */
   unfinished(team: string) { try { const g = this.goals.get(team) ?? load(this.root, file(team), objectiveRecord.optional(), undefined); return Boolean(g && !['done', 'cancelled'].includes(g.state)); } catch { return true; } }
   using(directory: string) { return [...this.goals.values()].some(g => !['cancelled', 'done'].includes(g.state) && g.jobs.some(j => j.tree?.directory === directory)); }
-  private save(g: Objective) { save(this.root, file(g.team), objectiveRecord.parse(g)); }
+  private save(g: Objective) { const slept = this.slept(g); if (slept && !g.finished) g.slept = slept; save(this.root, file(g.team), objectiveRecord.parse(g)); }
   private log(g: Objective, message: string, j?: ObjectiveJob) {
     g.log.push({ at: Date.now(), message: clean(message), ...(j ? { job: g.jobs.indexOf(j) + 1 } : {}) });
     g.log = g.log.slice(-240); this.save(g);
@@ -113,7 +119,7 @@ export class Objectives {
     if (!g) {
       g = load(this.root, file(team), objectiveRecord.optional(), undefined);
       if (g) {
-        this.goals.set(team, g);
+        this.goals.set(team, g); if (g.slept) this.sleptBefore.set(g.id, g.slept);
         for (const j of g.jobs) if (j.state === 'running') j.state = 'waiting';
         if (g.jobs.some(j => j.delivery) && g.state !== 'cancelled') this.hold(g, 'blocked', 'Delivery was interrupted. Inspect the worktree and GitHub before starting another objective.');
         else if (g.state === 'running') this.log(g, 'Recovered saved progress after restart.');
@@ -125,7 +131,11 @@ export class Objectives {
     this.closed = false;
     if (this.host.objectives) for (const team of teams) try { this.get(team.id); } catch { /* Report unreadable records on open. */ }
   }
-  close() { this.closed = true; for (const a of this.active.values()) a.stop?.(); }
+  close() {
+    this.closed = true; for (const a of this.active.values()) a.stop?.();
+    // Sleep since its last step is kept for the next Trace.
+    for (const g of this.goals.values()) if (g.options.minutes && !g.finished && this.slept(g) > (g.slept ?? 0)) try { this.save(g); } catch { /* It then counts as time awake. */ }
+  }
   stopAll(bot?: string) {
     for (const g of this.goals.values()) if (g.state === 'running' && (!bot || g.roster[bot])) this.hold(g, 'paused', 'Paused. Review saved work before resuming.');
   }
@@ -138,7 +148,7 @@ export class Objectives {
   }
   private current(g: Objective, bot: Bot) {
     if (g.state !== 'running' || this.closed || this.host.held() || !this.host.ready() || this.goals.get(g.team) !== g) fail('Objective stopped.');
-    if (Date.now() >= expires(g)) fail('The objective reached its time limit. Start another run to continue.');
+    if (Date.now() >= this.expires(g)) fail('The objective reached its time limit. Start another run to continue.');
     const team = this.services.team(g.directory);
     const member = team.bots.find(b => b.id === bot.id);
     if (!member || member.paused || team.paused || team.id !== g.team || team.lead !== g.lead ||
@@ -186,7 +196,7 @@ export class Objectives {
       if (req.command !== 'resume') this.hold(g, req.command === 'pause' ? 'paused' : 'cancelled', 'Objective ' + (req.command === 'pause' ? 'paused.' : 'cancelled. Worktrees and drafts are retained.'));
       else {
         if (team.paused || team.lead !== g.lead || !team.bots.some(b => b.id === team.lead && !b.paused)) fail('Resume the team and its original lead first.');
-        if (Date.now() >= expires(g)) fail('Time limit reached. Cancel and start a new objective.');
+        if (Date.now() >= this.expires(g)) fail('Time limit reached. Cancel and start a new objective.');
         if (g.jobs.some(j => j.delivery)) fail('Check the interrupted delivery. Cancel this objective before starting another.');
         if (g.state === 'running' || [...this.active.values()].some(a => a.goal === g)) fail('Wait for the previous run to stop.');
         g.state = 'running'; delete g.retryAt; g.waits = 0; g.status = 'Resuming'; g.retries = 0;
@@ -490,9 +500,9 @@ export class Objectives {
       if (job) await this.work(g, job, bot, lead);
       else await this.plan(g, lead, team.bots);
     };
-    const timeout = g.options.minutes ? setTimeout(() => {
+    const timeout = g.options.minutes ? new AwakeTimer(Math.max(0, this.expires(g) - Date.now()), () => {
       if (g.state === 'running') this.block(g, lead, 'Time limit reached. Start another run to continue.', job);
-    }, Math.max(0, expires(g) - Date.now())) : undefined;
+    }) : undefined;
     void run().catch(error => {
       if (g.state !== 'running' || this.closed) return;
       if (error instanceof Limited && (g.waits ?? 0) < 3) {
@@ -509,7 +519,7 @@ export class Objectives {
         this.log(g, message + ' Retrying from saved progress.', job);
       } else this.block(g, lead, g.jobs.some(j => j.delivery) ? 'Delivery interrupted. Inspect the worktree and any draft before starting again.' : message, job);
     }).catch(() => { g.state = 'blocked'; g.status = 'Could not save progress. Check local storage.'; }).finally(() => {
-      clearTimeout(timeout); this.active.delete(bot.id); this.tick();
+      timeout?.clear(); this.active.delete(bot.id); this.tick();
     });
   }
 
@@ -517,7 +527,7 @@ export class Objectives {
     const host = this.host.objectives; if (this.closed || !host || !this.host.ready() || this.host.held()) return;
     for (const g of this.goals.values()) {
       if (g.state !== 'running') continue;
-      if (Date.now() >= expires(g)) { this.hold(g, 'blocked', 'Time limit reached. Start another run to continue.'); continue; }
+      if (Date.now() >= this.expires(g)) { this.hold(g, 'blocked', 'Time limit reached. Start another run to continue.'); continue; }
       if ((g.retryAt ?? 0) > Date.now()) continue;
       // Another objective's step may end in a computer's brief wake: one that waits is taken up once it stays awake (docs/bots.md, 4.3).
       if (g.retryAt && this.host.settled?.() === false) continue;

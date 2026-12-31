@@ -13,6 +13,7 @@ import type { GoalOptions, Objective, ObjectiveJob } from '../../../shared/team-
 import { WorktreeService } from '../repository/worktrees';
 import type { BotHost } from './service';
 import { Objectives, type ObjectiveHost } from './objectives';
+import { sleepFor, sleptBetween } from '../../../shared/asleep.fixture';
 import { ordinary, projectCheck, proposed, runCheck, deliverDraft } from './objective-project';
 
 const roots: string[] = [];
@@ -43,7 +44,7 @@ function setup(replies: unknown[]) {
     diagnostics: async () => ({ resources: [], stalls: [], holds: [] }),
   };
   const host = {
-    objectives, ready: () => true, held: () => null, settled: () => true as boolean,
+    objectives, ready: () => true, held: () => null, settled: () => true as boolean, slept: (_since: number) => 0,
     prepare: async (bot, _args, text, profile) => {
       calls.push({ bot: bot.name, profile, text });
       return { file: 'fixture', env: {}, stdin: text, args: [], cwd: directory };
@@ -303,3 +304,71 @@ it('blocks a combined run when the independent final review declines it', async 
   expect(g.state).toBe('blocked'); expect(g.status).toContain('Tests missing'); expect(g.finalReview?.approved).toBe(false);
   expect(f.calls.at(-1)?.text).toContain('diff --git');
 }, 30000);
+
+/** An objective of 5 minutes whose first call does not end until it is stopped, on fake timers; `sleep` is the computer's, which the host then tells of. */
+async function timed() {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  const f = setup([]); let begun = 0; let release = () => {};
+  f.host.run = () => { begun++; let end!: (value: { output: string; timedOut: boolean; exitCode: number; stderr: string }) => void; const done = new Promise<Parameters<typeof end>[0]>((resolve) => { end = resolve; });
+    release = () => end({ output: '', timedOut: false, exitCode: 1, stderr: '' }); return { stop: release, done }; };
+  const idle = async (service = f.ops) => { for (let i = 0; i < 2000 && service.seats; i++) await new Promise((r) => setImmediate(r)); expect(service.seats).toBe(0); };
+  const calling = async (count: number) => { for (let i = 0; i < 20000 && begun < count; i++) await new Promise((r) => setImmediate(r)); expect(begun).toBe(count); };
+  const sleep = (ms: number) => { const from = Date.now(); const before = f.host.slept; sleepFor(ms); const gap = sleptBetween(from, Date.now()); f.host.slept = (since) => before(since) + gap(since); };
+  const goal = await f.start({ minutes: 5 }); await calling(1);
+  const control = (command: 'pause' | 'resume', service = f.ops) => service.execute({ action: 'bot-ops-control', directory: f.directory, id: goal.id, command });
+  return { ...f, goal, idle, calling, sleep, control, release: () => release() };
+}
+const MINUTE = 60_000;
+
+it('leaves the computer’s sleep out of an objective’s Minutes, and ends it after them awake', async () => {
+  try {
+    const f = await timed();
+    await vi.advanceTimersByTimeAsync(MINUTE); f.sleep(120 * MINUTE);
+    await vi.advanceTimersByTimeAsync(3 * MINUTE); f.ops.tick();
+    expect((await f.read()).state).toBe('running');
+    await vi.advanceTimersByTimeAsync(MINUTE + 5_000);
+    const ended = await f.read(); expect(ended.state).toBe('blocked'); expect(ended.status).toContain('Time limit reached'); await f.idle();
+  } finally { vi.useRealTimers(); }
+});
+
+it('counts a pause in an objective’s Minutes, but not the sleep in it', async () => {
+  try {
+    const f = await timed();
+    await f.control('pause'); await f.idle(); f.sleep(120 * MINUTE);
+    expect(f.ops.progress(f.team.id)?.canResume).toBe(true);
+    await f.control('resume'); await f.calling(2);
+    await f.control('pause'); await f.idle(); await vi.advanceTimersByTimeAsync(6 * MINUTE);
+    expect(f.ops.progress(f.team.id)?.canResume).toBe(false);
+    await expect(f.control('resume')).rejects.toThrow('Time limit reached');
+  } finally { vi.useRealTimers(); }
+});
+
+it('keeps an objective’s sleep for the next Trace, which knows only its own, and counts none twice', async () => {
+  try {
+    const f = await timed();
+    await f.control('pause'); await f.idle(); f.sleep(60 * MINUTE);
+    // Nothing was saved since it slept but by closing. A blocked one can be resumed too.
+    f.ops.close(); f.host.slept = () => 0;
+    const second = f.open(); second.start([f.team]);
+    expect(second.progress(f.team.id)?.canResume).toBe(true);
+    f.sleep(60 * MINUTE); expect(second.progress(f.team.id)?.canResume).toBe(true);
+    await f.control('resume', second); await f.calling(2); await f.control('pause', second); await f.idle(second);
+    expect((await f.read(second)).slept).toBe(120 * MINUTE);
+    second.close(); f.host.slept = () => 0;
+    const third = f.open(); third.start([f.team]);
+    expect((await f.read(third)).slept).toBe(120 * MINUTE); expect(third.progress(f.team.id)?.canResume).toBe(true);
+    await vi.advanceTimersByTimeAsync(5 * MINUTE); expect(third.progress(f.team.id)?.canResume).toBe(false);
+    await expect(f.control('resume', third)).rejects.toThrow('Time limit reached');
+  } finally { vi.useRealTimers(); }
+});
+
+it('keeps a blocked objective’s sleep as Trace closes, as it can be resumed', async () => {
+  try {
+    const f = await timed(); const lead = f.team.bots[0];
+    lead.instructions = 'Changed'; f.release(); await f.idle(); expect((await f.read()).state).toBe('blocked'); lead.instructions = '';
+    f.sleep(60 * MINUTE); f.ops.close(); f.host.slept = () => 0;
+    const next = f.open(); next.start([f.team]);
+    await f.control('resume', next); await f.calling(2); expect((await f.read(next)).state).toBe('running');
+    await f.control('pause', next); await f.idle(next);
+  } finally { vi.useRealTimers(); }
+});
