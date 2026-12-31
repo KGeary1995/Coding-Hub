@@ -1257,10 +1257,11 @@ describe('phone permissions and chat channels', () => {
   });
 
   it('lists the models of an added agent that is on, and starts it with one', async () => {
-    const asked: unknown[] = []; const started: unknown[] = []; const list = { models: [{ id: 'small', name: 'small' }] };
+    const asked: unknown[] = []; const started: unknown[] = []; const list = { models: [{ id: 'ollama:llama3@latest', name: 'ollama:llama3@latest' }] };
     const { server } = await chatRemote({ agents: () => [{ id: 'fake-acp', name: 'Fake', chat: true }] as never, start: async (request) => { started.push(request); }, startModels: async (request) => { asked.push(request); return list; } });
     const token = await paired(server); server.setCanRun(server.status().devices[0].id, true); expect(await get(server, token, '/api/start-models?engine=custom&agent=fake-acp')).toMatchObject({ status: 200, body: list }); expect(asked).toEqual([{ engine: 'custom', agent: 'fake-acp' }]);
-    const id = '44444444-4444-4444-8444-444444444444'; expect((await post(server, token, '/api/channel-start', { id, engine: 'custom', agent: 'fake-acp', text: 'Fix it', model: 'small' })).status).toBe(200); expect(started).toEqual([{ sessionId: id, engine: 'custom', agent: 'fake-acp', text: 'Fix it', model: 'small' }]);
+    const id = '44444444-4444-4444-8444-444444444444'; expect((await post(server, token, '/api/channel-start', { id, engine: 'custom', agent: 'fake-acp', text: 'Fix it', model: 'ollama:llama3@latest' })).status).toBe(200); expect(started).toEqual([{ sessionId: id, engine: 'custom', agent: 'fake-acp', text: 'Fix it', model: 'ollama:llama3@latest' }]);
+    const refused = await post(server, token, '/api/channel-start', { id, engine: 'custom', agent: 'fake-acp', text: 'Fix it', model: '--bad' }); expect(refused.status).toBe(400); expect(await refused.json()).toEqual({ error: 'That model or effort cannot be used. Choose another.' }); expect((await post(server, token, '/api/channel-start', { id, engine: 'claude', text: 'Fix it', model: 'opus@latest' })).status).toBe(400); expect(started).toHaveLength(1);
   });
 
   it('makes a channel its own copy of a listed project for a phone that may start agents, and says 202 while it works', async () => {

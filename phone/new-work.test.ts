@@ -28,8 +28,15 @@ describe('what the phone’s + lists', () => {
   it('drops the projects and models of the computer before, answered late', async () => {
     const { work, projects } = sheet(); const old = held<RemoteProject[]>(); const models = held<RemoteStartModels>(); work.open(HERE, old.read); work.models(models.read); work.open(MINI, async () => project('/there')); old.give(project('/here')); models.give(list('opus')); await work.settled(); await turn(); expect(projects).toEqual(['/there']); expect(work.found.models).toEqual([]);
   });
-  it('is no models from a Trace that has no such list', async () => { const { work } = sheet(); work.models(async () => { throw new Error('Not found.'); }); await work.settled(); expect(work.found.models).toEqual([]); });
-  it('keeps the model chosen last when the agent did not answer in time, and only then', () => {
-    expect(offered({ models: [], unlisted: true }, { model: 'gpt-6.2-sol' })).toEqual([{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }]); expect(offered({ models: [], unlisted: true })).toEqual([]); expect(offered({ models: [] }, { model: 'gpt-6.2-sol' })).toEqual([]); expect(offered({ ...list('new'), unlisted: true }, { model: 'old' })).toEqual(list('new').models);
+  it('is no models from a Trace that has no such list, and unlisted from a computer that gave no answer', async () => {
+    const { work } = sheet(); work.models(async () => { throw Object.assign(new Error('Not found.'), { status: 404 }); }); await work.settled(); expect(work.found).toEqual({ models: [] }); work.models(async () => { throw new TypeError('Failed to fetch'); }); await work.settled(); expect(work.found).toEqual({ models: [], unlisted: true });
+  });
+  it('does not wait for a computer that never answers once it is opened for another', async () => {
+    const { work, projects } = sheet(); work.open(HERE, () => new Promise(() => {})); work.models(() => new Promise(() => {})); work.open(MINI, async () => project('/there')); await work.settled(); expect(projects).toEqual(['/there']);
+  });
+  it('keeps the model and effort chosen last when the list is not the agent’s own, and only then', () => {
+    const last = { model: 'gpt-6.2-sol', effort: 'high' }; const kept = { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' };
+    expect(offered({ models: [], unlisted: true }, last)).toEqual({ models: [kept], shown: true }); expect(offered({ ...list('known'), unlisted: true }, last)).toEqual({ models: [...list('known').models, kept], shown: true }); expect(offered({ models: [], unlisted: true }, { effort: 'high' })).toEqual({ models: [], shown: true });
+    expect(offered({ models: [], unlisted: true })).toEqual({ models: [], shown: false }); expect(offered({ models: [] }, last)).toEqual({ models: [], shown: false }); expect(offered(list('new'), last)).toEqual({ models: list('new').models, shown: true }); expect(offered({ ...list('gpt-6.2-sol'), unlisted: true }, last).models).toHaveLength(1);
   });
 });

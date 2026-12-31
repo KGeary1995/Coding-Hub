@@ -196,7 +196,7 @@ export const openRoundTable = async (open: RemoteTableOpen) => { await api('/api
 /** Opens or closes a side question on a chat; its messages then go by the side chat's own id (RemoteSide). */
 export const aside = async (sessionId: string, open: boolean) => { await api('/api/aside', { method: 'POST', body: JSON.stringify({ sessionId, open }) }); };
 /** The models a new chat for an agent can start with there. A Trace before 1.127.0 has no such list. */
-export const startModels = async (work: Pick<RemoteStart, 'engine' | 'agent' | 'directory'>, target: Target = active) => await (await api(`/api/start-models?${new URLSearchParams(work as Record<string, string>)}`, {}, target)).json() as RemoteStartModels;
+export const startModels = async (work: Pick<RemoteStart, 'engine' | 'agent' | 'directory'>, target: Target = active, signal?: AbortSignal) => await (await api(`/api/start-models?${new URLSearchParams(work as Record<string, string>)}`, { signal }, target)).json() as RemoteStartModels;
 /** Starts work in one step: a new channel for the agent in the project, given the request. */
 export const startWork = async ({ sessionId, ...work }: RemoteStart, target: Target = active) => { await api('/api/channel-start', { method: 'POST', body: JSON.stringify({ id: sessionId, ...work }) }, target); };
 /**
@@ -213,7 +213,7 @@ export async function makeCopy(id: string, directory?: string, target: Target = 
   }
 }
 /** The projects the computer lists for a new channel (full folders), or with `sessionId` those of the computer that channel runs on; none from a Trace that has no such list (it answers 404), where a channel opens as it always did. */
-export const projects = async (sessionId?: string, target: Target = active): Promise<RemoteProject[]> => { try { const body = await (await api(sessionId ? `/api/projects?sessionId=${encodeURIComponent(sessionId)}` : '/api/projects', {}, target)).json() as { projects?: RemoteProject[] }; return Array.isArray(body.projects) ? body.projects.filter((item) => typeof item?.directory === 'string' && typeof item.name === 'string') : []; } catch { return []; } };
+export const projects = async (sessionId?: string, target: Target = active, signal?: AbortSignal): Promise<RemoteProject[]> => { try { const body = await (await api(sessionId ? `/api/projects?sessionId=${encodeURIComponent(sessionId)}` : '/api/projects', { signal }, target)).json() as { projects?: RemoteProject[] }; return Array.isArray(body.projects) ? body.projects.filter((item) => typeof item?.directory === 'string' && typeof item.name === 'string') : []; } catch { return []; } };
 
 /** An open event stream: when it last heard from its computer, which one that is, and how to replace it. */
 interface OpenStream { heard: number; restart: () => void; target: Target }

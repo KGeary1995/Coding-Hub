@@ -156,9 +156,9 @@ describe('conversations to continue (resume.listArgs)', () => {
     const { root, agents } = store(); const file = path.join(root, 'models.js');
     fs.writeFileSync(file, `console.log('big-1  the large one'); console.log('-not-a-model');\n`);
     await agents.execute({ action: 'agent-save', definition: { ...definition(file), models: { choices: ['small'], listArgs: ['models'], arg: ['--model', '{model}'] } } });
-    expect(agents.choices('fake')).toEqual(['small']);
+    expect(agents.choices('fake')).toEqual(['small']); expect(agents.startChoices('fake')).toEqual({ ids: ['small'], unlisted: true });
     expect(await agents.execute({ action: 'agent-models', id: 'fake' })).toEqual(['small', 'big-1']);
-    expect(agents.choices('fake')).toEqual(['small', 'big-1']); expect(agents.settings('fake')).toEqual({ models: true, permissions: true }); expect(agents.startChoices('fake')).toEqual(['small', 'big-1']);
+    expect(agents.choices('fake')).toEqual(['small', 'big-1']); expect(agents.settings('fake')).toEqual({ models: true, permissions: true }); expect(agents.startChoices('fake')).toEqual({ ids: ['small', 'big-1'] });
   });
   it('offers a chat-only model list (models without arg) to the chat and not the terminal; a chat always has the levels', async () => {
     const { root, agents } = store(); const file = path.join(root, 'models.js');
@@ -167,8 +167,8 @@ describe('conversations to continue (resume.listArgs)', () => {
     expect(agents.settings('fake')).toEqual({ models: false, permissions: false });
     expect(agents.settings('fake', true)).toEqual({ models: true, permissions: true });
     // Started from a phone it is a chat; one whose definition no longer takes a model offers none, whatever it listed before.
-    await agents.execute({ action: 'agent-models', id: 'fake' }); expect(agents.startChoices('fake')).toEqual(['example/free-b']); expect(agents.startChoices('gone')).toEqual([]);
-    await agents.execute({ action: 'agent-save', replaces: 'fake', definition: { ...definition(file), permissions: undefined, models: undefined, acp: { args: ['acp'] } } }); expect(agents.startChoices('fake')).toEqual([]);
+    await agents.execute({ action: 'agent-models', id: 'fake' }); expect(agents.startChoices('fake')).toEqual({ ids: ['example/free-b'] }); expect(agents.startChoices('gone')).toEqual({ ids: [] });
+    await agents.execute({ action: 'agent-save', replaces: 'fake', definition: { ...definition(file), permissions: undefined, models: undefined, acp: { args: ['acp'] } } }); expect(agents.startChoices('fake')).toEqual({ ids: [] });
   });
 });
 

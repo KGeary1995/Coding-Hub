@@ -544,16 +544,16 @@ function addSheet() {
     effort.replaceChildren(h('option', { value: '' }, defaultReasoningLabel(choices, model.value, engine === 'claude' && model.value && model.value !== lists.found.defaults?.model ? undefined : lists.found.defaults)), ...levels.map((level) => h('option', { value: level }, effortLabel(level) || level)));
     effort.value = levels.includes(wanted) ? wanted : '';
   };
-  /** All of the sheet is one computer's: the one the phone was on as it was opened, until it is opened for another (`here`). */
+  /** All of the sheet is one computer's, and none is waited for without end: the one the phone was on as it was opened, until it is opened for another (`here`). */
   const lists = new NewWork<Target>(activeTarget(), (listed) => { places = listed; folder.replaceChildren(...folderOptions(listed).map((item) => h('option', { value: item.value }, item.label))); folder.value = listed.find((item) => item.open)?.directory ?? listed[0]?.directory ?? ''; folderField.hidden = listed.length < 2; showPlace(); listModels(); }, () => {
-    const { found } = lists; const last = picked[modelsKey()] ?? lastModels()[modelsKey()]; choices = offered(found, last); modelField.hidden = !choices.length;
+    const { found } = lists; const last = picked[modelsKey()] ?? lastModels()[modelsKey()]; const { models, shown } = offered(found, last); choices = models; modelField.hidden = !shown;
     model.replaceChildren(h('option', { value: '' }, `Default${found.defaults?.model ? ` (${modelLabel(found.defaults.model)})` : ''}`), ...choices.map((item) => h('option', { value: item.id }, item.name)));
     model.value = choices.some((item) => item.id === last?.model) ? last!.model! : ''; fillEfforts(last?.effort ?? '');
   });
-  const listProjects = () => lists.open(activeTarget(), (on) => projects(undefined, on));
+  const listProjects = () => lists.open(activeTarget(), (on) => projects(undefined, on, AbortSignal.timeout(10000)));
   const listModels = () => {
     const kind = chosenKind(); const directory = chosenFolder(places, folder.value);
-    lists.models(kind && me?.starts ? (on) => startModels({ engine: kind.engine as RemoteStart['engine'], ...(kind.agent ? { agent: kind.agent } : {}), ...(directory ? { directory } : {}) }, on) : null);
+    lists.models(kind && me?.starts ? (on) => startModels({ engine: kind.engine as RemoteStart['engine'], ...(kind.agent ? { agent: kind.agent } : {}), ...(directory ? { directory } : {}) }, on, AbortSignal.timeout(15000)) : null);
   };
   /** The computer the sheet is for. When the phone went over to another by itself meanwhile, that one's projects and models are listed instead, and the person checks them first. */
   const here = async (): Promise<Target> => {
@@ -588,8 +588,8 @@ function addSheet() {
     let copy: AskedCopy | undefined;
     try {
       // Pressed before the models arrived, it waits: the ones chosen last time still count. The start goes to the computer
-      // the sheet is for: the phone may go over to another while a copy is made there.
-      await lists.settled(); const target = await here();
+      // the sheet is for: the phone may go over to another while a copy is made there. One it has left is not waited for.
+      await here(); await lists.settled(); const target = await here();
       const wanted = modelField.hidden ? {} : { ...(model.value ? { model: model.value } : {}), ...(effort.value ? { effort: effort.value } : {}) }; const key = modelsKey(); const listed = !modelField.hidden;
       const made = await where(target, () => { go.textContent = 'Making its copy…'; }, id); const { directory, note } = made; copy = made.copy; if (copy) copy.channel = id; go.textContent = 'Starting…';
       // The agent is told of a setup that did not finish, unless the request leaves no room for it.

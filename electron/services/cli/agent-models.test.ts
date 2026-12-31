@@ -15,6 +15,9 @@ describe('the models an agent lists', () => {
     expect(await agentModels(from, { engine: 'custom', agentId: 'mine' }, '/app')).toEqual({ models: [{ id: 'small', name: 'small' }] }); expect(from.custom).toHaveBeenCalledWith('mine');
     expect((await agentModels(from, { engine: 'codex', model: 'gpt-old' }, null)).models.map((item) => item.id)).toEqual(['gpt-6.2-sol', 'gpt-old']);
   });
+  it('are the ones Trace knows of, and said to be unlisted, when Claude Code does not list them', async () => {
+    expect(await agentModels(sources({ claude: async () => ({ models: [{ id: 'claude-opus-5-6', name: 'Opus 5.6' }], source: 'catalog' }) }), { engine: 'claude' }, null)).toEqual({ models: [{ id: 'claude-opus-5-6', name: 'Opus 5.6' }], unlisted: true });
+  });
   it.each(['codex', 'gemini'] as const)('are none, and said to be unlisted, from a %s that fails or never answers', async (engine) => {
     expect(await agentModels(sources({ [engine]: async () => { throw new Error('Sign in.'); } }), { engine }, null)).toEqual({ models: [], unlisted: true });
     vi.useFakeTimers(); let answer: unknown; void agentModels(sources({ [engine]: () => new Promise(() => {}) }), { engine }, null).then((value) => { answer = value; }); await vi.advanceTimersByTimeAsync(LIST_MS - 1); expect(answer).toBeUndefined(); await vi.advanceTimersByTimeAsync(1); expect(answer).toEqual({ models: [], unlisted: true });

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import type { RunReference, RunningSession, SessionEvent } from '../../../shared/ipc';
 import type { ChannelEngine, CLIEngine } from '../../../shared/types';
 import type { AgentLook } from '../../../shared/agent-look';
-import { AGENT_ID } from '../../../shared/agent-definition';
+import { AGENT_ID, AGENT_MODEL } from '../../../shared/agent-definition';
 import type { AccountLabel } from '../../../shared/accounts';
 import { PAIRING_PREFIX, REMOTE_PORT, START_TEXT, type RemoteCopy, type RemoteStart, type RemoteStartModels, type ChannelControl, type ChannelTranscript, type LinkedTraceStatus, type LinkedUpdateAnswer, type RemoteChannelChange, type RemoteChannelFactsMap, type RemoteChannelSettings, type RemoteProject, type RemoteTaskDetail, type RemoteTaskSave, type RemoteUsagePeriod, type ChatReplay, type RemoteChannel, type RemoteDevice, type RemoteDeviceKind, type RemoteMe, type RemoteStatus, type ServeProblem, type TailscaleState, type RunContext, type RemoteSide } from '../../../shared/remote';
 import type { ChatEnvelope, ChatRequest } from '../../../shared/chat';
@@ -307,7 +307,9 @@ const addSchema = z.object({ engine: z.enum(['claude', 'codex', 'gemini', 'custo
 /** A model and an effort as a device names them. */
 const modelText = z.string().max(160).refine((value) => modelValue(value) !== null); const effortText = z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/);
 /** Work started in one step (RemoteStart): the text read whole, up to 6 bytes a character once JSON-escaped. */
-const startSchema = z.object({ id: z.uuid(), engine: z.enum(['claude', 'codex', 'gemini', 'custom']), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional(), text: z.string().trim().min(1).max(START_TEXT), model: modelText.min(1).optional(), effort: effortText.optional() }).strict().refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent is named.');
+const startSchema = z.object({ id: z.uuid(), engine: z.enum(['claude', 'codex', 'gemini', 'custom']), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional(), text: z.string().trim().min(1).max(START_TEXT), model: z.string().min(1).max(160).optional(), effort: effortText.optional() }).strict().refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent is named.')
+  // An added agent's models have the characters its definition may (@ and + too).
+  .refine((value) => value.model === undefined || (value.engine === 'custom' ? AGENT_MODEL.test(value.model) : modelValue(value.model) !== null), { path: ['model'] });
 const startModelsSchema = z.object({ engine: z.enum(['claude', 'codex', 'gemini', 'custom']), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional() }).strict().refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent is named.');
 const START_BODY = START_TEXT * 6 + 4096;
 const copySchema = z.object({ id: z.uuid(), directory: z.string().min(1).max(1000).optional() }).strict();
@@ -1487,7 +1489,7 @@ export class RemoteServer {
     // Work in one step: a new channel in a project this computer lists, started and given the request. The same rights and checks as adding one.
     if (request.method === 'POST' && url.pathname === '/api/channel-start') {
       if (!this.me(device).canRun) { request.resume(); return this.send(response, 403, { error: RUN_REFUSED }); }
-      const parsed = startSchema.safeParse(await this.body(request, START_BODY)); if (!parsed.success) return this.send(response, 400, { error: `Write what the agent should do, in at most ${START_TEXT.toLocaleString('en-US')} characters.` });
+      const parsed = startSchema.safeParse(await this.body(request, START_BODY)); if (!parsed.success) return this.send(response, 400, { error: parsed.error.issues.every(({ path }) => path[0] === 'model' || path[0] === 'effort') ? 'That model or effort cannot be used. Choose another.' : `Write what the agent should do, in at most ${START_TEXT.toLocaleString('en-US')} characters.` });
       const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
       if (!this.me(now).canRun) return this.send(response, 403, { error: RUN_REFUSED });
       if (!this.host.start) return this.send(response, 409, { error: 'This computer cannot start agents for a phone right now.' });

@@ -2,8 +2,13 @@ import type { RemoteProject, RemoteStartModels } from '../shared/remote';
 import { modelLabel, type ModelChoice } from '../shared/model-name';
 
 const NONE: RemoteStartModels = { models: [] };
-/** What the Model menu offers. An agent that did not answer in time still has the one chosen last, which a start would otherwise lose without a word. */
-export const offered = (found: RemoteStartModels, last?: { model?: string }): ModelChoice[] => found.models.length || !found.unlisted || !last?.model ? found.models : [{ id: last.model, name: modelLabel(last.model) }];
+/** No answer at all (the computer is asleep, or the network went), unlike a refusal: it may list models all the same. */
+const SILENT: RemoteStartModels = { models: [], unlisted: true };
+/** What the Model menu offers, and whether it is `shown`. A list that is not the agent's own answer (`unlisted`) has the one chosen last too, which a start would otherwise lose without a word; so with an effort alone. */
+export function offered(found: RemoteStartModels, last?: { model?: string; effort?: string }): { models: ModelChoice[]; shown: boolean } {
+  const models = found.unlisted && last?.model && !found.models.some((item) => item.id === last.model) ? [...found.models, { id: last.model, name: modelLabel(last.model) }] : found.models;
+  return { models, shown: models.length > 0 || Boolean(found.unlisted && last?.effort) };
+}
 
 /**
  * What the + sheet lists: one computer's projects, and the models of the agent chosen there. The phone can go over to
@@ -20,7 +25,7 @@ export class NewWork<Computer extends { id: string | null }> {
   /** Asks the sheet's own computer; only the latest question's answer is shown. None from one that lists none (an older Trace answers 404, and refuses a start that names a model). `read` null: nothing to ask. */
   models(read: ((on: Computer) => Promise<RemoteStartModels>) | null) {
     const asked = ++this.asked; const before = this.wait; this.found = NONE; this.show(); if (!read) return;
-    const answer = read(this.on).catch(() => NONE).then((found) => { if (asked !== this.asked) return; this.found = found; this.show(); }); this.wait = Promise.all([before, answer]);
+    const answer = read(this.on).catch((error: { status?: number }) => error?.status ? NONE : SILENT).then((found) => { if (asked !== this.asked) return; this.found = found; this.show(); }); this.wait = Promise.all([before, answer]);
   }
   /** Once all that was asked is answered, also what is asked meanwhile: Start pressed before then still sends the model chosen last time. */
   async settled() { for (let seen: unknown; seen !== this.wait;) { seen = this.wait; await seen; } }

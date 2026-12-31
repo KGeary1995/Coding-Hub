@@ -1329,7 +1329,7 @@ const modelSources: ModelSources = { claude: (profileId) => claudeCatalog({ acti
 /** What a new chat for an agent can start with, asked before there is one: on the account a new channel here takes. An agent whose definition takes no model lists none. */
 async function startModels({ engine, agent, directory }: Pick<RemoteStart, 'engine' | 'agent' | 'directory'>): Promise<RemoteStartModels> {
   const off = engineOffRefusal(engineUse(), engine); if (off) throw new HubError('ENGINE_OFF', off);
-  if (engine === 'custom') return { models: modelChoices({ engine, ids: customAgents?.startChoices(agent ?? '') ?? [] }) };
+  if (engine === 'custom') { const { ids, unlisted } = customAgents?.startChoices(agent ?? '') ?? { ids: [] }; return { models: modelChoices({ engine, ids }), ...(unlisted ? { unlisted } : {}) }; }
   return agentModels(modelSources, { engine }, directory ?? storage?.load()?.rootDirectory ?? null);
 }
 /** Read the saved channel and the models its CLI lists, keeping a saved model even if it is no longer offered. */

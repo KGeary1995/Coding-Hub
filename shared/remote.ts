@@ -96,7 +96,7 @@ export type RemoteControlRequest = { requestId: string; sessionId: string; contr
  */
 export interface RemoteStart { sessionId: string; engine: 'claude' | 'codex' | 'gemini' | 'custom'; /** A custom agent's id, with engine 'custom'. */ agent?: string; /** A project this computer lists (RemoteProject); the open one without it. */ directory?: string; text: string; /** What its chat starts with, from what GET /api/start-models listed; the agent's own default without them. */ model?: string; effort?: string }
 /** The models a new chat for an agent can start with here (GET /api/start-models), and what the agent starts with when none is chosen. None: it lists none, or takes none. */
-export interface RemoteStartModels { models: import('./model-name').ModelChoice[]; defaults?: import('./workbench').CodexDefaults; /** The agent failed or did not answer in time: it may have models all the same. */ unlisted?: true }
+export interface RemoteStartModels { models: import('./model-name').ModelChoice[]; defaults?: import('./workbench').CodexDefaults; /** Not the agent's own answer, as it failed or did not answer in time (Claude Code's are then the ones Trace knows of), or was not asked since Trace opened: it may have others. */ unlisted?: true }
 /** The longest request a phone may start work with. */
 export const START_TEXT = 20_000;
 /**
