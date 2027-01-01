@@ -772,9 +772,11 @@ messages (B) and approval rules (D). Unlike Hermes, no extra model call is made:
 - **How it is folded** (after 1.130.0; the same on the Bots page, in the settings, on the phone and for a linked computer,
   and for bots of every agent): what waits for the person comes first, whole, in no fold. Then a line such as "69 lessons
   from 2 routines, the newest today", which counts lessons as written (an entry holds up to 3); the newest 3 entries, one
-  line each, which open to all their lines, where they are from and **Undo**; and the rest in one closed part for each
-  routine, "Review a pull request (41)", which counts only what is in it. A renamed routine is one part, under its newest
-  name. The parts are worked out by `learnedParts` and the line by `lessonsWords` (`shared/bot-learning.ts`) and drawn by
+  line each (the entry's first lesson, with "+2" at its end when it holds more), which open to all their lessons, where
+  they are from and **Undo**; and the rest in one closed part for each routine, "Review a pull request (41)", which counts
+  only what is in it. An opened part, **Undone** too, shows its newest 10 entries, then **Show 10 more (55 left)**, which
+  gives the focus to the first new one; what is shown stays shown when newer ones come. A renamed routine is one part, under
+  its newest name. The parts are worked out by `learnedParts` and the line by `lessonsWords` (`shared/bot-learning.ts`) and drawn by
   `LearnedFolded` (`src/components/LearnedFolded.tsx`), with real `details` elements. What is open stays open when the list
   is read again, and after **Undo** the focus goes to the next entry, else the one before, else the line. It is display only:
   nothing is merged, and what is saved and what the bot reads are as they were.

@@ -458,11 +458,12 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 /* Lessons in effect, folded (src/components/LearnedFolded.tsx): an entry is one line until it is opened. */
 .learned-parts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding: 0 16px 16px; }
 .learned-entry { min-width: 0; padding: 0 12px; border-radius: var(--tr-r-inset); background: var(--tr-well); }
-.note .learned-parts summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0; color: var(--tr-fg-muted); } .note .learned-row > summary { color: var(--tr-fg); }
+.note .learned-parts summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0; color: var(--tr-fg-muted); } .note .learned-row > summary { color: var(--tr-fg); font: var(--tr-t-body); }
+.note .learned-row[open] > summary { align-items: flex-start; padding: 12px 0 8px; } .learned-more { flex: none; margin-left: auto; font: var(--tr-t-small); color: var(--tr-fg-dim); } .learned-part > button { margin-top: 8px; }
 .learned-parts summary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .learned-row[open] > summary > span { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
-.learned-body { display: grid; gap: 4px; min-width: 0; padding: 0 0 12px 24px; overflow-wrap: anywhere; font: var(--tr-t-body); }
-.learned-body > ul { display: grid; gap: 4px; margin: 0; padding-left: 16px; }
+.learned-body { display: grid; gap: 8px; min-width: 0; padding: 0 0 12px 24px; overflow-wrap: anywhere; font: var(--tr-t-body); }
+.learned-body > ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .learned-text { margin: 0; white-space: pre-wrap; } .learned-from { margin: 0; font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .phone-card > [role="status"] { margin-top: 12px; font: 400 calc(13 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); }
 .phone-card > button { width: 100%; }

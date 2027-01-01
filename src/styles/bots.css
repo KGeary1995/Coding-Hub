@@ -270,9 +270,11 @@ ul.bot-item-body { display: grid; gap: 4px; padding-left: 16px; list-style: disc
 .learned-parts summary { min-height: 24px; } .learned-row > summary { color: var(--tr-fg); }
 .learned-parts summary > span { min-width: 0; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .learned-row[open] > summary { align-items: flex-start; } .learned-row[open] > summary > span { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
-.learned-part[open] > summary { margin-bottom: 4px; }
-.learned-body { display: grid; gap: 4px; min-width: 0; padding: 4px 0 0 24px; }
-.learned-body > ul { display: grid; gap: 4px; margin: 0; padding-left: 16px; list-style: disc; line-height: 20px; overflow-wrap: anywhere; }
+.learned-more { flex: none; margin-left: auto; font: var(--tr-t-small); color: var(--tr-fg-dim); }
+.learned-part[open] > summary { margin-bottom: 4px; } .learned-part > button { margin-top: 4px; }
+/* The rest of an entry's lessons look as the first, which is in the summary: the same words, colour and indent. */
+.learned-body { display: grid; gap: 8px; min-width: 0; padding: 8px 0 0 24px; }
+.learned-body > ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; line-height: 20px; overflow-wrap: anywhere; }
 .learned-text { margin: 0; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .learned-from { margin: 0; font: var(--tr-t-small); color: var(--tr-fg-dim); overflow-wrap: anywhere; }
 /* The bot editor's pickers (BotPickers.tsx): skills and apps chosen from this computer's lists, beside writing one. */
