@@ -2356,7 +2356,7 @@ export class BotService {
     const reviewTeam = reviewLead && this.teams.data().teams.find(team => team.id === item.room!.teamId && team.lead === reviewLead.id && team.fileReviewer === team.lead && this.reviewsFor(reviewLead, bot, team.directory));
     const message = item.room ? this.roomMessage(bot, item.room, head, preamble, chain) + (reviewTeam?.projectChecks ? '\n\n' + checkInstruction : '')
       : item.handoff ? handoffMessage(head, routine.instruction, item.details ?? '', item.handoff.fromName, Boolean(item.untrusted), preamble, this.closing(bot, routine, chain.step))
-      : item.channel ? channelMessage(head, item.details ?? '', item.channel.label, preamble, this.closing(bot, routine, chain.step))
+      : item.channel ? channelMessage(head, item.details ?? '', item.channel.label, preamble, this.closing(bot, routine, chain.apart ? MAX_CHAIN_STEPS : chain.step))
       : routineMessage(asked(routine, item.extra), item.fired, item.details, preamble, this.closing(bot, routine), this.boardFor(bot, routine));
     const untrusted = Boolean(item.untrusted || item.room?.panel);
     if (item.room?.panel) {
@@ -2527,7 +2527,7 @@ export class BotService {
   }
   /**
    * A routine message's closing instructions: the lesson one while the bot learns, the Notify one unless the routine's Tell
-   * me is Never, and the Handoff one when the bot has bots to hand work to and its chain has room (docs/bots.md, sections
+   * me is Never, and the Handoff one when the bot has bots to hand work to and its chain has room, which one from an outside assistant's channel never has (docs/bots.md, sections
    * 12, 14 and 16; not in a task's details, which hold 2,000 characters in all).
    */
   private closings(bot: Bot, routine: Routine, task = false, step = 0): string[] {
