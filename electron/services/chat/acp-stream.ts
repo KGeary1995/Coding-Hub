@@ -607,6 +607,7 @@ export class AcpStream implements ChatStream {
     // Everything it said of this command counts, as what it then runs is not known: a folder named only once, or another command than the one asked for.
     const said = [...this.told.get(text(call.toolCallId)) ?? [], { input, paths }, { input: record(call.rawInput), paths: this.paths(call) }]; const command = (given: Record<string, unknown>) => given.command ?? given.CommandLine;
     const beyond = ['Shell', 'Bash'].includes(toolName) && said.some((one) => beyondCommand(one.input, one.paths, this.options.cwd) || (command(one.input) !== undefined && command(one.input) !== command(input)));
-    this.emit({ type: 'permission', requestId, toolName, description: paths.length ? paths.join(', ') : title, input, canAllowEdits: false, ...(beyond ? { beyond: true as const } : {}), ...(text(call.toolCallId) ? { toolUseId: text(call.toolCallId) } : {}) });
+    const folders = [...new Set(said.flatMap((one) => FOLDER_KEYS.map((key) => text(one.input[key])).filter(Boolean).map((folder) => path.resolve(this.options.cwd, folder))))];
+    this.emit({ type: 'permission', requestId, toolName, description: paths.length ? paths.join(', ') : title, input, canAllowEdits: false, ...(beyond ? { beyond: true as const } : {}), ...(folders.some((folder) => folder !== path.resolve(this.options.cwd)) ? { folders } : {}), ...(text(call.toolCallId) ? { toolUseId: text(call.toolCallId) } : {}) });
   }
 }

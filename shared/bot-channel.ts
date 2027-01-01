@@ -70,15 +70,15 @@ function outside(word: string, folder: string): boolean {
   });
 }
 /**
- * Whether the words after `sed -n` only print lines of files in `folder`: one script, or each after an `-e` of its own, then the
- * files. A script is a line, a range or `$`, and `p`: any other could write or run something (`w`, `e`, `s///e`), and so could
- * another option (`-i`, `-f`), wherever it stands. A file is a path by its name alone, so a link is followed, as the checks do. Not with a
- * name that is standard input (`-`), which would wait, or that PowerShell reads as a variable (`@name`).
+ * The files the words after `sed -n` print lines of, or null when they may do anything else, or name one outside `folder`: one script, or
+ * each after an `-e` of its own, then the files. A script is a line, a range or `$`, and `p`: any other could write or run something
+ * (`w`, `e`, `s///e`), and so could another option (`-i`, `-f`), wherever it stands. A file is inside by its name alone here: a link is
+ * for whoever can read the disk (`allowedAlone`'s `mayPrint`). None is standard input (`-`), which would wait, or a variable of PowerShell's (`@name`).
  */
-function printsLines(words: readonly string[], folder: string): boolean {
-  if (!/[^\\/]/.test(folder)) return false; const scripts: string[] = []; let at = 0;
+function printedFiles(words: readonly string[], folder: string): string[] | null {
+  if (!/[^\\/]/.test(folder)) return null; const scripts: string[] = []; let at = 0;
   if (words[0] === '-e') for (; words[at] === '-e'; at += 2) scripts.push(words[at + 1] ?? ''); else scripts.push(words[at++] ?? '');
-  const files = words.slice(at); return scripts.every((script) => /^(?:\d+(?:,(?:\d+|\$))?|\$)p$/.test(script)) && files.length > 0 && files.every((file) => /^[^-@]/.test(file) && !outside(file, folder));
+  const files = words.slice(at); return scripts.every((script) => /^(?:\d+(?:,(?:\d+|\$))?|\$)p$/.test(script)) && files.length > 0 && files.every((file) => /^[^-@]/.test(file) && !outside(file, folder)) ? files : null;
 }
 /**
  * Whether a word of a `gh` command may name another repository than the one it runs in: `-R`, `--repo`, a pull request's or an
@@ -114,9 +114,10 @@ const RUNS_ANOTHER: readonly [RegExp, RegExp][] = [
  * may use (`routineAllowance`), printing lines (`PRINT_RULE`), or one of `BUILD_RULES`. Trace reads the command itself, so it is strict: one plain command,
  * with nothing outside quotes a shell would act on, none that opens a browser or an editor, watches for changes or is left running, and
  * one that builds names no place outside `folder`, where it runs, nor, by the options known for it, another program to run. GitHub's read the project's own repository only, and `repos`
- * (owner/name) when given: those a bot's own routine watches, never for an agent's message. What it cannot read for sure is declined.
+ * (owner/name) when given: those a bot's own routine watches, never for an agent's message. `mayPrint`: asked, on the host, whether the files `sed` names
+ * may be printed by what they really are on the disk; without it none is. What it cannot read for sure is declined.
  */
-export function allowedAlone(rules: readonly string[], tool: string, input: unknown, folder = '', repos: readonly string[] = []): boolean {
+export function allowedAlone(rules: readonly string[], tool: string, input: unknown, folder = '', repos: readonly string[] = [], mayPrint: (files: readonly string[]) => boolean = () => false): boolean {
   if (tool !== 'Bash' && tool !== 'Shell') return !tool.startsWith('Bash(') && rules.includes(tool);
   const asked = input as { command?: unknown; run_in_background?: unknown } | null; const given = asked?.command; if (typeof given !== 'string' || asked!.run_in_background) return false;
   const windows = WINDOWS.exec(given); if (windows && /[^\n\x20-\x7e]/.test(given)) return false;
@@ -124,7 +125,7 @@ export function allowedAlone(rules: readonly string[], tool: string, input: unkn
   const starts = (name: string) => name.split(' ').every((part, at) => words[at]?.plain && words[at].text === part);
   const named = rules.filter((rule) => { if (!rule.startsWith('Bash(')) return false; const [name] = allowedCommands([rule]); return starts(name) && (rule.endsWith(':*)') || words.length === name.split(' ').length); });
   if (!named.length) return false; const all = words.map((word) => word.text);
-  if (starts('sed')) return starts('sed -n') && printsLines(all.slice(2), folder);
+  if (starts('sed')) { const files = starts('sed -n') ? printedFiles(all.slice(2), folder) : null; return files !== null && mayPrint(files); }
   const build = !named.some((rule) => !BUILD_RULES.includes(rule));
   if (build && starts('git commit')) { const files = commitFiles(all.slice(2)); return files !== null && !files.some((word) => outside(word, folder)); }
   if (all.some((word) => /^--watch/.test(word) && !word.endsWith('=false'))) return false;
@@ -144,7 +145,7 @@ export function allowedAlone(rules: readonly string[], tool: string, input: unkn
  * in that copy, naming nothing outside it (`allowedAlone`). No push, fetch or merge, and nothing of GitHub's.
  */
 export const BUILD_RULES: readonly string[] = [...safeActionRules(), ...['git switch -c', 'git checkout -b', 'git add', 'git commit'].map((command) => `Bash(${command}:*)`)];
-/** Printing lines of files in the bot's own folder (`printsLines`), on every such message, as its own tools read those files anyway (a link that leads out of the folder aside). A rule of the list, so the bot is told of it, and what else uses `allowedAlone` (gh-check.ts) has none of it. */
+/** Printing lines of files in the bot's own folder (`printedFiles`), on every such message, as its own tools read those files anyway. A rule of the list, so the bot is told of it, and what else uses `allowedAlone` (gh-check.ts) has none of it. */
 export const PRINT_RULE = 'Bash(sed -n:*)';
 /** What the bot is told of it beforehand, with the commands it may run. `builds`: it may change files in its own copy. */
 export function aloneNote(rules: readonly string[], builds = false): string {

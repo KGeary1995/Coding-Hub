@@ -66,6 +66,8 @@ export type ChatEvent =
     tool?: string;
     /** Codex or an ACP agent asks for more than to run this command in the chat's folder: another folder, the network or another computer, or something Trace does not know. */
     beyond?: true;
+    /** The folders it says the command runs in (an ACP agent may say more than one), when that is not the chat's own folder alone. */
+    folders?: string[];
     /** The tool call it asks about, where the CLI says (Claude's tool_use_id, an ACP agent's toolCallId): its card shows the answer. */
     toolUseId?: string }
   /**

@@ -4155,11 +4155,13 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   brackets before its own `repo:`, and a bracket in it ended those early and gave other repositories' issues (gh 2.102.0, 2026-12-31). Nor may a filter (`-q`, `--jq`) read the environment, which can hold
   keys (`environment`).
   Every such message may also print lines of files by number with `sed` (`PRINT_RULE`, for every agent and whether or not the
-  bot may build, as its own tools read those files anyway; `printsLines`): `sed -n`, one script or each after an `-e`, then the
+  bot may build, as its own tools read those files anyway; `printedFiles`): `sed -n`, one script or each after an `-e`, then the
   files, as `sed -n -e '1,40p' -e '60,80p' src/a.ts`. A script is a line, a range or `$`, then `p`, as sed's other commands can write
-  files or run programs; no other option, and only files in the bot's folder by their path. A symbolic link in that folder is followed, also
-  to a file outside it: Trace reads the path, not the disk, as it does for the build commands' (where a check follows a link too, but
-  `git add` adds only the link itself). `$` is allowed only in single quotes, so not where Codex puts the whole line in double ones. It is a rule in
+  files or run programs; no other option, and only files in the bot's folder by their path. Trace then looks at the disk
+  (`printable`, in `PtyManager`): each must be there, be an ordinary file and really lie in that folder, so a link that leads out,
+  as one on a branch someone else wrote could, shows nothing. Names count from the folder the request says it runs in, for Codex
+  and added agents (`folders`; from each, where an added agent says more than one). Claude Code's request names none, so they count from the bot's
+  folder: after a `cd` of its own, a name could be another file than the one looked at. The build commands' paths are not looked up so. `$` is allowed only in single quotes, so not where Codex puts the whole line in double ones. It is a rule in
   the bot's list, so the message names it, and a routine's run on its own, whose `gh` check uses `allowedAlone` too, does not have it.
   The message tells the bot so beforehand, with its commands (`aloneNote`), and Claude Code is told of each one that Trace
   declined it, not the person; Codex and added agents have no place for a reason. What the agent runs at Ask without
