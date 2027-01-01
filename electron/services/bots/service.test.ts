@@ -339,12 +339,12 @@ describe('BotService', () => {
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
     const made = fromTemplate('daily-standup', templateAnswers('daily-standup', { timezone: 'Europe/London', engine: { engine: 'claude', model: '' } })).routines[0];
     const [template, own] = await Promise.all([made, routineInput({ name: 'Own', target: 'fresh' })].map(async (routine) => ((await service.execute({ action: 'bot-routine-save', botId: bot.id, routine }) as BotData).bots[0].routines.find((item) => item.name === routine.name))!));
-    const args: string[][] = []; const host = (service as unknown as { host: BotHost }).host; const prepare = host.prepare; host.prepare = async (item, make, stdin) => { const sealed = await prepare(item, make, stdin); args.push(sealed.args); return sealed; };
+    const args: string[][] = []; const host = (service as unknown as { host: BotHost }).host; host.ghCheck = { command: '/kit/gh-check', args: [] }; const prepare = host.prepare; host.prepare = async (item, make, stdin) => { const sealed = await prepare(item, make, stdin); args.push(sealed.args); return sealed; };
     await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: template.id }); await flush();
     await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: own.id }); await flush();
     // Each run keeps to the bot's own skills and apps (docs/bots.md, section 15), in the same --settings.
-    const settings = (run: string[]) => JSON.parse(run[run.indexOf('--settings') + 1]) as { permissions?: { allow: string[] }; disableClaudeAiConnectors?: boolean };
-    expect(settings(args[0]).permissions?.allow).toContain('Bash(gh pr list:*)'); expect(settings(args[1]).permissions).toBeUndefined(); expect(settings(args[1]).disableClaudeAiConnectors).toBe(true);
+    const settings = (run: string[]) => JSON.parse(run[run.indexOf('--settings') + 1]) as { permissions?: { allow: string[] }; hooks?: { PreToolUse: { hooks: { command: string }[] }[] }; disableClaudeAiConnectors?: boolean };
+    expect(settings(args[0]).permissions?.allow).toEqual(['mcp__coding-hub-memory__read_memory', 'mcp__coding-hub-memory__list_open_items']); expect(settings(args[0]).hooks?.PreToolUse[0].hooks[0].command).toBe('/kit/gh-check'); expect(settings(args[1]).hooks).toBeUndefined(); expect(settings(args[1]).permissions).toBeUndefined(); expect(settings(args[1]).disableClaudeAiConnectors).toBe(true);
     // With its switch on, a run takes no settings for its own, so one with no read-only commands has none.
     await service.execute({ action: 'bot-save', bot: botInput({ id: bot.id }), outside: true }); await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: own.id }); await flush();
     expect(args[2]).not.toContain('--settings'); expect((await service.execute({ action: 'bot-list' }) as BotData).bots[0].outside).toBe(true);

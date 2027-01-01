@@ -1,5 +1,14 @@
 ## What's new
 
+1.129.2 keeps your bots' own routines to the project's own repository on GitHub.
+
+- **A routine reads only this project's repository.** A Claude Code bot's routine that runs on its own may use a few read-only GitHub commands without asking, such as reading a pull request. It could also name another repository your computer can read, or print your computer's environment settings, which can include keys. Both are now declined, as they already were for an agent's message. Nobody is there to ask in such a run, so the bot says in its answer what it could not do. What your own Claude Code rules allow still runs. Codex and Gemini bots ask you in their chat or channel, so nothing changes for them.
+- **An added agent's command is checked by everything the agent says of it.** On an agent's message, Trace looked only at the request to approve. A folder the agent had named before, when it announced the command, was missed.
+- **A side question you go on writing while it is sent** is no longer put before itself when it could not start.
+- **Encrypting your notes on Google Drive goes on** when another computer has already removed one of the old copies. It stopped there before, and went on at the next sync. No note was at risk.
+
+A correction to 1.129.1: it said that an added agent's command is allowed only in the chat's own folder. That holds for agents that say where a command runs. Hermes does not say so, and asks only about commands it finds dangerous, so Trace cannot hold it to the folder.
+
 1.129.1 fixes four small things in side questions and in agents' messages to bots.
 
 - **A side question you asked too soon no longer comes back twice.** On the phone, and in another computer's chat, a **/btw** question that could not start goes back in the message box. Sometimes it was put there two times.

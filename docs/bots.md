@@ -872,6 +872,15 @@ Ask and Allow edits (Full access needs none); everything else is still declined.
 - Weekly dependency check: `npm outdated` and `npm audit` in exact forms only (`npm audit:*` would take `npm audit fix`).
 - Failing checks explainer: none; it runs in the chat, where it asks.
 
+**`gh` only for the project's own repository** (from 1.129.2, the owner's choice of 2027-01-01). Claude Code's rules read how a command
+begins, so `Bash(gh pr view:*)` also took `-R` another repository, which the computer's sign-in may read, and a filter that
+prints the environment. Such a run is now given no rule for `gh`: a PreToolUse hook in its `--settings`
+(`electron/services/bots/gh-check.ts`; its launcher is written to `bots/bin` at each start) allows a listed command that holds to
+the limits of an agent's message (`allowedAlone`, section 26.3) and says nothing of any other, which Claude Code then declines, as no
+one is there to ask. The same when the hook cannot start. It works while Trace is closed too. Seen with Claude Code 2.1.358 at Ask: the plain
+command ran, `-R`, `-q env`, a joined line and a merge were declined, and with a launcher that is not there all were. What the person's own
+rules allow still runs. Codex and Gemini CLI run no such list: they ask in the chat or channel.
+
 None of those `gh` commands has an option that writes (checked with `gh <command> --help`, `gh release list` on 2026-12-29: `--web` opens the browser
 and `--watch` waits); `gh api`, which can write, is never allowed. Claude Code checks each part of a command joined by
 `&&`, `;` or `|`, and refuses the whole line for one part no rule allows. A run could not know that: a standup joined `gh`
@@ -4131,7 +4140,7 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   `shared/bot-channel.ts`), so it is strict: one plain command, each word plain or quoted whole, with nothing outside quotes
   that a shell would act on and no curly quote (PowerShell takes those for quotes too), not left running in the background,
   and for Codex and added agents only in the chat's folder or one in it, with no extra access asked (`beyond`; for an added
-  agent from 1.129.1, and what its request holds that Trace does not know counts as such, as does, after 1.129.1, what it said of
+  agent from 1.129.1, and what its request holds that Trace does not know counts as such, as does, from 1.129.2, what it said of
   the same command before it asked, another command included: `beyondCommand` and `told`, `acp-stream.ts`. Hermes names no folder in any of them, though its terminal
   tool can run in another (`workdir`; read in its `acp_adapter`, 2027-01-01), and asks only about commands it finds dangerous, so Trace
   cannot hold it to the folder). `gh` reads the project's own

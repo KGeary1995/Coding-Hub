@@ -27,6 +27,7 @@ import { checkInstruction, projectRequest, LeadFileReviews, type Reference, type
 import type { FileRequest } from '../chat/file-request';
 import { Objectives, type ObjectiveHost } from './objectives';
 import { dailyArgs, freshArgs, readFresh, type FreshResult, type OwnOnly } from './fresh';
+import type { GhCheck } from './gh-check';
 import { claudeOwnSettings, codexOwnConfig } from './isolate';
 import { botInputSchema, botSkillSchema, BotStore, routineInputSchema } from './store';
 import { WebhookGate, type WebhookVerdict } from './webhook';
@@ -103,6 +104,8 @@ export interface BotHost {
   /** Finds the bot's CLI and seals a fresh run's spawn (program, arguments, environment, folder), signed in as its profile (`profileOf`). */
   objectives?: ObjectiveHost;
   prepare(bot: Bot, args: (info: EngineInfo) => string[], stdin: string, profileOverride?: string | null): Promise<SealedSpawn>;
+  /** What holds a Claude Code run on its own to the project's own repository on GitHub (gh-check.ts). */
+  ghCheck?: GhCheck | null;
   /** Runs a sealed spawn in Trace; `done` has its output. */
   run(spawn: SealedSpawn, minutes: number, idleSeconds?: number): { pid?: number; done: Promise<{ exitCode: number; output: string; stderr: string; timedOut: boolean }>; stop(): void };
   /** Milliseconds the computer slept since a time, and whether it is awake for good now, not in a brief wake (SleepWatch); none: never slept. */
@@ -2409,7 +2412,7 @@ export class BotService {
     this.queue.splice(this.queue.indexOf(item), 1);
     const engine = bot.engine.engine as 'claude' | 'codex';
     const own = this.ownOnly(bot);
-    const spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), own, this.memoryFor(bot, info), bot.engine.effort), message);
+    const spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), own, this.memoryFor(bot, info), bot.engine.effort, this.host.ghCheck), message);
     // Paused or removed while its CLI was being found: it does not start.
     let stays = false; try { stays = !this.pausedBot(this.store.bot(bot.id)); } catch { /* Gone. */ }
     if (!stays) { this.finish(item, { result: 'skipped', note: 'Skipped: the bot was paused.' }, false); return; }
@@ -2904,7 +2907,7 @@ export class BotService {
       let own: OwnOnly | undefined; try { own = this.ownOnly(bot); } catch (error) { for (const routine of routines) problems.set(routine.id, why(error)); continue; }
       for (const routine of routines) {
         // A routine that cannot be sealed says why on the Bots page, rather than being left out of the runner unseen.
-        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), own, this.memoryFor(bot, info), bot.engine.effort), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.closing(bot, routine), this.boardFor(bot, routine))); } catch (error) { problems.set(routine.id, why(error)); continue; }
+        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), own, this.memoryFor(bot, info), bot.engine.effort, this.host.ghCheck), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.closing(bot, routine), this.boardFor(bot, routine))); } catch (error) { problems.set(routine.id, why(error)); continue; }
         spawns.set(routine.id, { id: routine.id, file: spawn.file, args: spawn.args, cwd: spawn.cwd, env: spawn.env, cols: 80, rows: 24, pipe: true, stdin: spawn.stdin });
       }
     }

@@ -8,6 +8,7 @@ import { Delivery } from './services/workbench/delivery';
 import { TaskPullRequests } from './services/workbench/task-pr';
 import { gh, PullRequestWatch, readFailure, readPullRequest } from './services/workbench/pr-watch';
 import { processUsage } from './services/bots/team-health';
+import { writeGhCheck } from './services/bots/gh-check';
 import { BotService, type SealedSpawn } from './services/bots/service';
 import { BotChats, exitReason, type Bound } from './services/bots/chats';
 import { SendAsMe } from './services/bots/send-as-me';
@@ -2093,6 +2094,7 @@ else app.whenReady().then(() => {
     },
     chatStamp: (sessionId) => manager.stampOf(sessionId), atTable: (sessionId) => manager.seatedAtTable(sessionId),
     stopChat: (sessionId) => { const run = manager.running().find((item) => item.sessionId === sessionId); const owner = run ? runOwners.get(run.runId) : undefined; if (run && owner !== undefined) void manager.stop(owner, { sessionId, runId: run.runId }).catch(() => hostHealth?.record('bot-chat-stop-failed')); },
+    ghCheck: writeGhCheck(path.join(storageRoot, 'bots', 'bin'), process.execPath, path.join(__dirname, 'services', 'bots', 'gh-check.js')),
     sandbox: request => agentSandbox(request, detail => window ? confirmSandbox(window.webContents.id, detail) : Promise.resolve(false)),
     prepare: async (bot, args, stdin, profileOverride) => {
       // Found once a minute per CLI: the runner's table seals every schedule routine at once, and each find runs the CLI twice.
