@@ -704,6 +704,11 @@ describe('Chat channels', () => {
     for (const [sign, line] of Object.entries({ delta: { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'So' } } }, assistant: { type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'So' }] } }, 'tool-result': { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } } })) {
       message(); chats.length = 0; pty.data(JSON.stringify(line) + '\n'); expect(chats.map((chat) => chat.event.type), sign).toContain(sign); send('And this.'); expect(modes().at(-1), sign).toBe('default'); end(); expect(modes().at(-1), sign).toBe('bypassPermissions');
     }
+    // While a subagent of its still works in the background, though the turn itself is over.
+    const agents = (count: number) => pty.data(JSON.stringify({ type: 'system', subtype: 'background_tasks_changed', tasks: Array.from({ length: count }, (_, n) => ({ task_id: `t${n}`, task_type: 'local_agent' })) }) + '\n');
+    manager.capTurn(sessionId, 'ask', head, undefined, false, []); send(`${head}\n\nCheck it.`); agents(1); pty.data(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true }) + '\n'); expect(chats.at(-1)?.event.type).toBe('done'); send('Mine.'); expect(modes().at(-1), 'a subagent still works').toBe('default'); agents(0); end(); expect(modes().at(-1)).toBe('bypassPermissions');
+    // Its turn ends as Claude's own, and the person's message is answered in the next one: at that level still, until that reply ends.
+    message(); expect(ask('own-9')).toBe(false); send('And this.'); pty.data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok', origin: { kind: 'task-notification' } }) + '\n'); expect(modes().at(-1)).toBe('default'); expect(ask('joined-2')).toBe(true); manager.chat(1, { action: 'answer', sessionId, runId, requestId: 'joined-2', allow: false }); end(); expect(modes().at(-1)).toBe('bypassPermissions');
     // It ends while a routine waits above it, which is then held back: the next message is the person's own, at their level.
     manager.capTurn(sessionId, 'ask', head, undefined, false, []); send(`${head}\n\nCheck it.`); manager.capTurn(sessionId, 'edits', check); end(); manager.uncapTurn(sessionId); expect(ask('own-8')).toBe(false); end(); send('Mine after it.'); expect(modes().at(-1)).toBe('bypassPermissions'); end();
     manager.capTurn(sessionId, 'ask', check); send(`${check}\n\nCheck.`); manager.capTurn(sessionId, 'edits', '[Routine "Later" · webhook]'); end(); manager.uncapTurn(sessionId); expect(modes().at(-1), 'a routine’s own too').toBe('bypassPermissions');
@@ -739,7 +744,10 @@ describe('Chat channels', () => {
     const modes = () => pty.write.mock.calls.flatMap(([data]) => String(data).split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { request?: { subtype?: string; mode?: string } }).flatMap((line) => line.request?.subtype === 'set_permission_mode' ? [line.request.mode] : []);
     const end = () => pty.data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }) + '\n'); const send = (text: string) => manager.chat(1, { action: 'send', sessionId, runId, text, images: [] });
     manager.capTurn(sessionId, 'ask', head, undefined, false, []); send(`${head}\n\nCheck it.`); manager.chat(1, { action: 'permissions', sessionId, runId, level: 'edits' }); expect(modes()).not.toContain('acceptEdits');
-    end(); manager.chat(1, { action: 'permissions', sessionId, runId, level: 'full' }); expect(modes()).not.toContain('bypassPermissions'); send('Mine.'); expect(modes().at(-1)).toBe('bypassPermissions');
+    end(); manager.chat(1, { action: 'permissions', sessionId, runId, level: 'full' }); expect(modes()).not.toContain('bypassPermissions'); send('Mine.'); expect(modes().at(-1)).toBe('bypassPermissions'); end();
+    // So too with a routine waiting above it.
+    manager.chat(1, { action: 'permissions', sessionId, runId, level: 'ask' }); manager.capTurn(sessionId, 'ask', head, undefined, false, []); send(`${head}\n\nCheck it.`); manager.capTurn(sessionId, 'edits', '[Routine "Check" · webhook]');
+    manager.chat(1, { action: 'permissions', sessionId, runId, level: 'full' }); expect(modes().at(-1)).toBe('default'); end(); expect(modes().at(-1)).toBe('default'); manager.uncapTurn(sessionId); send('Mine too.'); expect(modes().at(-1)).toBe('bypassPermissions');
   });
   it('asks nobody for a channel’s message that arrives after its delivery was given up, and asks again in the next turn', async () => {
     const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const chats: ChatEnvelope[] = [];

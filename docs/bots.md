@@ -4109,7 +4109,7 @@ again for each call and at each look of a wait). So such an assistant can have a
 can have it message chats. What the bot gets is the same as from any channel (26.3): a request, never the person's words,
 at Ask; a bot the person let change files for agents does so here only while every such assistant acts in that project
 without asking them (**Doesn't ask** or **Works without me**), looked at as the message is sent and again as it is worked on
-(`botLimits`' `build`, `mayBuildFor`), so that no agent is a way past a yes the person still gives. The bot's own **Messages from channels** still has to be on. Such a bot hands nothing on, not even to one that takes
+(`botLimits`' `build`, `mayBuildFor`), so that no agent is a way past a yes the person still gives. It is looked at again when the message goes to the bot: when no assistant may control that channel any more (it closed, or the assistant was disconnected, while the message waited), the bot answers at Ask. The bot's own **Messages from channels** still has to be on. Such a bot hands nothing on, not even to one that takes
 outside text (`apart` in its chain): the next bot runs at its own routine level, and may be one that assistant may not
 reach. The owner asked for it on 2026-12-31: the agent working
 on Trace, whose project such assistants control, could not message Trace's bots at all.
@@ -4140,7 +4140,8 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   build for agents (next). Once the person
   writes in that chat while the reply runs, the rest of it asks them as usual. Claude Code can begin a turn by itself
   after it (a command it left running ended): so the chat stays at that level, asking nobody, until its next message
-  (`ended`). One sent while such a turn runs has the rest of it ask the person, and the level comes back when it ends. A
+  (`ended`). One sent while such a turn runs has the rest of it ask the person, and the level comes back when the reply to it
+  ends: Claude may answer it in a turn of its own, at the lower level still. A
   higher level the person chooses meanwhile counts from that next message too. Quitting Trace stops such a chat, even
   with chats kept running in the background: it starts again at its own level. After a crash the background runner may
   still have it at Ask, where it asks the person as usual, until it stops when idle. Until 1.129.0 it waited for the person in

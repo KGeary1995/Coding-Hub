@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BOT_KEY_OVERLAYS, BotSheet, listWords, newBotKey, PAUSED_ALL_RUN, SheetHead, tokenWords, WEBHOOK_WORDS, BotAvatar, BotEditor, cancelSheet, closedSheet, reveal, useLostBotWarning, botForm, botProblem, botSave, LearnedList, NEW_BOT, NEW_ROUTINE, RESULT_TONE, RoutineEditor, routineProblem, routineSave, runName, RunsList, SkillOfferEditor, triggerWords, learnedSkillChange, within, PAUSED_NOTE, pausedNote, TEAM_PAUSED_NOTE } from './BotsPanel';
+import { BOT_KEY_OVERLAYS, BotSheet, listWords, newBotKey, PAUSED_ALL_RUN, SheetHead, tokenWords, WEBHOOK_WORDS, BotAvatar, BotEditor, cancelSheet, closedSheet, reveal, useLostBotWarning, botForm, copyOf, botProblem, botSave, LearnedList, NEW_BOT, NEW_ROUTINE, RESULT_TONE, RoutineEditor, routineProblem, routineSave, runName, RunsList, SkillOfferEditor, triggerWords, learnedSkillChange, within, PAUSED_NOTE, pausedNote, TEAM_PAUSED_NOTE } from './BotsPanel';
 import type { BotLearningView } from '../../shared/bot-learning';
 import { besideWarning } from '../state/bot-store';
 import { BotModelField, PickList } from './BotPickers';
@@ -182,9 +182,12 @@ describe('the Bots page', () => {
     // Changing files for them: offered once messages are on, and only to a bot that works in a copy and may edit.
     const edits = { value: true, onEdits: () => {}, copy: true, level: 'edits' as const }; const second = (html: string) => html.match(/<input[^>]*>(?=Let it change files for them)/)?.[0];
     expect(second(field({ ...edits, value: false }))).toBeUndefined(); expect(second(field(edits))).toBe('<input type="checkbox"/>'); expect(second(field({ ...edits, edits: true }))).toContain('checked=""'); for (const engine of ['claude', 'codex'] as const) expect(second(field({ ...edits, engine }))).not.toContain('disabled');
-    for (const change of [{ copy: false }, { level: 'ask' as const }, { engine: 'custom' as const }]) expect(second(field({ ...edits, ...change })), JSON.stringify(change)).toContain('disabled=""'); expect(second(field({ ...edits, edits: true, copy: false })), 'it can always be turned off').not.toContain('disabled');
+    for (const change of [{ copy: false }, { copy: null }, { level: 'ask' as const }, { engine: 'custom' as const }]) expect(second(field({ ...edits, ...change })), JSON.stringify(change)).toContain('disabled=""'); expect(second(field({ ...edits, edits: true, copy: false })), 'it can always be turned off').not.toContain('disabled');
     const view = { ...NEW_BOT(), id: '55555555-5555-4555-8555-555555555555', routines: [], channels: true, channelRoutine: 'c' } as unknown as BotView; const form = botForm(view);
     expect(botSave(form)).not.toHaveProperty('channels'); expect(botSave(form)).not.toHaveProperty('channelEdits'); expect(botSave({ ...form, channelEdits: true })).toMatchObject({ channelEdits: true }); expect(botSave({ ...form, teamDirectory: '/work/app' }).bot).not.toHaveProperty('teamDirectory'); expect(botSave({ ...form, channels: false })).toMatchObject({ channels: false }); expect(botSave({ ...NEW_BOT(), factsText: '' })).not.toHaveProperty('channels'); expect(botSave({ ...NEW_BOT(), factsText: '', channels: true })).toMatchObject({ channels: true });
+    // Which folder is a copy only Trace's own look at it tells: said for the one the bot was saved with, never for another chosen since, and not for a new bot.
+    const there = { kind: 'project' as const, directory: '/work/app-copy' }; const inCopy = botForm({ ...view, folder: there, teamDirectory: '/work/app' } as BotView); expect(copyOf(inCopy)).toBe(true); expect(copyOf({ ...inCopy, folder: { kind: 'project', directory: '/work/app' } })).toBeNull(); expect(copyOf({ ...inCopy, folder: { ...there } })).toBe(true);
+    expect(copyOf(botForm({ ...view, folder: there } as BotView))).toBe(false); expect(copyOf({ ...NEW_BOT(), folder: there })).toBeNull(); expect(field({ ...edits, copy: null })).toContain('Save the bot with this folder first'); expect(botSave(inCopy).bot).not.toHaveProperty('folderWas');
     expect(runName(view, { routineId: 'c' })).toBe('Messages from channels'); expect(runName(view, { routineId: 'gone' })).toBe('A deleted routine');
   });
   it('sends a bot’s jobs from other bots only when they changed', () => {

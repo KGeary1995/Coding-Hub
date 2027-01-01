@@ -1324,8 +1324,8 @@ export class PtyManager {
       const level = levelFor(run.session.engine, request.level);
       // During a routine's turn the person's choice is what the chat goes back to; only a lower one applies at once.
       if (run.restoreLevel !== undefined) { run.restoreLevel = level; if (LEVEL_RANK[level] < LEVEL_RANK[run.chat.permissions()]) run.chat.setPermissions(level); }
-      // So too while a channel's message holds a chat that was no higher: a higher level waits for the person's next message.
-      else { const cap = this.caps.get(request.sessionId); if (cap?.sent && cap.alone && LEVEL_RANK[level] > LEVEL_RANK[cap.level]) run.restoreLevel = level; else run.chat.setPermissions(level); }
+      // So too while a channel's message holds a chat that was no higher: a higher level waits for the person's next message. Its cap may stand under one whose message waits.
+      else { let cap = this.caps.get(request.sessionId); while (cap && !cap.sent && !cap.table) cap = cap.prior; if (cap?.sent && cap.alone && LEVEL_RANK[level] > LEVEL_RANK[cap.level]) run.restoreLevel = level; else run.chat.setPermissions(level); }
     }
     else if (request.action === 'model') {
       // As permissions: a phone or linked computer changes it through the channel's settings, for which it needs that permission.

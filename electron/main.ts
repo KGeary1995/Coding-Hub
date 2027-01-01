@@ -2072,7 +2072,7 @@ else app.whenReady().then(() => {
       let answer: 'held' | void; try { answer = await askWindowFor(request, IPC_CHANNELS.botRun); } catch (error) { manager.uncapTurn(request.sessionId, true); throw error; }
       if (answer === 'held') { manager.uncapTurn(request.sessionId); return 'held'; } return 'sent';
     },
-    mayBuildFor: (sessionId, bot) => { const may = connector?.botLimits(sessionId); return !may || may(connectorBot(bot, bots?.teams.teamFolder(bot) ?? null, bots?.profileOf(bot) ?? null, accountLabels()), true); },
+    mayBuildFor: (sessionId, bot) => { const may = connector?.botLimits(sessionId) ?? null; return may && may(connectorBot(bot, bots?.teams.teamFolder(bot) ?? null, bots?.profileOf(bot) ?? null, accountLabels()), true); },
     nameAccount: accountError,
     claudeHome: (profileId, provider = 'claude') => claudeProfiles.forProvider(provider).directory(profileId),
     // Outgoing webhooks' signing secrets are kept only as the system encrypts them (docs/bots.md, section 17).

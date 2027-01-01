@@ -166,7 +166,9 @@ describe('messages from channels', () => {
       // Nor for a channel an assistant outside Trace may control that still asks the person first: as it was sent, or as it is worked on.
       const from = async (more: object) => { const n = env.delivered.length; env.send(`Again ${n}`, 'Bram', { ...env.from, ...more } as typeof env.from); await vi.waitFor(() => expect(env.delivered).toHaveLength(n + 1)); const turn = env.turns.at(-1)!; env.service.chatEvent(env.bram.chatSessionId, 'done'); await flush(); return [turn.level, turn.alone!.includes('Bash(git commit:*)'), env.delivered.at(-1)!.message.includes('The person lets you change files')]; };
       const asked: unknown[] = []; env.host.mayBuildFor = (sessionId, bot) => { asked.push([sessionId, bot.id]); return true; }; expect(await from({ apart: true }), engine).toEqual(['edits', true, true]); expect(asked).toEqual([['session-1', env.bram.id]]); expect(await from({ apart: true, asks: true }), engine).toEqual(['ask', false, false]);
-      env.host.mayBuildFor = () => false; expect(await from({ apart: true }), engine).toEqual(['ask', false, false]); env.host.mayBuildFor = undefined;
+      env.host.mayBuildFor = () => false; expect(await from({ apart: true }), engine).toEqual(['ask', false, false]);
+      // None may control it any more (the channel closed, or the assistant was disconnected, while it waited): not for what was sent while one could.
+      env.host.mayBuildFor = () => null; expect(await from({ apart: true }), engine).toEqual(['ask', false, false]); expect(await from({}), engine).toEqual(['edits', true, true]); env.host.mayBuildFor = undefined;
       expect((await save({ channelEdits: false })).channelEdits).toBeUndefined(); expect(await ask(), engine).toEqual(no);
       // Turned off with the messages themselves, and not back with them.
       await save({ channelEdits: true }); await save({ channels: false }); expect((await save({ channels: true })).channelEdits).toBeUndefined(); expect(await ask(), engine).toEqual(no);

@@ -81,8 +81,8 @@ export interface BotHost {
   hasConversation?(engine: 'claude' | 'codex', conversation: string, profile: string | null): boolean;
   /** Stops a bot's chat when it runs (its switch or account changed: it starts again on the new ones). */
   stopChat?(sessionId: string): void;
-  /** Whether a bot may change files for this channel's agent now, as far as the assistants that may control it go: Connector.botLimits. */
-  mayBuildFor?(sessionId: string, bot: Bot): boolean;
+  /** Whether a bot may change files for this channel's agent now, as far as the assistants that may control it go: Connector.botLimits. Null: none may now. */
+  mayBuildFor?(sessionId: string, bot: Bot): boolean | null;
   /**
    * Stops the reply under way in a bot's chat, if one is: Discord's stop (docs/bots.md, section 19), (`by` 'trace') a pause or a removal (section 21), or (`you`) Stop on the Bots page (section 22) or in the Team room (section 23). The chat's thread says who stopped it.
    * False: no reply was under way there (a message sent to a chat that is still starting has not opened its turn yet: section 23.8); a host that does not say is taken to have stopped it.
@@ -2360,7 +2360,8 @@ export class BotService {
     const preamble = bot.engine.engine === 'custom' ? `Your instructions as ${bot.name}:\n${this.promptFor(bot)}` : undefined; const chain = chainOfItem(item);
     // A job another bot handed it: its own head, the receiver's instruction for jobs, then the job (docs/bots.md, section 16).
     // A Team room request (section 23): its own head, with no user text in it.
-    const builds = item.channel ? this.channelBuilds(bot) && !item.channel.asks && this.host.mayBuildFor?.(item.channel.from, bot) !== false : false; const rules = item.channel ? this.channelRules(bot, builds) : [];
+    // None may control that channel now, though one could when it sent this (the channel closed, the assistant disconnected): nobody is left to say yes, so it changes nothing.
+    const builds = item.channel ? this.channelBuilds(bot) && !item.channel.asks && (this.host.mayBuildFor?.(item.channel.from, bot) ?? !item.channel.apart) : false; const rules = item.channel ? this.channelRules(bot, builds) : [];
     const head = item.room ? roomHead(item.id) : item.handoff ? handoffHead(item.handoff.fromName, item.handoff.chain, item.handoff.step) : item.channel ? channelHead(item.channel.label, item.channel.chain) : routineHead(routine.name, item.fired);
     // Offered only where reviewContext takes the request: elsewhere its words would be kept as the bot's answer.
     const reviewLead = item.room?.from && !item.room.inbox && !item.room.panel ? this.store.bots().find((one) => one.id === item.room!.from!.botId) : undefined;
