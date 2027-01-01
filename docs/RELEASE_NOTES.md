@@ -1,5 +1,13 @@
 ## What's new
 
+1.130.0 makes a cloud session in Trace easier to follow, and starts one without a silent wait.
+
+- **A cloud session you have open keeps up by itself.** While it works, Trace reads it again 15 seconds after each look, so new steps appear about every 20 seconds. Before, it looked only a few times after you wrote, and then stopped. It stops when the work is done, when you leave the session, hide the window or lock the computer, and after two looks in a row that failed. This is for Claude Code sessions and Codex tasks; a Gemini remote agent is already live in its terminal. Each look at a Claude Code session uses a little of your plan, so leave a long one's page when you do not need to watch it.
+- **It no longer pulls you down.** If you have scrolled up to read, new messages leave you where you are.
+- **Each result is under its own step.** In a long Claude Code session, a long result was shown as raw text, and the results after it moved to the wrong steps. Notices from Claude Code itself, and its word that a turn was stopped, are now short notes and not messages from you, and the task you started with stays at the top. A session that an earlier Trace already read keeps its mistakes. To have it read anew, remove it from Trace and add it again by its link.
+- **A start that needs an answer from you says so at once.** If Claude Code asked first whether you trust the folder, Trace missed the question and waited two minutes. It now ends the start right away, and names the question and the account to answer it with.
+- **Smaller fixes for bots.** On an agent's message, a curly apostrophe in quoted text no longer gets a command declined, except where Windows PowerShell may read it. A file an added agent wants to print is also looked at from the chat's own folder. Trace now also stops a Strata chat when a tool it never asked about is announced as already finished.
+
 1.129.3 lets a bot read parts of files while it answers an agent, and closes some small gaps.
 
 - **A bot can show itself lines of a file.** On an agent's message nobody is asked, so Trace declines what would need your approval. That included a plain way to read a few parts of a long file (`sed -n`), which cost bots time. It is now allowed, for printing lines only, and only for files that are really in the bot's folder. A link that leads out of it shows nothing. This is for Claude Code, Codex and added agents; a Gemini bot takes no messages.
