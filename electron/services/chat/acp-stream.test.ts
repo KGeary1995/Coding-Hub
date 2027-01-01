@@ -154,6 +154,14 @@ describe('custom agent chat over ACP (AcpStream)', () => {
     expect(ignored.events.some((event) => event.type === 'ready')).toBe(false);
     expect(ignored.events.at(-1)).toMatchObject({ type: 'notice', text: expect.stringContaining('Example did not confirm example/free-b') });
   });
+  it('takes a folder inside the chat’s as the chat’s own, resolved from that folder, and no other (Trace allows some commands there by itself)', () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'acp-folder-')); fs.mkdirSync(path.join(cwd, 'sub-of-the-chat')); const events: ChatEvent[] = [];
+    try {
+      const stream = new AcpStream(() => {}, (event) => events.push(event), { cwd, permissions: 'ask' }, { ...AGENT, name: 'Example' }); let id = 0;
+      const beyond = (more: Record<string, unknown>) => { stream.push(JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'session/request_permission', params: { sessionId: 's', toolCall: { toolCallId: `t${id}`, kind: 'execute', title: 'ls', rawInput: { command: 'ls', ...more } }, options: [] } }) + '\n'); const asked = events.at(-1)!; return asked.type === 'permission' ? asked.beyond === true : null; };
+      expect([beyond({}), beyond({ workdir: 'sub-of-the-chat' }), beyond({ cwd: path.join(cwd, 'sub-of-the-chat') }), beyond({ workdir: 'sub-of-the-chat/../..' }), beyond({ workdir: 'not-there' }), beyond({ cwd: 7 })]).toEqual([false, false, false, true, true, true]);
+    } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
+  });
   it('ends the run with the reason when the agent never answers session/set_mode, rather than holding messages for good', async () => {
     const agentWith = (agent: Partial<AcpAgent>, mode: string) => {
       const written: Record<string, unknown>[] = []; const events: ChatEvent[] = []; const turns: boolean[] = [];

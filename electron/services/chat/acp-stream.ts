@@ -161,6 +161,8 @@ export class AcpStream implements ChatStream {
   /** The agent's own id for the message it streams (ACP's `messageId`) and its text so far. */
   private said = { id: '', text: '' };
   private tools = new Map<string, { title: string; kind: string; input: Record<string, unknown>; paths: string[] }>();
+  /** What an agent said of each tool call before and while it asks for it: any of it may name another folder (approval). */
+  private told = new Map<string, { input: Record<string, unknown>; paths: string[] }[]>();
   /** `strict` agents: the tools that asked. */
   private askedFor = new Set<string>();
   /** The commands the agent lists (`available_commands_update`): agy's `compact` is run by a prompt of `/compact`. */
@@ -552,7 +554,7 @@ export class AcpStream implements ChatStream {
       const id = text(update.toolCallId); const input = record(update.rawInput); const title = text(update.title) || text(update.name) || 'Tool'; const kind = this.agent.kinds?.[title] ?? text(update.kind);
       // An agent whose tools are known by name (`kinds`) reports no locations: a file change's is its `file_path`.
       const paths = this.paths(update); if (!paths.length && this.agent.kinds && WRITES.has(kind) && text(input.file_path)) paths.push(text(input.file_path));
-      const tool = { title, kind, input, paths }; this.tools.set(id, tool); this.flush();
+      const tool = { title, kind, input, paths }; this.tools.set(id, tool); this.told.set(id, [{ input, paths }]); this.flush();
       // Hermes names a delegation's card `delegate_task: <goal>` (acp_adapter/tools.py build_tool_title): its subagents' steps go under it.
       if (/^delegate_task\b/.test(tool.title)) this.delegation = id;
       this.emit({ type: 'assistant', messageId: `${this.agent.prefix}-tool-${id}`, blocks: [{ type: 'tool', id, name: text(update.name) || tool.kind || 'tool', input: { ...input, ...(paths.length ? { paths } : {}), title: tool.title } }] });
@@ -561,7 +563,8 @@ export class AcpStream implements ChatStream {
       return;
     }
     if (kind === 'tool_call_update') {
-      const id = text(update.toolCallId); const status = text(update.status); if (status !== 'completed' && status !== 'failed') return;
+      const id = text(update.toolCallId); const status = text(update.status); if (status !== 'completed' && status !== 'failed') { this.told.set(id, [...this.told.get(id) ?? [], { input: record(update.rawInput), paths: this.paths(update) }]); return; }
+      this.told.delete(id);
       const strict = this.agent.strict; const ran = this.tools.get(id);
       if (strict && status === 'completed' && !this.failed && !strict.reads.has(ran?.title ?? '') && !this.askedFor.has(id)) { this.interrupt('trace'); this.fail(`${this.agent.name} ran ${ran?.title ?? 'a tool'} without asking, so Trace stopped this chat. Check the project’s changes, then start the channel again.`); }
       const output = record(update.rawOutput); const content = Array.isArray(update.content) ? update.content.map((item) => text(record(record(item).content).text)).filter(Boolean).join('\n') : '';
@@ -601,6 +604,9 @@ export class AcpStream implements ChatStream {
     // A chat at Ask is read-only: a file change is declined, and said. (A table's read-only seat is the table's to decline.)
     if (WRITES.has(kind) && this.level === 'ask' && !this.readOnly) { this.answer(requestId, false, false, undefined, undefined, undefined, false); this.emit({ type: 'notice', text: `${this.agent.name} asked to change ${paths.length ? paths.join(', ') : 'files'}. At Ask it only reads, so Trace said no. Choose Allow edits to let it edit.` }); return; }
     const input = known ? known.input : record(call.rawInput);
-    this.emit({ type: 'permission', requestId, toolName, description: paths.length ? paths.join(', ') : title, input, canAllowEdits: false, ...(['Shell', 'Bash'].includes(toolName) && beyondCommand(input, paths, this.options.cwd) ? { beyond: true as const } : {}), ...(text(call.toolCallId) ? { toolUseId: text(call.toolCallId) } : {}) });
+    // Everything it said of this command counts, as what it then runs is not known: a folder named only once, or another command than the one asked for.
+    const said = [...this.told.get(text(call.toolCallId)) ?? [], { input, paths }, { input: record(call.rawInput), paths: this.paths(call) }]; const command = (given: Record<string, unknown>) => given.command ?? given.CommandLine;
+    const beyond = ['Shell', 'Bash'].includes(toolName) && said.some((one) => beyondCommand(one.input, one.paths, this.options.cwd) || (command(one.input) !== undefined && command(one.input) !== command(input)));
+    this.emit({ type: 'permission', requestId, toolName, description: paths.length ? paths.join(', ') : title, input, canAllowEdits: false, ...(beyond ? { beyond: true as const } : {}), ...(text(call.toolCallId) ? { toolUseId: text(call.toolCallId) } : {}) });
   }
 }
