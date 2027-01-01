@@ -59,6 +59,8 @@ const UNREADABLE_LOCK = `The file that says which key the notes on Google Drive 
 /** The two forms notes take on Drive, each a MemoryService on the same folder: it sees only its own files. */
 interface Forms { plain: MemoryService; sealed: MemoryService }
 const hash = (note: MemoryNote) => createHash('sha256').update(JSON.stringify(note)).digest('hex');
+/** Deletes a copy on Drive. One that another computer, or a turn cut short that was still ending, deleted first is as it should be. */
+const unlinked = (file: string) => fs.promises.unlink(file).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; });
 
 /**
  * Google Drive for desktop owns authentication and cloud transport. Only curated notes sync. Everything that touches
@@ -156,7 +158,7 @@ export class DriveMirror {
       const ids = [...(await form.listing(project)).sizes.keys()]; if (!ids.length) continue;
       if (form === forms.sealed || plainTrusted) await this.bring(form, project);
       for (let i = 0; i < ids.length; i += AT_ONCE) await Promise.all(ids.slice(i, i + AT_ONCE).map(async (id) => {
-        try { const [local, remote] = await Promise.all([this.local.file(project, id), form.file(project, id)]); if (!remote) return; if (local?.holds && local.holds === remote.holds) await fs.promises.unlink(remote.file); else left++; } catch { left++; }
+        try { const [local, remote] = await Promise.all([this.local.file(project, id), form.file(project, id)]); if (!remote) return; if (local?.holds && local.holds === remote.holds) await unlinked(remote.file); else left++; } catch { left++; }
       }));
     }
     return left;
@@ -178,7 +180,7 @@ export class DriveMirror {
       const [local, old] = await Promise.all([this.local.file(project, id), from.file(project, id)]); if (!old) return;
       if (!old.holds || local?.holds !== old.holds) { differ.add(id); return; }
       if (!await to.file(project, id)) await to.put(project, id, old.holds, old.archived);
-      if ((await to.file(project, id))?.holds === old.holds) await fs.promises.unlink(old.file).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; /* Another computer, or a turn cut short that was still ending, deleted it first: it is as it should be. */ }); else differ.add(id);
+      if ((await to.file(project, id))?.holds === old.holds) await unlinked(old.file); else differ.add(id);
     }));
     return { differ, strange };
   }

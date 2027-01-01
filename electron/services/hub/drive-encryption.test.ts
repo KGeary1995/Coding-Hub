@@ -127,6 +127,13 @@ describe('encrypted notes on Google Drive', () => {
     // Without the key it cannot tell whether a copy is the same: all stay.
     const laptop = computer('laptop'); expect(await laptop.drive.keep('clinic', true, 'Laptop')).toEqual({ left: 2 }); expect(files().filter((name) => name.endsWith('.sealed'))).toHaveLength(2);
   });
+  for (const form of ['plain', 'encrypted'] as const) it(`counts no ${form} copy of a kept project as left that another computer deleted first, and one it could not delete as left`, async () => {
+    for (const [code, left] of [['ENOENT', 0], ['EPERM', 1], ['EIO', 1]] as const) {
+      const { computer, files, folder } = setup(); const mac = computer('mac'); for (const title of ['One', 'Two', 'Three']) mac.notes.write('clinic', title, 'Body', 'claude'); if (form === 'encrypted') await mac.on(); await mac.drive.syncLater('clinic'); const copies = files(); expect(copies).toHaveLength(3);
+      const unlink = fs.promises.unlink; let tried = 0; vi.spyOn(fs.promises, 'unlink').mockImplementation(async (file) => { if (String(file).startsWith(folder) && String(file).endsWith(copies[1])) { tried++; if (code !== 'ENOENT') throw Object.assign(new Error('Not deleted'), { code }); await unlink(file); } return unlink(file); });
+      expect(await mac.drive.keep('clinic', true, 'Mac'), code).toEqual({ left }); vi.restoreAllMocks(); expect(tried, code).toBe(1); expect(files(), code).toEqual(left ? [copies[1]] : []); expect(mac.notes.list('clinic')).toHaveLength(3);
+    }
+  });
   it('shows and settles a conflict between encrypted versions, and one with a plain version that was there before', async () => {
     const { computer, plain, files, everything } = setup(); const mac = computer('mac'); const pc = computer('pc'); const note = mac.notes.write('clinic', 'Same id', 'Mac version', 'claude'); await mac.on(); await mac.drive.syncLater('clinic');
     pc.notes.import({ ...note, content: 'Longer PC version' }); await pc.drive.syncLater('clinic').catch(() => {}); await pc.drive.adopt(mac.keys.currentKey()!); await expect(pc.drive.syncLater('clinic')).rejects.toThrow('conflicting');
