@@ -81,9 +81,11 @@ const elsewhere = (word: string) => /^(?:--repo|-[A-Za-z]*R)/.test(word) || /:\/
  * gave other repositories' issues), and an older one may put none. So only plain words: nothing else, and no OR. The program of `-q` and `-t` is no search.
  */
 const searches = (words: readonly string[]) => words.some((word, at) => !(!word.startsWith('-') && /^(?:-q|--jq|-t|--template)$/.test(words[at - 1])) && (!/^[\p{L}\p{N}\s.:,#@+<>=*!?&/_'-]*$/u.test(word) || /\bor\b/i.test(word)));
+/** Whether a `gh` filter may read the computer's environment, which can hold keys: `env` and `$ENV` of its jq (the only ones it has: gh 2.102.0). Strict: with a filter, no word holds `env`. */
+const environment = (words: readonly string[]) => words.some((word) => /^(?:--jq|-[A-Za-z]*q)/.test(word)) && words.some((word) => /env/i.test(word));
 /** Options of Go, npm, Cargo and .NET that can name another program for a check to run; what the check itself runs Trace cannot hold back. */
 const RUNS_ANOTHER: readonly [RegExp, RegExp][] = [
-  [/^go$/, /^--?(?:exec|toolexec|vettool|(?:ld|gc|asm|gccgo)flags)(?:=|$)/], [/^(?:npm|pnpm|yarn)$/, /^--script-s/], [/^cargo$/, /^--config(?:=|$)/], [/^dotnet$/, /^[-/]{1,2}(?:p|property)(?::|=|$)/i],
+  [/^go$/, /^--?(?:exec|toolexec|vettool|(?:ld|gc|asm|gccgo)flags)(?:=|$)/], [/^(?:npm|pnpm|yarn)$/, /^-+scr/] /* npm takes any number of dashes, and a name cut short */, [/^cargo$/, /^--config(?:=|$)/], [/^dotnet$/, /^[-/]{1,2}(?:p|property)(?::|=|$)/i],
 ];
 /**
  * Whether a request to approve, made while nobody is asked, is one of the read-only commands or tools the bot's own routines
@@ -104,7 +106,7 @@ export function allowedAlone(rules: readonly string[], tool: string, input: unkn
   if (all.some((word) => /^--watch/.test(word) && !word.endsWith('=false'))) return false;
   // Of GitHub's commands, `-w` opens a browser too; for `gh run list` it names a workflow.
   if (starts('gh') && all.some((word) => /^--web/.test(word) || (/^-[A-Za-z]*w/.test(word) && !starts('gh run list')))) return false;
-  if (starts('gh') && (all.some(elsewhere) || ((starts('gh issue list') || starts('gh pr list')) && searches(all)))) return false;
+  if (starts('gh') && (all.some(elsewhere) || environment(all) || ((starts('gh issue list') || starts('gh pr list')) && searches(all)))) return false;
   if (!build) return true;
   if (RUNS_ANOTHER.some(([name, option]) => name.test(all[0]) && all.some((word) => option.test(word)))) return false;
   // A check's own `-w` watches, and `--ui` stays open; npm's, before `--`, names a workspace.

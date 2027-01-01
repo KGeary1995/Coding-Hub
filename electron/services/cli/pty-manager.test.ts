@@ -740,6 +740,17 @@ describe('Chat channels', () => {
     managers.push(manager); await manager.start(1, chatRequest('chat-folder')); expect(manager.runsElsewhere('chat-folder', process.cwd())).toBe(false); expect(manager.runsElsewhere('chat-folder', path.join(process.cwd(), 'src'))).toBe(true); expect(manager.runsElsewhere('not-running', '/elsewhere')).toBe(false);
     if (canSymlink) { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-elsewhere-')); try { fs.symlinkSync(process.cwd(), path.join(root, 'link')); expect(manager.runsElsewhere('chat-folder', path.join(root, 'link'))).toBe(false); } finally { fs.rmSync(root, { recursive: true, force: true }); } }
   });
+  it('holds the second of two messages from channels as the first, each with nobody asked, until the person writes', async () => {
+    const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const chats: ChatEnvelope[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('claude'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), spawnChat: () => pty as unknown as IPty });
+    managers.push(manager); const base = chatRequest('chat-alone-two'); const { sessionId, runId } = await manager.start(1, { ...base, config: { ...base.config, permissions: 'full' as const } });
+    const modes = () => pty.write.mock.calls.flatMap(([data]) => String(data).split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { request?: { subtype?: string; mode?: string } }).flatMap((line) => line.request?.subtype === 'set_permission_mode' ? [line.request.mode] : []);
+    const end = () => pty.data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }) + '\n'); const send = (text: string) => manager.chat(1, { action: 'send', sessionId, runId, text, images: [] }); let asked = 0;
+    const message = (head: string) => { manager.capTurn(sessionId, 'ask', head, undefined, false, []); send(`${head}\n\nCheck it.`); expect(modes().at(-1), head).toBe('default'); const id = `two-${++asked}`; pty.data(JSON.stringify({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: 'Write', input: { file_path: 'a.txt' } } }) + '\n'); expect(chats.some((chat) => chat.event.type === 'permission'), head).toBe(false); };
+    message('[Message from CH1 (Fix) · 0011aabb]'); end(); message('[Message from CH2 (Docs) · 2233ccdd]'); end();
+    // The next one during a turn Claude began itself.
+    pty.data(JSON.stringify({ type: 'stream_event', event: { type: 'message_start', message: { id: 'm0' } } }) + '\n'); message('[Message from CH3 (Tests) · 4455eeff]'); end(); expect(modes().at(-1)).toBe('default'); send('Mine.'); expect(modes().at(-1)).toBe('bypassPermissions');
+  });
   it('gives a Codex chat its own level back with the person’s next message after a channel’s', async () => {
     const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const thread = '01a24cce-b49a-7a41-8dd7-67d166eb3e4f';
     const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('codex'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: () => {}, spawnChat: () => pty as unknown as IPty });
