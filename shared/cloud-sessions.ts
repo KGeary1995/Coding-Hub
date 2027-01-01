@@ -32,21 +32,24 @@ const started = (item: CloudItem): { id?: string } | null => item.kind !== 'tool
 const MAY_GO_ON = 3_600_000;
 /**
  * How long ago the last word came of a Claude Code session whose turn ended while something it started may still run in the
- * background: once that is done, Claude goes on by itself. What was started since the person's last message counts. One with an
- * ID is done once a notice names it. Of those without, each notice that names none known, or else each turn that came by itself
- * and not with a known one's notice, counts as one done. After an hour without a word none is waited for. Null: it waits for nothing.
+ * background: once that is done, Claude goes on by itself. Some sessions list a notice of it, others only the turn that comes
+ * then (both seen 2027-01-01), so all of it is walked with a list of what still runs: a notice ends the one it names, and a turn
+ * that came by itself with no notice the oldest from before it. Only what was started since the person's last message is waited
+ * for, and after an hour without a word none is. Null: it waits for nothing.
  */
 export function mayGoOn(session: Pick<CloudSession, 'engine' | 'state' | 'items'>, now = Date.now()): number | null {
   if (session.engine !== 'claude' || session.state !== 'done') return null;
-  const since = session.items.slice(session.items.map((item) => item.kind).lastIndexOf('user') + 1); const last = Date.parse(session.items.map((item) => item.at).filter(Boolean).at(-1) ?? '');
-  const known = new Set(session.items.map((item) => started(item)?.id).filter(Boolean)); const heard = new Set<string>(); let loose = 0; let bare = 0; let turns = 0; let first = true; let brought = false;
-  for (const item of since) {
-    if (item.kind === 'note' && item.told) { if (item.task && known.has(item.task)) { heard.add(item.task); brought = true; } else { loose++; if (!item.task) bare++; } }
-    if (item.last) { if (!first && !brought) turns++; first = false; brought = false; }
-  }
-  const begun = since.map(started).filter((one) => one !== null); const unnamed = begun.filter((one) => !one.id).length; const named = begun.filter((one) => one.id && !heard.has(one.id)).length;
-  // A notice without an ID (a file of 1.130.0 has such) may be of one that has: it counts for those once the others are done.
-  if (named <= Math.max(0, bare - unnamed) && unnamed <= Math.max(turns, loose)) return null;
+  const last = Date.parse(session.items.map((item) => item.at).filter(Boolean).at(-1) ?? ''); const asked = session.items.map((item) => item.kind).lastIndexOf('user');
+  // `brought`: the turn has a message or a notice; of the first one read, what brought it may not have been read.
+  const runs: { id?: string; at: number }[] = []; let turn = 0; let brought = true; const done = (at: number) => { if (at >= 0) runs.splice(at, 1); };
+  session.items.forEach((item, at) => {
+    const begun = started(item); if (begun) runs.push({ ...begun, at });
+    if (item.kind === 'user') brought = true;
+    // One that names another than these, as one started before what was read, can only be of one without an ID.
+    if (item.kind === 'note' && item.told) { brought = true; const named = item.task ? runs.findIndex((one) => one.id === item.task) : 0; done(named < 0 ? runs.findIndex((one) => !one.id) : named); }
+    if (item.last) { if (!brought) done(runs.findIndex((one) => one.at < turn)); turn = at + 1; brought = false; }
+  });
+  if (!runs.some((one) => one.at > asked)) return null;
   const ago = Math.max(0, now - last); return ago < MAY_GO_ON ? ago : null;
 }
 /** `unknown`: it has not been read yet. */
