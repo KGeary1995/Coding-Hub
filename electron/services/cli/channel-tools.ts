@@ -31,8 +31,8 @@ export interface ChannelToolsHost {
   replies(sessionId: string, count: number): string[];
   /** What this channel's agent may reach (`act`: write to), when that is less than all: Connector.limits. */
   limits?(sessionId: string): ((target: string, act: boolean) => boolean) | null;
-  /** Which bots it may reach, when `limits` holds for it: Connector.botLimits. */
-  botLimits?(sessionId: string): ((bot: Bot) => boolean) | null;
+  /** Which bots it may reach, when `limits` holds for it, and with `build` which may change files for it: Connector.botLimits. */
+  botLimits?(sessionId: string): ((bot: Bot, build?: boolean) => boolean) | null;
   /** Types `text` into a running channel as a message, as a phone would; 'held' while the person is typing there (drafts.ts), and `dropped` is called if it never goes in. */
   send(sessionId: string, text: string, dropped?: (reason: string) => void): Promise<'sent' | 'held' | void>;
   /** Why a message just held for a channel waits (drafts.ts reason); typing when not told. */
@@ -144,7 +144,7 @@ export class ChannelTools {
       // Only a channel's own agent: a bot's chat or a Round Table's seat is none, and hands work on its own way.
       const own = channels.find((item) => item.sessionId === self); if (!own || !self || this.bots.botChat(self)) throw new HubError('BOT_TOOLS_CHANNEL', 'Only an agent in one of Trace’s channels can use the bot tools.');
       // Asked anew for each bot and at each look: what an assistant may control can change while a wait goes on.
-      const reaches = (bot: Bot) => !this.host.limits?.(self) || this.host.botLimits?.(self)?.(bot) === true;
+      const reaches = (bot: Bot, build = false) => !this.host.limits?.(self) || this.host.botLimits?.(self)?.(bot, build) === true;
       return runBotTool(this.bots, { runId, sessionId: self, channel: own.channel, name: own.name, apart: Boolean(this.host.limits?.(self)) }, action as BotAction, body, () => this.live(gone), reaches);
     }
     const target = (channel: number) => {

@@ -417,6 +417,12 @@ describe('the bots an agent an assistant may control reaches', () => {
     // A folder that holds sign-ins stays out, whatever it is a copy of; one Trace made is in Trace's own folder.
     near.world.refused = [at('copy')]; expect(may(team('app'))).toBe(false); near.world.trees = { [at('copy')]: at('app') }; expect(may(team('app'))).toBe(true);
   });
+  it('change files for its agent only while every assistant that may control it acts there without asking the person', async () => {
+    const { near, far, grant, share } = await connectorBots(); const may = (one = bot('app')) => near.connector.botLimits('one')!(one, true); const alone = (on: boolean, id = grant) => near.ask({ action: 'connector-alone', id, on });
+    for (const engine of ['claude', 'codex']) expect([near.connector.botLimits('one')!(bot('app', { engine })), may(bot('app', { engine }))], engine).toEqual([true, false]);
+    near.ask({ action: 'connector-unasked', id: grant, directory: at('app'), on: true }); expect(may()).toBe(true); expect(may(bot('copy', { project: at('app') })), 'in a copy of that project').toBe(true); expect(may(bot('other'))).toBe(false); near.ask({ action: 'connector-unasked', id: grant, directory: at('app'), on: false }); expect(may()).toBe(false); alone(true); expect(may()).toBe(true);
+    const code = near.ask({ action: 'connector-sign-in', open: true }).signIn!.code; const other = (await far.code(code, 'chatgpt.com', 'ChatGPT') as { value: { grant: string } }).value.grant; share(at('app'), 'control', other); expect(may(), 'the second still asks').toBe(false); alone(true, other); expect(may()).toBe(true);
+  });
   it('are only those on an account it is given, and none while Trace cannot tell the account', async () => {
     const { near, grant } = await connectorBots(); near.ask({ action: 'connector-accounts', id: grant, accounts: ['work'] }); const may = near.connector.botLimits('one')!; expect([may(bot('app')), may(bot('app', { account: 'home' })), may(bot('app', { account: null }))]).toEqual([true, false, false]);
   });

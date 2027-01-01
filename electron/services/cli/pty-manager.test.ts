@@ -16,6 +16,7 @@ import { SEED } from '../chat/chat-tape';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { BUILD_RULES } from '../../../shared/bot-channel';
 import type { DiscoveredEngine } from './discovery';
 import { AUTH_TIMED_OUT } from './auth-status';
 import { canSymlink } from '../hub/symlink.fixture';
@@ -693,8 +694,33 @@ describe('Chat channels', () => {
     message(); expect(ask('own-5')).toBe(false); send('And this.'); expect(modes().at(-1)).toBe('default'); expect(ask('joined')).toBe(true); manager.chat(1, { action: 'answer', sessionId, runId, requestId: 'joined', allow: false }); end(); expect(modes().at(-1)).toBe('bypassPermissions');
     // Claude says itself that such a turn was its own: over, the next message is at the person's level at once.
     message(); expect(ask('own-7')).toBe(false); pty.data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok', origin: { kind: 'task-notification' } }) + '\n'); expect(chats.at(-1)?.event.type).toBe('settled'); expect(modes().at(-1)).toBe('default'); send('Right away.'); expect(modes().at(-1)).toBe('bypassPermissions'); end();
+    // Whatever it says first tells that such a turn is under way.
+    for (const [sign, line] of Object.entries({ delta: { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'So' } } }, assistant: { type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'So' }] } }, 'tool-result': { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } } })) {
+      message(); chats.length = 0; pty.data(JSON.stringify(line) + '\n'); expect(chats.map((chat) => chat.event.type), sign).toContain(sign); send('And this.'); expect(modes().at(-1), sign).toBe('default'); end(); expect(modes().at(-1), sign).toBe('bypassPermissions');
+    }
     // Two routines waiting above it: what it is asked meanwhile is declined still, and one going ends it.
     message(); manager.capTurn(sessionId, 'edits', check); manager.capTurn(sessionId, 'edits', '[Routine "Later" · webhook]'); expect(ask('own-6')).toBe(false); end(); send('Mine again.'); expect(modes().at(-1)).toBe('acceptEdits'); expect(ask('mine-2')).toBe(true);
+  });
+  it('a bot that may build for agents runs the checks and commits in its own folder, and nothing beyond it (Claude Code and Codex)', async () => {
+    for (const engine of ['claude', 'codex'] as const) {
+      const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const chats: ChatEnvelope[] = [];
+      const manager = new PtyManager(() => {}, { discover: async (name) => { const found = engines(name as 'claude' | 'codex'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), spawnChat: () => pty as unknown as IPty });
+      managers.push(manager); const base = chatRequest(`chat-build-${engine}`); const { sessionId, runId, cwd } = await manager.start(1, engine === 'claude' ? { ...base, config: { ...base.config, permissions: 'edits' as const } } : { ...base, config: { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null, permissions: 'edits' as const } });
+      if (engine === 'codex') { pty.data(JSON.stringify({ id: 1, result: {} }) + '\n'); pty.data(JSON.stringify({ id: 2, result: { thread: { id: '01a24cce-b49a-7a41-8dd7-67d166eb3e4f' }, model: 'm' } }) + '\n'); }
+      const lines = () => pty.write.mock.calls.flatMap(([data]) => String(data).split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { id?: number | string; result?: { decision?: string }; response?: { request_id?: string; response?: { behavior?: string } } }); let asked = 0;
+      const ask = (command: string | null) => { const id = `b${++asked}`; pty.data(JSON.stringify(engine === 'claude'
+        ? { type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: command === null ? 'Write' : 'Bash', input: command === null ? { file_path: '/elsewhere/a.txt', content: 'x' } : { command } } }
+        : command === null ? { id, method: 'item/fileChange/requestApproval', params: { grantRoot: '/elsewhere' } } : { id, method: 'item/commandExecution/requestApproval', params: { command: `/bin/zsh -lc '${command}'`, cwd } }) + '\n');
+        const line = lines().find((item) => engine === 'claude' ? item.response?.request_id === id : item.id === id && item.result); return engine === 'claude' ? line?.response?.response?.behavior : { accept: 'allow', decline: 'deny' }[line?.result?.decision ?? '']; };
+      const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn(sessionId, 'edits', head, undefined, false, BUILD_RULES); manager.chat(1, { action: 'send', sessionId, runId, text: `${head}\n\nFix it.`, images: [] });
+      for (const command of [`git add ${cwd}/a.ts`, 'git commit -m x', 'npm test']) expect(ask(command), `${engine}: ${command}`).toBe('allow');
+      for (const command of ['git add ../main/a.ts', 'git push', 'git commit -m x --no-verify', null]) expect(ask(command), `${engine}: ${command}`).toBe('deny');
+      expect(chats.some((chat) => chat.event.type === 'permission')).toBe(false);
+    }
+  });
+  it('tells a channel that runs in another folder than the one meant, links followed', async () => {
+    const manager = new PtyManager(() => {}, { discover: async () => engines('claude'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawnChat: () => Object.assign(new FakePty(), { onStderr: () => {} }) as unknown as IPty });
+    managers.push(manager); await manager.start(1, chatRequest('chat-folder')); expect(manager.runsElsewhere('chat-folder', process.cwd())).toBe(false); expect(manager.runsElsewhere('chat-folder', path.join(process.cwd(), 'src'))).toBe(true); expect(manager.runsElsewhere('not-running', '/elsewhere')).toBe(false);
   });
   it('a higher level chosen while a channel’s message holds a chat at Ask waits for the person’s next message', async () => {
     const pty = Object.assign(new FakePty(), { onStderr: () => {} });
@@ -1580,6 +1606,10 @@ describe('custom agent runs (docs/custom-agents.md)', () => {
     expect(chats.map((envelope) => envelope.event)).toContainEqual({ type: 'ready', conversationId: 'S1', model: null });
     const host = (manager as unknown as { tableHost(): { run(runId: string): { engine: string; agentName?: string; permissions?: string } | null } }).tableHost();
     expect(host.run(session.runId)).toMatchObject({ engine: 'custom', agentName: 'Fake ACP', permissions: 'full' });
+    // A channel's message: nobody is asked, as with Claude Code and Codex.
+    const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn('acp1', 'ask', head, undefined, false, ['Bash(gh pr view:*)']); manager.chat(1, { action: 'send', sessionId: 'acp1', runId: session.runId, text: `${head}\n\nCheck it.`, images: [] }); answer('session/set_mode', {});
+    const ask = (id: number, command: string) => { processes[0].data(JSON.stringify({ jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 'S1', toolCall: { toolCallId: `t${id}`, kind: 'execute', title: command, rawInput: { command } }, options: [{ optionId: 'yes', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }] } }) + '\n'); return (written().find((line) => line.id === id && !line.method) as { result?: { outcome?: { optionId?: string } } } | undefined)?.result?.outcome?.optionId; };
+    expect([ask(901, 'gh pr view 12'), ask(902, 'git push')]).toEqual(['yes', 'no']); expect(chats.some((chat) => chat.event.type === 'permission')).toBe(false); answer('session/prompt', { stopReason: 'end_turn' }); manager.chat(1, { action: 'send', sessionId: 'acp1', runId: session.runId, text: 'mine', images: [] }); answer('session/set_mode', {}); answer('session/prompt', { stopReason: 'end_turn' }); processes[0].write.mockClear();
     // It answers one message at a time: a second while it replies (from Tasks, say) is refused, and goes once it is done.
     const send = (text: string) => manager.chat(1, { action: 'send', sessionId: 'acp1', runId: session.runId, text, images: [] });
     send('first'); expect(() => send('second')).toThrow(expect.objectContaining({ code: 'CHAT_BUSY', message: 'Fake ACP answers one message at a time. Send this once its reply has finished.' }));
@@ -1727,8 +1757,10 @@ describe('chats kept in the background runner', () => {
       expect(first.manager.heldCount).toBe(1); first.manager.capTurn('alone-kept', 'ask', head, undefined, false, []); expect(first.manager.heldCount, 'not sent yet').toBe(1);
       await send(`${head}\n\nhello`); expect(first.manager.heldCount).toBe(0); expect(first.manager.updateImpact(true, true)[0].update).toBe('Stops and resumes conversation'); expect(first.manager.blocksUpdate(true, true)).toBe(false);
       // Joined by the person mid-turn, it is at the lower level still.
-      first.manager.capTurn('alone-kept', 'ask', head, undefined, false, []); first.manager.chat(1, { action: 'send', sessionId: 'alone-kept', runId: session.runId, text: `${head}\nslow-fixture-reply`, images: [] }); first.manager.chat(1, { action: 'send', sessionId: 'alone-kept', runId: session.runId, text: 'mine too', images: [] }); expect(first.manager.heldCount).toBe(0); await until(() => !first.manager.midTurn('alone-kept')); await new Promise((resolve) => setTimeout(resolve, 200));
+      first.manager.capTurn('alone-kept', 'ask', head, undefined, false, []); first.manager.chat(1, { action: 'send', sessionId: 'alone-kept', runId: session.runId, text: `${head}\nslow-fixture-reply`, images: [] }); first.manager.chat(1, { action: 'send', sessionId: 'alone-kept', runId: session.runId, text: 'mine too', images: [] }); expect(first.manager.heldCount).toBe(0); const replied = () => JSON.stringify(first.said('assistant')).includes('mine too'); await until(() => replied() && !first.manager.midTurn('alone-kept'));
       await send('mine'); expect(first.manager.heldCount).toBe(1);
+      // A routine waiting above an ended one changes nothing of it.
+      first.manager.capTurn('alone-kept', 'ask', head, undefined, false, []); await send(`${head}\n\nhello`); first.manager.capTurn('alone-kept', 'edits', '[Routine "Check" · webhook]'); expect(first.manager.heldCount).toBe(0); first.manager.uncapTurn('alone-kept'); await send('mine'); expect(first.manager.heldCount).toBe(1);
       first.manager.capTurn('alone-kept', 'ask', head, undefined, false, []); await send(`${head}\n\nhello again`); await first.manager.dispose(false); await until(() => holder.exited);
     } finally { holder.child?.kill(); }
   });

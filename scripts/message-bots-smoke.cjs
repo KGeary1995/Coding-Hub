@@ -36,6 +36,10 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
     const save = async (name, engine, folder, change = {}) => (await ok({ action: 'bot-save', bot: { ...chatBot(name, engine), title: 'Builder', folder, permissions: 'edits', routineLevel: 'edits', ...change } })).bots.find((item) => item.name === name);
     const here = { kind: 'project', directory: project }; const bram = await save('Bram', 'claude', here); const tess = await save('Tess', 'codex', here); await save('Elsewhere', 'claude', { kind: 'own' });
     await openProject(page); await page.waitForSelector('.session-tile');
+    // Two more whose chats an earlier Trace left open as channels: put in the saved workspace, as Trace makes none any more.
+    const tiles = []; for (const engine of ['claude', 'codex']) { const bot = await save(`Tile ${engine}`, engine, here); tiles.push([engine, bot, { ...chatBot(bot.name, engine), id: bot.id, title: 'Builder', permissions: 'edits', routineLevel: 'edits' }]); await ok({ action: 'bot-save', bot: { ...tiles.at(-1)[2], folder: here }, channels: true }); }
+    const added = await page.evaluate(async (bots) => { const given = (await window.codingHub.loadWorkspace()).value.workspace; const sessions = bots.map(([engine, bot]) => { const like = given.sessions.find((item) => item.config.engine === engine); const { resumeId: _resume, ...config } = like.config; return { ...like, id: bot.chatSessionId, title: bot.name, config: { ...config, permissions: 'edits' } }; }); const low = Math.max(...given.tiles.map((tile) => tile.y + tile.h)); return window.codingHub.saveWorkspace({ ...given, sessions: [...given.sessions, ...sessions], tiles: [...given.tiles, ...sessions.map((session, at) => ({ ...given.tiles[0], sessionId: session.id, x: 0, y: low + at * given.tiles[0].h }))] }); }, tiles); assert.equal(added.ok, true, JSON.stringify(added));
+    await page.reload(); await page.waitForSelector('.session-tile');
 
     /** A channel's own tools address, from the private file its CLI was started with. */
     const tools = path.join(storage, 'channel-tools'); const known = new Set();
@@ -50,7 +54,7 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
       return async (action, body = {}) => { const answer = await fetch(`${url}/${action}`, { method: 'POST', body: JSON.stringify(body) }); const value = await answer.json(); return answer.ok ? value : { refused: value.error?.message ?? value.message ?? JSON.stringify(value) }; };
     };
     const claude = await agent('Claude Code', 'Say hello');
-    assert.deepEqual((await claude('bot-list')).bots.map((item) => [item.name, item.agent, item.takesMessages]), [['Bram', 'Claude Code', false], ['Tess', 'Codex', false]]); assert.match((await claude('bot-message', { bot: 'Bram', text: 'Check it' })).refused, /has not let agents message it/);
+    assert.deepEqual((await claude('bot-list')).bots.map((item) => [item.name, item.agent, item.takesMessages]), [['Bram', 'Claude Code', false], ['Tess', 'Codex', false], ['Tile claude', 'Claude Code', true], ['Tile codex', 'Codex', true]]); assert.match((await claude('bot-message', { bot: 'Bram', text: 'Check it' })).refused, /has not let agents message it/);
 
     // Turned on in the bot's settings.
     await openView(page, 'Bots'); await page.locator('.bot-rail-team').filter({ hasNotText: 'Not in a project' }).first().click(); await page.locator(`.bot-roster [data-member="${bram.id}"]`).click(); await page.locator('[data-bot-details]').click(); await page.getByRole('tab', { name: 'About', exact: true }).click(); await page.getByRole('button', { name: 'All settings', exact: true }).click(); const settings = page.getByRole('dialog', { name: 'Settings · Bram', exact: true });
@@ -73,7 +77,8 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
     await ok({ action: 'bot-save', bot: { ...keep, folder: here }, channelEdits: false }); assert.equal(await builds(), undefined);
 
     // "Tell Bram yes": nothing is sent until the person presses Send as me.
-    const asks = page.locator('.assistant-ask'); const answer = async (name) => { const button = asks.getByRole('button', { name, exact: true }); await button.scrollIntoViewIfNeeded(); await sleep(300); await button.click(); await asks.waitFor({ state: 'detached' }); };
+    const asks = page.locator('.assistant-ask'); // The card takes no click just after it moved (another notice came or went): pressed again then, as a person would.
+    const answer = async (name) => { const button = asks.getByRole('button', { name, exact: true }); await until(async () => { await button.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {}); await sleep(300); await button.click({ timeout: 2000 }).catch(() => {}); return await asks.waitFor({ state: 'detached', timeout: 1500 }).then(() => true, () => false); }, `${name} is taken`); };
     const mine = async (text) => (await received('recv')).filter((entry) => entry.text.includes(text)).map((entry) => entry.text);
     assert.equal((await claude('bot-message', { bot: 'Bram', text: 'Yes, go ahead with the plan.', as_person: true })).asked, true); await asks.waitFor(); assert.match(await asks.textContent(), /wants to send this to “Bram” as you.*Yes, go ahead with the plan\./s); await shot('2-ask');
     assert.equal((await claude('bot-wait', { bot: 'Bram' })).outcome, 'waiting'); assert.match((await claude('bot-message', { bot: 'Bram', text: 'And more', as_person: true })).refused, /has not answered your last one/);
@@ -116,6 +121,15 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
     const turn = (await received('recv')).filter((entry) => entry.text.includes('Test the parser')).at(-1); assert.deepEqual([turn.approval, turn.sandbox], ['untrusted', 'readOnly'], 'Codex works read-only and asks, though Tess may edit');
     assert.equal((await received('recv')).filter((entry) => entry.engine === 'codex' && /^\[Message from CH\d+|\n\[Message from CH\d+/.test(entry.text)).length, 1);
 
+    // A bot's chat an earlier Trace left open as a channel: nobody is asked there either, and while it runs in the folder the bot had, it is sent nothing meant for the new one. Claude Code and Codex.
+    for (const [engine, bot, settingsOf] of tiles) {
+      const words = `Look at the ${engine} tile, approve commit`; const sent = await claude('bot-message', { bot: bot.name, text: words }); assert.equal(sent.sent, true, JSON.stringify(sent)); const end = await claude('bot-wait', { bot: bot.name, timeoutSeconds: 60 }); assert.match(JSON.stringify(end), engine === 'claude' ? /I did not write it\./ : /Decision: decline/, `Nobody is asked in ${bot.name}: ${JSON.stringify(end)}`);
+      assert.equal((await ok({ action: 'bot-chat-list' })).some((chat) => chat.botId === bot.id && chat.status === 'running'), false, 'It ran as a channel'); assert.equal(await page.locator('.session-tile').getByRole('button', { name: 'Allow', exact: true }).count(), 0);
+      await ok({ action: 'bot-save', bot: { ...settingsOf, folder: { kind: 'project', directory: copy } }, channelEdits: true }); await claude('bot-message', { bot: bot.name, text: `Build it in the ${engine} copy` }); const moved = await claude('bot-wait', { bot: bot.name, timeoutSeconds: 60 }); assert.match(JSON.stringify(moved), /still runs in another folder/, JSON.stringify(moved));
+      assert.equal((await received('recv')).some((entry) => entry.text.includes(`Build it in the ${engine} copy`)), false, 'Nothing reached the chat in the old folder');
+    }
+    await shot('5-tiles');
+
     // Every bot chat is busy, so a Send as me waits; its bot is given more access meanwhile, so it is not sent after all, and the channel hears why. Claude Code and Codex alike.
     const fill = []; for (let n = 1; n <= 8; n++) { const bot = await save(`Fill ${n}`, 'claude', { kind: 'own' }); fill.push(bot); await ok({ action: 'bot-chat-say', botId: bot.id, text: 'hold:fill' }); }
     await until(async () => (await received('recv')).filter((entry) => entry.text === 'hold:fill').length === 8, 'eight bots are busy', 60000);
@@ -128,6 +142,6 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
 
     // Off again with the channel tools: nothing answers.
     assert.equal((await page.evaluate(() => window.codingHub.hub({ action: 'update-preferences', changes: { channelTools: false } }))).ok, true); assert.ok((await claude('bot-list')).refused); assert.deepEqual(errors, []);
-    console.log('PASS: agents in channels and the project’s bots (off until a bot’s settings say so, a message worked on with nobody asked and its answer for Claude Code and Codex, Send as me in the window, one that waits not sent once its bot may do more, Cancel on a phone, off again with the channel tools).');
+    console.log('PASS: agents in channels and the project’s bots (off until a bot’s settings say so, a message worked on with nobody asked and its answer for Claude Code and Codex, also in a bot’s chat left open as a channel, which is sent nothing once its bot works elsewhere, Send as me in the window, one that waits not sent once its bot may do more, Cancel on a phone, off again with the channel tools).');
   } catch (error) { await shot('failed').catch(() => {}); throw error; } finally { await app?.close().catch(() => {}); await removeFolder(root); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -162,7 +162,11 @@ describe('messages from channels', () => {
       // Never above Allow edits, and not for a bot at Ask.
       await save({}, { permissions: 'full' }); expect(await ask(), engine).toEqual(yes); await save({}, { permissions: 'ask', routineLevel: 'ask' }); expect(await ask(), engine).toEqual(no); await save({}, { permissions: 'edits' });
       // A bot that runs an added agent, even in a copy, does not.
-      await save({}, { engine: { engine: 'custom', agentId: '11111111-1111-4111-8111-111111111111' } as unknown as BotEngine }).then(() => expect(env.service.channelBots(env.project)[0].builds).toBeUndefined(), () => {}); await save({}, { engine: { engine, model: '' } as BotEngine });
+      expect((await save({}, { engine: { engine: 'custom', agent: 'hermes', model: '' } as BotEngine })).channelEdits).toBe(true); expect(await ask(), engine).toEqual(no); await save({}, { engine: { engine, model: '' } as BotEngine }); expect(await ask(), engine).toEqual(yes);
+      // Nor for a channel an assistant outside Trace may control that still asks the person first: as it was sent, or as it is worked on.
+      const from = async (more: object) => { const n = env.delivered.length; env.send(`Again ${n}`, 'Bram', { ...env.from, ...more } as typeof env.from); await vi.waitFor(() => expect(env.delivered).toHaveLength(n + 1)); const turn = env.turns.at(-1)!; env.service.chatEvent(env.bram.chatSessionId, 'done'); await flush(); return [turn.level, turn.alone!.includes('Bash(git commit:*)'), env.delivered.at(-1)!.message.includes('The person lets you change files')]; };
+      const asked: unknown[] = []; env.host.mayBuildFor = (sessionId, bot) => { asked.push([sessionId, bot.id]); return true; }; expect(await from({ apart: true }), engine).toEqual(['edits', true, true]); expect(asked).toEqual([['session-1', env.bram.id]]); expect(await from({ apart: true, asks: true }), engine).toEqual(['ask', false, false]);
+      env.host.mayBuildFor = () => false; expect(await from({ apart: true }), engine).toEqual(['ask', false, false]); env.host.mayBuildFor = undefined;
       expect((await save({ channelEdits: false })).channelEdits).toBeUndefined(); expect(await ask(), engine).toEqual(no);
       // Turned off with the messages themselves, and not back with them.
       await save({ channelEdits: true }); await save({ channels: false }); expect((await save({ channels: true })).channelEdits).toBeUndefined(); expect(await ask(), engine).toEqual(no);

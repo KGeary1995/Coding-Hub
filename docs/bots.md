@@ -4106,8 +4106,10 @@ bot of a project that assistant controls, on an account it may use, and no added
 is the one whose team the bot is in, so one that works in a Git worktree of it counts, made by hand too, from 1.128.1:
 section 21.1; but where that copy is itself a project the assistant was given, the copy's own access decides, **Read** too; looked at
 again for each call and at each look of a wait). So such an assistant can have an agent it controls message those bots, as it
-can have it message chats. What the bot gets is the same as from any channel (26.3): a request at Ask, never the person's
-words. The bot's own **Messages from channels** still has to be on. Such a bot hands nothing on, not even to one that takes
+can have it message chats. What the bot gets is the same as from any channel (26.3): a request, never the person's words,
+at Ask; a bot the person let change files for agents does so here only while every such assistant acts in that project
+without asking them (**Doesn't ask** or **Works without me**), looked at as the message is sent and again as it is worked on
+(`botLimits`' `build`, `mayBuildFor`), so that no agent is a way past a yes the person still gives. The bot's own **Messages from channels** still has to be on. Such a bot hands nothing on, not even to one that takes
 outside text (`apart` in its chain): the next bot runs at its own routine level, and may be one that assistant may not
 reach. The owner asked for it on 2026-12-31: the agent working
 on Trace, whose project such assistants control, could not message Trace's bots at all.
@@ -4146,7 +4148,8 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   unless set, and off again with the messages): such a message then runs at Allow edits instead of Ask, never higher
   (`channelBuilds`), and the bot may also run `BUILD_RULES`: the project's checks (`SAFE_COMMANDS`), a new branch,
   `git add` and `git commit`. Only for a Claude Code or Codex bot at Allow edits or more whose folder Git's files confirm
-  as a worktree of the project, looked at for each message, not in the main checkout. Trace allows none of these
+  as a worktree of the project, looked at for each message, not in the main checkout. A bot's chat an earlier Trace left open as a channel is sent nothing
+  while it runs in another folder than the bot's (`runsElsewhere`; the run fails, saying so). Trace allows none of these
   commands with a path outside the folder, nor Git's options that open an editor, skip the project's hooks or add ignored
   files (`GIT_OPTIONS`, `commitFiles`), nor a check that watches for changes, and an edit outside it, a push, a fetch, a merge and GitHub are asked for, and
   so declined. Not for an added agent: Trace itself

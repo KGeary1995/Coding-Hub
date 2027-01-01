@@ -21,7 +21,7 @@ export interface BotToolsHost {
   bots(folder: string): ChannelBot[];
   /** The bot of that name, when it takes messages from this project's channels (`reading`: may be read, also while paused); throws why not. */
   bot(folder: string, name: string, reading?: boolean): ChannelBot;
-  message(folder: string, name: string, from: { sessionId: string; channel: number; title: string; apart?: boolean }, text: string): { name: string; ahead: number };
+  message(folder: string, name: string, from: { sessionId: string; channel: number; title: string; apart?: boolean; asks?: boolean }, text: string): { name: string; ahead: number };
   /** What became of the last message this channel sent the bot. */
   run(botId: string, sessionId: string): ChannelRun | null;
   /** The last `count` replies in the bot's chat; an added agent's, only what its runs answered. */
@@ -44,15 +44,15 @@ const waitSchema = z.object({ bot, timeoutSeconds: z.number().int().min(1).max(1
 /** How often a wait looks, in its first minute and after: a run may end in several ways (its reply, a pause, Stop, a timeout), and this sees them all. */
 const LOOK_MS = 500; const LATER_LOOK_MS = 2000;
 
-/** `still`: throws once a wait may not go on (the tools turned off, its agent gone). `reaches`: whether this channel may reach a bot, which one an assistant outside Trace may control does only where that assistant may (Connector.botLimits). */
-export async function runBotTool(host: BotToolsHost, caller: { runId: string; sessionId: string; channel: number; name: string; /** An assistant outside Trace may control it. */ apart?: boolean }, action: BotAction, body: unknown, still: () => void = () => {}, reaches: (bot: Bot) => boolean = () => true): Promise<unknown> {
+/** `still`: throws once a wait may not go on (the tools turned off, its agent gone). `reaches`: whether this channel may reach a bot, which one an assistant outside Trace may control does only where that assistant may (Connector.botLimits); `build`: whether that bot may change files for it. */
+export async function runBotTool(host: BotToolsHost, caller: { runId: string; sessionId: string; channel: number; name: string; /** An assistant outside Trace may control it. */ apart?: boolean }, action: BotAction, body: unknown, still: () => void = () => {}, reaches: (bot: Bot, build?: boolean) => boolean = () => true): Promise<unknown> {
   const folder = host.folderOf(caller.runId); if (!folder) throw new HubError('BOT_TOOLS_FOLDER', 'Trace cannot tell which project this channel works in.');
   const find = (name: string, reading?: boolean) => {
     const found = host.bot(folder, name, reading); if (!reaches(found.bot)) throw new HubError('CHANNEL_TOOLS_SHARED', `${found.name} is out of reach from here: an assistant outside Trace may control this channel, so it only reaches bots whose project that assistant controls, on an account it may use (Settings → Phone and computers → Assistants).`); return found;
   };
   if (action === 'bot-list') {
     listSchema.parse(body);
-    return { bots: host.bots(folder).filter((item) => reaches(item.bot)).map(({ bot: item, name, takes, builds }) => ({ name, ...(item.title ? { title: item.title } : {}), agent: item.engine.engine === 'custom' ? 'An added agent' : ENGINE_TITLE[item.engine.engine], ...(host.doing(item) ? { doing: host.doing(item) } : {}), ...(host.waiting(item) ? { waitingForThePerson: true } : {}), takesMessages: takes === true, ...(builds ? { changesFilesForYou: 'in its own copy of the project' } : {}), ...(takes === true ? {} : { why: takes }) })) };
+    return { bots: host.bots(folder).filter((item) => reaches(item.bot)).map(({ bot: item, name, takes, builds }) => ({ name, ...(item.title ? { title: item.title } : {}), agent: item.engine.engine === 'custom' ? 'An added agent' : ENGINE_TITLE[item.engine.engine], ...(host.doing(item) ? { doing: host.doing(item) } : {}), ...(host.waiting(item) ? { waitingForThePerson: true } : {}), takesMessages: takes === true, ...(builds && reaches(item, true) ? { changesFilesForYou: 'in its own copy of the project' } : {}), ...(takes === true ? {} : { why: takes }) })) };
   }
   if (action === 'bot-message') {
     const request = messageSchema.parse(body);
@@ -62,7 +62,8 @@ export async function runBotTool(host: BotToolsHost, caller: { runId: string; se
     if (text.length > MAX_CHANNEL_MESSAGE) throw new HubError('BOT_TOOLS_TEXT', `A message holds ${MAX_CHANNEL_MESSAGE.toLocaleString('en')} characters, a tab counting as four.`);
     if (AT_FILE.test(text)) throw new HubError('BOT_TOOLS_AT_SIGN', AT_FILE_REFUSED);
     const target = find(request.bot);
-    if (!request.as_person) { const { name, ahead } = host.message(folder, request.bot, { sessionId: caller.sessionId, channel: caller.channel, title: caller.name, ...(caller.apart ? { apart: true } : {}) }, text); return { sent: true, bot: name, message: `${ahead ? `${ahead} ahead of it. ` : ''}${target.builds ? 'It can read the project, and change files, run the checks and commit in its own copy; it never pushes' : 'It can read the project, but changes nothing'}: what would need an approval is declined, and nobody is asked. wait_for_bot gives its answer.` }; }
+    const builds = target.builds && reaches(target.bot, true);
+    if (!request.as_person) { const { name, ahead } = host.message(folder, request.bot, { sessionId: caller.sessionId, channel: caller.channel, title: caller.name, ...(caller.apart ? { apart: true } : {}), ...(target.builds && !builds ? { asks: true } : {}) }, text); return { sent: true, bot: name, message: `${ahead ? `${ahead} ahead of it. ` : ''}${builds ? 'It can read the project, and change files, run the checks and commit in its own copy; it never pushes' : `It can read the project, but changes nothing${target.builds ? ' for this channel, as an assistant outside Trace that may control it still asks the person first in this project' : ''}`}: what would need an approval is declined, and nobody is asked. wait_for_bot gives its answer.` }; }
     const asked = host.askAsPerson({ sessionId: caller.sessionId, label: channelLabel(caller.channel, caller.name) }, target, folder, text);
     if (asked === 'open') throw new HubError('BOT_TOOLS_ASKED', 'The person has not answered your last one yet. Wait for that.');
     if (asked === 'declined') throw new HubError('BOT_TOOLS_DECLINED', 'The person said no to sending that. Do not ask again unless they tell you to.');

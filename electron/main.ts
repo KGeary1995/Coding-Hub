@@ -391,7 +391,7 @@ const channelTools = new ChannelTools({
   replies: (sessionId, count) => channelReplies(sessionId, count),
   send: (sessionId, text, dropped) => sendToChannel(sessionId, text, dropped), heldFor: (sessionId) => drafts.reason(sessionId),
   limits: (sessionId) => connector?.limits(workspaceChannels().find((session) => session.id === sessionId)?.seatedAt ?? sessionId) ?? null,
-  botLimits: (sessionId) => { const reaches = connector?.botLimits(sessionId); return reaches ? (bot) => reaches(connectorBot(bot, bots?.teams.teamFolder(bot) ?? null, bots?.profileOf(bot) ?? null, accountLabels())) : null; },
+  botLimits: (sessionId) => { const reaches = connector?.botLimits(sessionId); return reaches ? (bot, build) => reaches(connectorBot(bot, bots?.teams.teamFolder(bot) ?? null, bots?.profileOf(bot) ?? null, accountLabels()), build) : null; },
 });
 /** Automatic project checks (1.38.0): the project's own checks after an agent's turn changes files; a failure goes back to that agent. */
 const autoChecks = new AutoChecks({
@@ -2066,10 +2066,13 @@ else app.whenReady().then(() => {
     deliver: async (request, turn) => {
       // A bot's chat that is no channel is the host's own (docs/bots.md, section 22): delivered here, with no window needed.
       if (botChats && !botChats.tiled(request.sessionId)) return botChats.deliver(request, turn);
+      // A tile still running in the folder the bot had: its turn, with what it may do in its own folder, is not for there (the window only sends).
+      if (manager.runsElsewhere(request.sessionId, request.directory)) throw new HubError('BOT_CHAT_FOLDER', `${request.title}’s chat is open as a channel that still runs in another folder than the bot’s, so nothing was sent. Stop or close that channel, then try again.`);
       manager.capTurn(request.sessionId, turn.level, turn.marker, undefined, turn.strict, turn.alone);
       let answer: 'held' | void; try { answer = await askWindowFor(request, IPC_CHANNELS.botRun); } catch (error) { manager.uncapTurn(request.sessionId, true); throw error; }
       if (answer === 'held') { manager.uncapTurn(request.sessionId); return 'held'; } return 'sent';
     },
+    mayBuildFor: (sessionId, bot) => { const may = connector?.botLimits(sessionId); return !may || may(connectorBot(bot, bots?.teams.teamFolder(bot) ?? null, bots?.profileOf(bot) ?? null, accountLabels()), true); },
     nameAccount: accountError,
     claudeHome: (profileId, provider = 'claude') => claudeProfiles.forProvider(provider).directory(profileId),
     // Outgoing webhooks' signing secrets are kept only as the system encrypts them (docs/bots.md, section 17).

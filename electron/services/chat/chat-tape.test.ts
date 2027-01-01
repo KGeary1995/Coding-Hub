@@ -30,7 +30,7 @@ function reopen(build: Build, journal: Journal) {
   const tape = new ChatTape(() => { throw new Error('A replay notes nothing.'); });
   const stream = tape.wrap(build((line) => { if (!tape.captured(line)) written.push(line); }, (event) => events.push(event), tape));
   const act = (action: ChatAction) => {
-    if (action.do === 'start') stream.start(); else if (action.do === 'send') stream.send(action.text, action.images); else if (action.do === 'answer') stream.answer(action.requestId, action.allow, action.allowEdits, action.answers, action.reason);
+    if (action.do === 'start') stream.start(); else if (action.do === 'send') stream.send(action.text, action.images); else if (action.do === 'answer') stream.answer(action.requestId, action.allow, action.allowEdits, action.answers, action.reason, action.by);
     else if (action.do === 'interrupt') stream.interrupt(); else if (action.do === 'model') stream.setModel?.({ model: action.model, effort: action.effort }); else if (action.do === 'compact') stream.compact?.(); else if (action.do === 'permissions') stream.setPermissions(action.level); else if (action.do === 'read-only') stream.setReadOnly(action.value); else if (action.do === 'title') stream.title?.(action.id, action.context);
   };
   const failure = tape.replay(decodeJournal(journal.encode()).entries, stream, act);
@@ -50,6 +50,12 @@ describe('ids a replay makes again', () => {
 });
 
 describe('a Claude Code chat kept in the runner, taken up again', () => {
+  it('follows an answer Trace gave by itself, which says so and not that the person declined', () => {
+    const first = live(claude); first.stream.start(); first.cli({ type: 'control_response', response: { subtype: 'success', request_id: JSON.parse(first.written[0]).request_id, response: { commands: [] } } }); first.stream.send('push it', []);
+    first.cli({ type: 'control_request', request_id: 'perm-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'git push' } } }); const asked = first.events.find((event) => event.type === 'permission') as { requestId: string };
+    first.stream.answer(asked.requestId, false, false, undefined, 'Nobody is asked.', 'trace'); expect(first.written.at(-1)).toContain('Trace declined this.');
+    const again = reopen(claude, first.journal); expect(again.failure).toBeNull(); expect(again.written).toEqual([]); expect(again.events.some((event) => event.type === 'permission-done')).toBe(true);
+  });
   it('comes back with its approval still open, and the answer reaches Claude under the id it asked with', () => {
     const first = live(claude);
     first.stream.start(); first.cli({ type: 'control_response', response: { subtype: 'success', request_id: JSON.parse(first.written[0]).request_id, response: { commands: [] } } });

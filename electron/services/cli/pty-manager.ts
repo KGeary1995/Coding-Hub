@@ -546,6 +546,9 @@ export class PtyManager {
   /** Includes launches still starting in that folder (their folder is checked as given; it resolves the same way). */
   usesDirectory(directory: string): boolean { return [...this.runs.values()].some((run) => isWithinDirectory(directory, run.session.cwd)) || [...this.pending.values()].some((run) => isWithinDirectory(directory, run.cwd)); }
 
+  /** Whether this channel runs in another folder than `directory`, links followed. */
+  runsElsewhere(sessionId: string, directory: string): boolean { const run = this.runs.get(sessionId); return Boolean(run && !run.finished && canonical(run.session.cwd) !== canonical(directory)); }
+
   /** A run of this engine is running or starting (agent-updates.ts waits for none to be). */
   usesEngine(engine: string): boolean { return [...this.runs.values()].some((run) => !run.finished && run.session.engine === engine) || [...this.pending.values()].some((run) => run.engine === engine); }
 
@@ -559,7 +562,10 @@ export class PtyManager {
    */
   /** Whether a chat takes another model or effort while it runs, for the phone's and a linked computer's settings. */
   takesModel(sessionId: string): boolean { const run = this.runs.get(sessionId); return Boolean(run?.chat?.setModel && !run.finished && run.session.engine !== 'custom' && !this.leadsTableOrSeat(run.session.runId)); }
-  private keeps(run: ManagedRun) { const cap = run.chat && this.caps.get(run.session.sessionId); return run.held === true && !(run.chat && (this.leadsTableOrSeat(run.session.runId) || (cap?.sent && (cap.alone || cap.joined)))); }
+  private keeps(run: ManagedRun) {
+    let cap = run.chat && this.caps.get(run.session.sessionId); while (cap && !(cap.sent && (cap.alone || cap.joined))) cap = cap.prior;
+    return run.held === true && !(run.chat && (this.leadsTableOrSeat(run.session.runId) || cap));
+  }
   /** Channels in the background runner, which keep running when Trace quits (unless stopped); a start still on its way may become one. */
   /**
    * Chat channels cut off in the middle of a reply if Trace quit now (T3 Code's restart continuation, 2026-12-03): the
