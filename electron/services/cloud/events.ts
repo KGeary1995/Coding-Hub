@@ -53,7 +53,7 @@ export function readEvents(output: string, waiting: readonly string[] = [], call
     page.state = 'working'; const message = label === 'message to Claude' || label === EITHER;
     if (call) items.push({ kind: 'tool', name: call[1].slice(0, 120), input: kept(TOOL_LIMIT), at });
     else if (message && STOP.test(text)) { page.state = 'failed'; over(); items.push({ kind: 'note', text: STOPPED, at }); }
-    else if (message && NOTIFIED.test(text)) items.push({ kind: 'note', text: SUMMARY.exec(text)?.[1].replace(/\s+/g, ' ').trim().slice(0, 300) || 'A task in the background sent word.', at });
+    else if (message && NOTIFIED.test(text)) items.push({ kind: 'note', text: SUMMARY.exec(text)?.[1].replace(/\s+/g, ' ').trim().slice(0, 300) || 'A task in the background sent word.', at, told: true });
     else if (label === 'tool output' || label === 'tool error' || (label === EITHER && (calls > 0 || items.some(isOpen)))) {
       const result = { output: kept(TOOL_LIMIT), ...(label === 'tool error' ? { failed: true as const } : {}) };
       // The first open call gets it, those of an earlier page first.

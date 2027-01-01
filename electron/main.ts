@@ -1663,6 +1663,8 @@ function createWindow(hidden = false) {
   // Whether a screen reader runs (Electron turns accessibility support on for one), after every load, so terminals build xterm's accessibility tree.
   current.webContents.on('did-finish-load', () => sendToRenderer(IPC_CHANNELS.screenReader, app.isAccessibilitySupportEnabled()));
   current.webContents.on('did-finish-load', tellShown); current.on('show', tellShown); current.on('hide', tellShown); current.on('minimize', tellShown); current.on('restore', tellShown);
+  // A window minimized while it filled the screen may come back with only one of these (Windows).
+  current.on('maximize', tellShown); current.on('focus', tellShown);
   // A window that loaded or reloaded is told where each of its running channels is in its turn (Working or Ready).
   current.webContents.on('did-finish-load', () => manager.resendTurns(owner));
   const owner = current.webContents.id;

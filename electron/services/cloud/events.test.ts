@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { mayGoOn } from '../../../shared/cloud-sessions';
 import { isOpen, joinItems, readEvents, TOOL_LIMIT } from './events';
 
 /** Written by Claude Code 2.1.358's list_events on 2026-12-27, shortened; the words are from Trace's own test sessions. */
@@ -127,5 +128,11 @@ describe('events of a long session', () => {
     for (const all of [events, three]) { const items = readEvents(all.join('')).items;
       for (let at = 1; at < all.length; at++) for (let next = at; next < all.length; next++) expect(inTurn(all.slice(0, at).join(''), all.slice(at, next).join(''), all.slice(next).join('')), `read on at ${at} and ${next}`).toEqual(items);
       for (let at = 1; at < all.length; at++) expect(flags(joinItems(readEvents(all.slice(0, at).join('')).items, readEvents(all.slice(at).join('')).items)), `read back at ${at}`).toEqual(flags(items)); }
+  });
+  it('waits for what runs in the background until its notice or a turn of its own came', () => {
+    const begins = [say('Test it'), event('Claude calls Bash', '{"command":"npm test","run_in_background":true}'), out('Command running in background with ID: b1.')]; const notice = say('<task-notification>\n<summary>Background command finished</summary>\n</task-notification>'); const ends = [event('Claude', 'Done.'), event('turn ended')];
+    const waits = (...events: string[]) => { const page = readEvents(events.join('')); return mayGoOn({ engine: 'claude', state: page.state!, items: page.items }, Date.parse('2027-01-01T22:23:00Z')) !== null; };
+    expect(waits(...begins, ...ends)).toBe(true); expect(waits(...begins, notice, ...ends), 'in the same turn').toBe(false); expect(waits(...begins, ...ends, notice, ...ends), 'in a later turn').toBe(false); expect(waits(...begins, ...ends, ...ends), 'without a notice').toBe(false);
+    const two = [...begins, ...begins.slice(1)]; expect(waits(...two, ...ends, notice, ...ends), 'one of two').toBe(true); expect(waits(...two, ...ends, notice, notice, ...ends), 'both in one turn').toBe(false); expect(waits(...begins, ...ends, say('Go on'), ...ends), 'written to since').toBe(false);
   });
 });
