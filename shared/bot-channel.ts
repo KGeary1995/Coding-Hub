@@ -32,9 +32,9 @@ const WINDOWS = /^"C:\\{1,2}(?:Windows\\{1,2}System32\\{1,2}WindowsPowerShell\\{
  */
 const WORD = /(?:([A-Za-z0-9._/:,@-][A-Za-z0-9._/:=,@#-]*)|([A-Za-z0-9_.-]+=|-[a-z]*m)?(?:'([^'\r]*)'|"([^"\\$`!\r]*)"))(?: +|$)/y;
 interface Word { text: string; plain: boolean }
-/** A command's words as its shell splits them, or null for one Trace cannot read for sure. PowerShell takes curly quotes for quotes, so no command holds one; `powerShell`: it may run this one, and makes several words of one with a comma outside quotes. */
+/** A command's words as its shell splits them, or null for one Trace cannot read for sure. A curly quote is a letter inside straight quotes and refused outside them (`allowedAlone` refuses any that PowerShell may read); `powerShell`: it may run this one, and makes several words of one with a comma outside quotes. */
 function wordsOf(command: string, powerShell: boolean): Word[] | null {
-  if (/[\u2018-\u201f]/.test(command)) return null; const words: Word[] = []; WORD.lastIndex = 0;
+  const words: Word[] = []; WORD.lastIndex = 0;
   while (WORD.lastIndex < command.length) { const found = WORD.exec(command); if (!found || (powerShell && found[1]?.includes(','))) return null; words.push(found[1] !== undefined ? { text: found[1], plain: true } : { text: `${found[2] ?? ''}${found[3] ?? found[4] ?? ''}`, plain: false }); }
   return words;
 }
@@ -124,7 +124,10 @@ export function allowedAlone(rules: readonly string[], tool: string, input: unkn
   const asked = input as { command?: unknown; run_in_background?: unknown } | null; const given = asked?.command; if (typeof given !== 'string' || asked!.run_in_background) return false;
   const windows = WINDOWS.exec(given); if (windows && /[^\n\x20-\x7e]/.test(given)) return false;
   // An added agent does not say which shell it uses: on Windows, by the folder, it may be PowerShell. Claude Code's Bash never is.
-  const shell = windows ?? SHELL.exec(given); const powerShell = Boolean(windows) || (!shell && tool === 'Shell' && /^(?:[A-Za-z]:|\\\\)/.test(folder));
+  const unnamed = tool === 'Shell' && /^(?:[A-Za-z]:|[\\/]{2})/.test(folder);
+  // PowerShell takes curly quotes for quotes, so one could end a quoted piece early: also in a line that itself names bash, which PowerShell would read first. (One in its own wrapper is declined above.)
+  if (unnamed && /[\u2018-\u201f]/.test(given)) return false;
+  const shell = windows ?? SHELL.exec(given); const powerShell = Boolean(windows) || (!shell && unnamed);
   const words = wordsOf((shell ? shell.slice(1).find((part) => part !== undefined)! : given).trim(), powerShell); if (!words?.length) return false;
   const starts = (name: string) => name.split(' ').every((part, at) => words[at]?.plain && words[at].text === part);
   const named = rules.filter((rule) => { if (!rule.startsWith('Bash(')) return false; const [name] = allowedCommands([rule]); return starts(name) && (rule.endsWith(':*)') || words.length === name.split(' ').length); });
