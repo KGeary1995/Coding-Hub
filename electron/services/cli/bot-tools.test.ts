@@ -13,7 +13,7 @@ const RUN = '11111111-1111-4111-8111-111111111111'; const SEAT = '22222222-2222-
 const made: ChannelTools[] = []; afterEach(() => { vi.useRealTimers(); for (const item of made.splice(0)) item.close(); });
 const bram = { id: 'b1', name: 'Bram', title: 'Builder', engine: { engine: 'claude', model: '' }, permissions: 'edits', chatSessionId: 'chat-b1' } as unknown as Bot;
 function setup(change: Partial<BotToolsHost> = {}, limited = false) {
-  const state = { takes: true as true | string, run: null as ChannelRun | null, working: false, waiting: null as string | null, on: true, id: 'b1', open: false, full: false, fails: '', reads: true, looks: 0, limited, reach: false, more: {} as Partial<Bot> }; const sent: unknown[][] = []; const told: [string, string][] = []; const said: string[][] = []; const alerts: string[] = []; const bounds: Bound[] = [];
+  const state = { takes: true as true | string, run: null as ChannelRun | null, working: false, waiting: null as string | null, on: true, id: 'b1', open: false, full: false, fails: '', reads: true, looks: 0, limited, reach: false as boolean | string, more: {} as Partial<Bot> }; const sent: unknown[][] = []; const told: [string, string][] = []; const said: string[][] = []; const alerts: string[] = []; const bounds: Bound[] = [];
   const known = (): ChannelBot => ({ bot: { ...bram, id: state.id, ...state.more }, name: 'Bram', takes: state.takes });
   const bot = (_folder: string, name: string, reading = false) => { state.looks += 1; if (!state.reads) throw new HubError('BOT_TOOLS_REFUSED', 'Bram cannot be read from here.'); if (name !== 'Bram') throw new HubError('BOT_TOOLS_BOT', 'This project has no bot of that name.'); if (state.takes !== true && !reading) throw new HubError('BOT_TOOLS_REFUSED', `Bram cannot be messaged from here. ${state.takes}`); return known(); };
   const asks = new SendAsMe({ bot, open: () => state.open, say: async (id, text, bound) => { if (state.fails) throw new HubError('BOT_CHAT_STOPPED', state.fails); said.push([id, text]); bounds.push(bound); return state.full ? { queued: true } : {}; }, tell: (sessionId, text) => { told.push([sessionId, text]); }, asked: (title) => { alerts.push(title); }, changed: () => {} });
@@ -21,7 +21,7 @@ function setup(change: Partial<BotToolsHost> = {}, limited = false) {
   const channels: ChannelSummary[] = [{ channel: 1, sessionId: 'me', name: 'Fix the login', engine: 'codex', running: true, waiting: null, folder: '/p/app' },
     // A bot's chat an earlier Trace saved as a channel.
     { channel: 2, sessionId: bram.chatSessionId, name: 'Bram', engine: 'claude', running: true, waiting: null, folder: '/p/app' }];
-  const tools = new ChannelTools({ enabled: () => state.on, channels: () => channels, sessionOf: (id) => id === RUN ? 'me' : id === SEAT ? 'seat' : id === OWN ? bram.chatSessionId : null, replies: () => [], send: async () => {}, limits: () => state.limited ? () => true : null, botLimits: () => state.limited ? () => state.reach : null }, 20); made.push(tools); tools.bots = host;
+  const tools = new ChannelTools({ enabled: () => state.on, channels: () => channels, sessionOf: (id) => id === RUN ? 'me' : id === SEAT ? 'seat' : id === OWN ? bram.chatSessionId : null, replies: () => [], send: async () => {}, limits: () => state.limited ? () => true : null, botLimits: () => { const { reach } = state; return state.limited ? (item) => reach === true || reach === item.id : null; } }, 20); made.push(tools); tools.bots = host;
   return { state, sent, told, said, bounds, alerts, asks, tools, run: (action: 'bot-list' | 'bot-message' | 'bot-read' | 'bot-wait', body: unknown, id = RUN) => tools.run(id, action, body) };
 }
 
@@ -45,6 +45,10 @@ describe('the bot tools', () => {
     expect(limited.sent).toEqual([]); expect(limited.asks.open()).toEqual([]);
     limited.state.reach = true; expect(await limited.run('bot-list', {})).toMatchObject({ bots: [{ name: 'Bram' }] }); expect(await limited.run('bot-message', { bot: 'Bram', text: 'Check it.' })).toMatchObject({ sent: true }); expect(limited.sent).toHaveLength(1); expect(limited.said).toEqual([]);
     expect(await limited.run('bot-read', { bot: 'Bram' })).toMatchObject({ replies: ['Bram:1'] }); expect(await limited.run('bot-wait', { bot: 'Bram' })).toMatchObject({ outcome: 'idle' }); expect(await limited.run('bot-message', { bot: 'Bram', text: 'Yes.', as_person: true })).toMatchObject({ sent: false, asked: true });
+    // Told it came from such a channel, so the bot hands nothing on; one from any other channel is not.
+    expect(limited.sent[0][2]).toEqual({ sessionId: 'me', channel: 1, title: 'Fix the login', apart: true });
+    // The bot it is about, not another of the project's.
+    const two = setup({ bots: () => ['b1', 'b2'].map((id) => ({ bot: { ...bram, id }, name: id, takes: true as const })), bot: (_folder, name) => ({ bot: { ...bram, id: name }, name, takes: true }) }, true); two.state.reach = 'b2'; expect(await two.run('bot-list', {})).toMatchObject({ bots: [{ name: 'b2' }] }); await expect(two.run('bot-message', { bot: 'b1', text: 'x' })).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_SHARED' }); expect(two.sent).toEqual([]); expect(await two.run('bot-message', { bot: 'b2', text: 'x' })).toMatchObject({ sent: true });
     // The bot's own switch still decides.
     limited.state.takes = 'It is off.'; await expect(limited.run('bot-message', { bot: 'Bram', text: 'x' })).rejects.toMatchObject({ code: 'BOT_TOOLS_REFUSED' }); expect(limited.sent).toHaveLength(1);
   });
@@ -75,6 +79,8 @@ describe('the bot tools', () => {
       const env = setup(); env.state.run = { going: true, result: 'running', note: 'n', reply: null }; const wait = env.run('bot-wait', { bot: 'Bram' }); const refused = expect(wait, String(why)).rejects.toThrow(why); await vi.advanceTimersByTimeAsync(600);
       change(env.state); env.state.run = { going: false, result: 'done', note: 'n', reply: 'A secret.' }; await vi.advanceTimersByTimeAsync(600); await refused;
     }
+    // In reach as it began, and taken out of it meanwhile (its account turned down, say).
+    const near = setup({}, true); near.state.reach = true; near.state.run = { going: true, result: 'running', note: 'n', reply: null }; const wait = near.run('bot-wait', { bot: 'Bram' }); const refused = expect(wait).rejects.toMatchObject({ code: 'CHANNEL_TOOLS_SHARED' }); await vi.advanceTimersByTimeAsync(600); near.state.reach = false; near.state.run = { going: false, result: 'done', note: 'n', reply: 'A secret.' }; await vi.advanceTimersByTimeAsync(600); await refused;
   });
   it('looks less often after a minute, and not at all once whoever asked has hung up', async () => {
     vi.useFakeTimers(); const env = setup(); env.state.run = { going: true, result: 'running', note: 'n', reply: null }; const wait = env.run('bot-wait', { bot: 'Bram', timeoutSeconds: 1800 }); await vi.advanceTimersByTimeAsync(60_000); const first = env.state.looks; expect(first).toBeGreaterThan(100);

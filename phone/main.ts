@@ -563,11 +563,12 @@ function addSheet() {
   /**
    * `here`, once what is asked is answered (`models`: those too). Without the computer's projects nothing starts: it would be
    * in the one open there, without the person seeing which, and past a copy of its own chosen last. Pressed again, they are asked again.
+   * Pressed before they were there, the person sees them first when there is more than one.
    */
   const ready = async (models: boolean): Promise<Target> => {
-    await here(); const again = lists.silent; if (again) listProjects(); await (models ? lists.settled() : lists.placed()); const target = await here();
+    await here(); const unseen = lists.silent || lists.waiting; if (lists.silent) listProjects(); await (models ? lists.settled() : lists.placed()); const target = await here();
     if (lists.silent) throw Object.assign(new Error(`${target.name ?? homeName() ?? 'The computer'} did not say which projects it has, so nothing was started. It may be asleep. Try again in a moment.`), { status: 504 });
-    if (again && places.length > 1) throw Object.assign(new Error('Its projects are here now. Check the project, then try again.'), { status: 409 }); return target;
+    if (unseen && places.length > 1) throw Object.assign(new Error('Its projects are here now. Check the project, then try again.'), { status: 409 }); return target;
   };
   /** In the project's folder or a copy of its own (a worktree): offered for a project in a Git repository, by a Trace that makes one. */
   const place = h('select', { aria: { label: 'Where it works' } }, h('option', { value: 'here' }, 'Project folder'), h('option', { value: 'copy' }, 'Its own copy')); if (localStorage.getItem(LAST_PLACE) === 'copy') place.value = 'copy';

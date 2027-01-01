@@ -36,7 +36,7 @@ describe('what the phone’s + lists', () => {
   });
   it('says when a computer did not list its projects, and no longer once it does or for another computer', async () => {
     const { work, projects } = sheet(); expect(work.silent).toBe(false); work.open(HERE, async () => { throw new TypeError('Failed to fetch'); }); await work.placed(); expect(work.silent).toBe(true); expect(projects).toEqual([]);
-    const late = held<RemoteProject[]>(); work.open(HERE, late.read); expect(work.silent).toBe(false); late.give(project('/app')); await work.placed(); expect(work.silent).toBe(false); expect(projects).toEqual(['/app']);
+    const late = held<RemoteProject[]>(); work.open(HERE, late.read); expect([work.silent, work.waiting]).toEqual([false, true]); late.give(project('/app')); await work.placed(); expect([work.silent, work.waiting]).toEqual([false, false]); expect(projects).toEqual(['/app']);
     const old = held<RemoteProject[]>(); work.open(HERE, old.read); work.open(MINI, async () => []); old.fail(new Error('off')); await work.placed(); await turn(); expect(work.silent).toBe(false);
   });
   it('waits for the projects alone when nothing needs a model', async () => {

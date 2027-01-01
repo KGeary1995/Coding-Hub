@@ -127,6 +127,11 @@ describe('messages from channels', () => {
     await takes(true); env.send('Pass this on'); await vi.waitFor(() => expect(env.delivered).toHaveLength(2)); await reply('Done.\nHandoff: Tess: Run them again'); await vi.waitFor(() => expect(env.delivered).toHaveLength(3));
     const log = env.service.handoffs.entries(); const sent = log.filter((entry) => entry.result === 'sent'); const [message, handed] = sent.slice(-2); expect([message.step, handed.step, handed.to]).toEqual([1, 2, tess.id]); expect(handed.chain).toBe(message.chain); expect(handed.untrusted).toBe(true);
   });
+  it('hands nothing on when the message came from a channel an assistant outside Trace may control, though the other bot takes outside text', async () => {
+    const env = await setup(); const tess = await env.make('Tess', {}, false); await env.service.execute({ action: 'bot-save', bot: input(tess), handoff: { acceptsFrom: [env.bram.id], instruction: 'Test it.', target: 'chat', paused: false, acceptsOutside: true } });
+    env.send('Pass it on', 'Bram', { ...env.from, apart: true } as typeof env.from); await flush(); env.service.chatEvent(env.bram.chatSessionId, 'assistant', false, 'Done.\nHandoff: Tess: Run the tests'); env.service.chatEvent(env.bram.chatSessionId, 'done'); await flush();
+    expect(env.delivered).toHaveLength(1); expect(env.service.store.runs(env.bram.id).at(-1)!.note).toContain('refused: the message came from a channel an assistant outside Trace may control'); expect(env.service.handoffs.entries().at(-1)).toMatchObject({ result: 'refused', code: 'outside', to: tess.id });
+  });
   it('is reached from a Git worktree of its project', async () => {
     const env = await setup(); const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd: env.project, stdio: 'pipe' });
     git('init', '-q'); git('commit', '-q', '--allow-empty', '-m', 'Start'); const copy = path.join(env.root, 'copy'); git('worktree', 'add', '-q', '-b', 'copy', copy); env.service.teams.origins.forget();

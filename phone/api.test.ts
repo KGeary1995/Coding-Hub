@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { activeTarget, connectionProblem, follow, HEAD_START, INPUT_TIMEOUT, makeCopy, startWork, meOn, revive, send, type Target } from './api';
+import { activeTarget, askProjects, connectionProblem, follow, HEAD_START, INPUT_TIMEOUT, makeCopy, startWork, meOn, revive, send, type Target } from './api';
 
 describe('why the phone app cannot connect', () => {
   const host = 'macbook.tail0000.ts.net';
@@ -21,6 +21,10 @@ describe('the phone talking to its computer', () => {
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
   const until = async (check: () => boolean, what: string, tries = 100) => { for (let i = 0; i < tries && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); if (!check()) throw new Error('Timed out waiting for ' + what); };
 
+  it('has no projects from a Trace too old to list them, and says when a computer gave no list', async () => {
+    const answers = (status: number, body: unknown = { error: 'No.' }) => vi.stubGlobal('fetch', async () => new Response(JSON.stringify(body), { status })); answers(404); expect(await askProjects()).toEqual([]); answers(200, { projects: [{ directory: '/p', name: 'p', open: true }, { name: 'none' }] }); expect(await askProjects()).toEqual([{ directory: '/p', name: 'p', open: true }]);
+    for (const status of [502, 500]) { answers(status); await expect(askProjects()).rejects.toMatchObject({ status }); } vi.stubGlobal('fetch', async () => { throw new TypeError('Failed to fetch'); }); await expect(askProjects()).rejects.toThrow('Failed to fetch');
+  });
   it('asks for a copy with the same id until it is made, through a connection lost on the way, and says what the computer refused', async () => {
     const asked: unknown[] = []; const answers = [() => new Response('{"working":true}', { status: 202 }), () => { throw new TypeError('Failed to fetch'); }, () => new Response('{"directory":"/trees/t"}')];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => { asked.push([url, JSON.parse(String(init.body))]); return answers.shift()!(); });

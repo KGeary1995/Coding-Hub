@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { _electron } = require('playwright-core');
 const { startChat, openSettings, openView, openProject } = require('./lib/navigate.cjs');
-const { botChatClis } = require('./lib/bot-chat-fixture.cjs');
+const { botChatClis, chatBot } = require('./lib/bot-chat-fixture.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
 const { openPhoneWindow } = require('./lib/phone-window.cjs');
@@ -50,6 +50,7 @@ async function standIn() {
     await app.evaluate(({ dialog, safeStorage }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); safeStorage.isEncryptionAvailable = () => true; safeStorage.encryptString = (text) => Buffer.from(text).reverse(); safeStorage.decryptString = (data) => Buffer.from(data).reverse().toString(); }, project);
     // As small as a Windows runner's screen on every computer: the cards are cut short there, and scroll.
     await app.evaluate(({ BrowserWindow }) => { const [window] = BrowserWindow.getAllWindows(); window.unmaximize(); window.setBounds({ x: 0, y: 0, width: 1024, height: 728 }); });
+    assert.equal((await page.evaluate(() => window.codingHub.hub({ action: 'update-preferences', changes: { channelTools: true } }))).ok, true);
     await openProject(page); await page.waitForSelector('.session-tile'); await startChat(page, 'Claude Code', 'Say hello');
     const tile = page.locator('.session-tile').last(); const named = (await tile.locator('.tr-tile-name').textContent()).trim(); const box = tile.getByRole('textbox', { name: /^Message/ }); const send = async (text) => { await until(async () => await box.count() && await box.isEnabled(), 'the message box is ready'); await box.fill(text); await box.press('Enter'); };
     await page.getByText('Reply 1 to: Say hello', { exact: false }).first().waitFor({ timeout: 60000 });
@@ -113,7 +114,14 @@ async function standIn() {
     await press('Pause'); await card.locator('.storage-status').filter({ hasText: 'Paused' }).waitFor(); await until(() => !relay.connected(), 'the connection closes'); await mark.waitFor({ state: 'detached' }); await shot('4-paused');
     await press('Resume'); await until(() => relay.connected(), 'it connects again'); await card.locator('.storage-status').filter({ hasText: 'Connected' }).waitFor(); assert.equal((await use('list_channels')).channels.length, 4);
     await phone.getByRole('button', { name: 'Pause', exact: true }).click(); await phone.getByRole('button', { name: 'Pause now', exact: true }).click(); await phone.getByText('Claude paused: turn it on again on the computer').waitFor(); await until(() => !relay.connected(), 'the phone pauses it'); await press('Resume'); await until(() => relay.connected(), 'it connects once more'); await card.locator('.storage-status').filter({ hasText: 'Connected' }).waitFor();
+    // The project's bots, for an agent in a channel it controls (docs/bots.md, 26.2): both while it may use their accounts, then only the one on Claude Code’s, though the other takes messages too.
+    const native = async (request) => { const result = await page.evaluate((value) => window.codingHub.workbench(value), request); assert.ok(result.ok, JSON.stringify(result)); return result.value; }; const addBot = (name, engine) => native({ action: 'bot-save', bot: { ...chatBot(name, engine), folder: { kind: 'project', directory: project } }, channels: true }); await addBot('Near', 'claude'); await addBot('Far', 'codex');
+    const tools = path.join(storage, 'channel-tools'); const addresses = async () => (await Promise.all((await fs.readdir(tools)).filter((name) => name.endsWith('.json')).map((name) => fs.readFile(path.join(tools, name), 'utf8').catch(() => '{}')))).map((text) => JSON.parse(text).mcpServers?.['trace-channels'].env.CODING_HUB_CHANNEL_TOOLS_URL).filter(Boolean);
+    const call = async (url, action, body = {}) => { const answer = await fetch(`${url}/${action}`, { method: 'POST', body: JSON.stringify(body) }).catch(() => null); return { ok: Boolean(answer?.ok), body: answer ? await answer.text() : '' }; };
+    const agent = await until(async () => { for (const url of await addresses()) if ((await call(url, 'bot-list')).ok) return url; return null; }, 'an agent has the bot tools'); const listed = async () => JSON.parse((await call(agent, 'bot-list')).body).bots.map((bot) => [bot.name, bot.takesMessages]); assert.deepEqual(await listed(), [['Near', true], ['Far', true]]);
+    await native({ action: 'connector-accounts', id: (await native({ action: 'connector-status' })).assistants[0].id, accounts: ['default-claude'] }); assert.deepEqual(await listed(), [['Near', true]]);
+    const far = await call(agent, 'bot-message', { bot: 'Far', text: 'Check it' }); assert.equal(far.ok, false); assert.match(far.body, /out of reach from here/); const sentNear = await call(agent, 'bot-message', { bot: 'Near', text: 'Check it' }); assert.equal(sentNear.ok, true, sentNear.body);
     await unfold(); await press('Disconnect Claude'); await told(async () => await use('list_channels') === 'GRANT', 'a disconnected assistant gets nothing'); assert.deepEqual(errors, []);
-    console.log('PASS: the Trace connector in the app (set up, sign in, a project, list, wait, read, tasks, messages and control with a yes here and on a phone, a week without asking, working without the person, the status bar, the log, Pause here and there, Resume, Disconnect).');
+    console.log('PASS: the Trace connector in the app (set up, sign in, a project, list, wait, read, tasks, messages and control with a yes here and on a phone, a week without asking, working without the person, its project’s bots, the status bar, the log, Pause here and there, Resume, Disconnect).');
   } catch (error) { await shot('failed').catch(() => {}); throw error; } finally { await app?.close().catch(() => {}); relay.close(); await removeFolder(root); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -254,7 +254,7 @@ const runnerEligible = (bot: Bot, routine: Routine) => (bot.engine.engine === 'c
 /** A hand-off run's place in its chain (docs/bots.md, section 16): `untrusted` when the sender's run read outside text. */
 interface HandoffContext { chain: string; step: number; from: string; fromName: string; untrusted: boolean }
 /** Who a message from a channel is from (docs/bots.md, section 26): the channel's session, its number and title then, and the chain its run starts. */
-interface ChannelContext { from: string; label: string; chain: string }
+interface ChannelContext { from: string; label: string; chain: string; /** An assistant outside Trace may control that channel. */ apart?: true }
 /** A bot as an agent in a channel of its project sees it. `takes`: whether it may be messaged from there now, or why not. */
 export interface ChannelBot { bot: Bot; name: string; takes: true | string }
 /** What became of a channel's last message to a bot: still going, or how its run ended. */
@@ -282,8 +282,8 @@ const asked = (routine: Routine, extra?: string): Routine => extra ? { ...routin
 /** `untrusted`: the run carried outside input (its lessons wait for the person); `reply` and `denied`: a chat run's last answer and whether an approval was declined in it. */
 interface Active { projectCheck?: 'available' | 'pending' | 'used'; validating?: boolean; runId: string; where: 'chat' | 'fresh'; sessionId?: string; timer?: AwakeTimer; stop?: () => void; untrusted?: boolean; reply?: string; denied?: boolean; /** Its chain, for a Handoff line in its reply. */ chain?: Chain; /** A Team room request. */ room?: RoomContext }
 /** A run's place in a hand-off chain: the chain's id and the run's step in it (0 for a routine's own run). */
-interface Chain { chain: string; step: number }
-const chainOfItem = (item: Pick<Queued, 'id' | 'handoff' | 'room' | 'channel'>): Chain => item.room?.chain ?? (item.channel ? { chain: item.channel.chain, step: 1 } : undefined) ?? (item.handoff ? { chain: item.handoff.chain, step: item.handoff.step } : { chain: chainOf(item.id), step: 0 });
+interface Chain { chain: string; step: number; /** Begun from a channel an assistant outside Trace may control: its bot hands nothing on, as the next one runs at its own level, and may be one that assistant may not reach. */ apart?: true }
+const chainOfItem = (item: Pick<Queued, 'id' | 'handoff' | 'room' | 'channel'>): Chain => item.room?.chain ?? (item.channel ? { chain: item.channel.chain, step: 1, ...(item.channel.apart ? { apart: true as const } : {}) } : undefined) ?? (item.handoff ? { chain: item.handoff.chain, step: item.handoff.step } : { chain: chainOf(item.id), step: 0 });
 /** A room work message's state from its run's record: a run skipped or stopped (a pause, Stop) is stopped; one that failed or was not sent failed. */
 const evidenceHash = (panel: Panel, evidence: string) => createHash('sha256').update(JSON.stringify([panel.id, panel.revision, panel.ask, evidence])).digest('hex');
 const PANEL_TRIGGER = 'team room, panel review';
@@ -785,7 +785,7 @@ export class BotService {
    * hand-offs' own limits (length, 20 in 5 minutes a sender, then 10 minutes off; its hand-offs count from step 1), and
    * the bot's runs a day. Throws, in words the agent reads, when it is refused.
    */
-  messageFromChannel(folder: string, name: string, from: { sessionId: string; channel: number; title: string }, text: string): { name: string; ahead: number } {
+  messageFromChannel(folder: string, name: string, from: { sessionId: string; channel: number; title: string; apart?: boolean }, text: string): { name: string; ahead: number } {
     const { bot, name: called } = this.channelBot(folder, name); const message = text.trim(); const refuse = (why: string) => { throw new HubError('BOT_TOOLS_REFUSED', `Not sent to ${called}: ${why}`); };
     if (!message) refuse('the message is empty.'); if (message.length > MAX_CHANNEL_MESSAGE) refuse(`a message holds ${MAX_CHANNEL_MESSAGE.toLocaleString('en')} characters.`);
     if (this.usedToday(bot, this.now()) >= bot.budgets.runsPerDay) refuse(`it already made its ${bot.budgets.runsPerDay} runs today.`);
@@ -799,7 +799,7 @@ export class BotService {
     // Logged before it is queued, as a hand-off is: the limit holds only for what the log keeps.
     try { this.handoffs.add({ ...entry, result: 'sent' }); } catch { refuse('Trace could not write its hand-off log, so it cannot keep the limits.'); }
     const label = channelLabel(from.channel, from.title); const ahead = this.queue.filter((item) => item.botId === bot.id).length + (this.active.has(bot.id) ? 1 : 0);
-    const item = this.enqueue(bot, this.routineOf(bot, channelRoutineId(bot.id))!, this.now(), channelTrigger(label, chain), message, false, undefined, undefined, undefined, { from: from.sessionId, label, chain })!;
+    const item = this.enqueue(bot, this.routineOf(bot, channelRoutineId(bot.id))!, this.now(), channelTrigger(label, chain), message, false, undefined, undefined, undefined, { from: from.sessionId, label, chain, ...(from.apart ? { apart: true as const } : {}) })!;
     this.channelRuns.set(item.id, { from: from.sessionId, botId: bot.id, going: { result: 'queued', note: 'Waiting for its turn.' } }); for (const old of [...this.channelRuns.keys()].slice(0, -200)) this.channelRuns.delete(old);
     try { this.handoffs.queued(ref, item.id); } catch { /* Only for a catch-up, which these have none of. */ }
     void this.pump().catch(() => {}); return { name: called, ahead };
@@ -832,12 +832,12 @@ export class BotService {
       const named = mates.length ? mates : bots.filter(same); const to = named.length === 1 ? named[0] : null;
       const settings = to ? this.extra.handoff(to.id) : null; const step = at.step + 1; const job = asked.job; const hash = jobHash(job);
       const code: HandoffRefusal | null = data.pausedAll ? 'paused-all' : !job ? 'empty' : job.length > MAX_JOB_CHARS ? 'too-long' : named.length > 1 ? 'ambiguous' : !to ? 'unknown' : to.id === sender.id ? 'self'
-        : !settings?.acceptsFrom.includes(sender.id) || to.engine.engine === 'gemini' ? 'not-accepted' : settings.paused || this.pausedBot(to) ? 'paused' : untrusted && !settings.acceptsOutside ? 'outside' : this.handoffs.guard(at.chain, step, sender.id, to.id, hash);
+        : !settings?.acceptsFrom.includes(sender.id) || to.engine.engine === 'gemini' ? 'not-accepted' : settings.paused || this.pausedBot(to) ? 'paused' : at.apart || untrusted && !settings.acceptsOutside ? 'outside' : this.handoffs.guard(at.chain, step, sender.id, to.id, hash);
       // Trace's own sentences name a bot only as it is saved; a name the agent wrote that matches none is not repeated (it may be outside text).
       const name = to?.name ?? named[0]?.name ?? 'a bot name it gave';
       const entry = { chain: at.chain, step: Math.min(step, MAX_CHAIN_STEPS + 1), from: sender.id, to: to?.id ?? null, toName: (to?.name ?? asked.to).slice(0, 200) || 'a bot', job: hash, at: this.now().toISOString(), untrusted };
       if (code) {
-        const why = REFUSED[code](sender.name, name); const first = !this.handoffs.refusedBefore(at.chain);
+        const why = code === 'outside' && at.apart ? 'the message came from a channel an assistant outside Trace may control, and a bot hands nothing on from those.' : REFUSED[code](sender.name, name); const first = !this.handoffs.refusedBefore(at.chain);
         try { this.handoffs.add({ ...entry, runIds: [runId], result: 'refused', refusedWhy: why, code }); } catch { /* The run note still says it. */ }
         this.appendNote(botId, runId, `Hand-off to ${name} refused: ${why}`);
         const routine = this.routineOf(sender, routineId);

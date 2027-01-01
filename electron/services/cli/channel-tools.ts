@@ -145,7 +145,7 @@ export class ChannelTools {
       const own = channels.find((item) => item.sessionId === self); if (!own || !self || this.bots.botChat(self)) throw new HubError('BOT_TOOLS_CHANNEL', 'Only an agent in one of Trace’s channels can use the bot tools.');
       // Asked anew for each bot and at each look: what an assistant may control can change while a wait goes on.
       const reaches = (bot: Bot) => !this.host.limits?.(self) || this.host.botLimits?.(self)?.(bot) === true;
-      return runBotTool(this.bots, { runId, sessionId: self, channel: own.channel, name: own.name }, action as BotAction, body, () => this.live(gone), reaches);
+      return runBotTool(this.bots, { runId, sessionId: self, channel: own.channel, name: own.name, apart: Boolean(this.host.limits?.(self)) }, action as BotAction, body, () => this.live(gone), reaches);
     }
     const target = (channel: number) => {
       const found = channels.find((item) => item.channel === channel); if (!found) throw new HubError('CHANNEL_TOOLS_CHANNEL', `There is no CH${channel}. list_channels lists them.`);

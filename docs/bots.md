@@ -4105,7 +4105,9 @@ tools until 1.128.0. Now it reaches bots as it reaches channels: only those ever
 bot of a project that assistant controls, on an account it may use, and no added agent (`Connector.botLimits`; looked at
 again for each call and at each look of a wait). So such an assistant can have an agent it controls message those bots, as it
 can have it message chats. What the bot gets is the same as from any channel (26.3): a request at Ask, never the person's
-words. The bot's own **Messages from channels** still has to be on. The owner asked for it on 2026-12-31: the agent working
+words. The bot's own **Messages from channels** still has to be on. Such a bot hands nothing on, not even to one that takes
+outside text (`apart` in its chain): the next bot runs at its own routine level, and may be one that assistant may not
+reach. The owner asked for it on 2026-12-31: the agent working
 on Trace, whose project such assistants control, could not message Trace's bots at all.
 
 ### 26.3 What the bot gets
@@ -4122,7 +4124,8 @@ on Trace, whose project such assistants control, could not message Trace's bots 
 - **Limits:** each counts as one of the bot's runs a day; at most 5 from channels wait for one bot; the same text from the
   same channel does not wait twice; and hand-offs' guard holds (section 16.4: 20 in 5 minutes from one channel, then 10
   minutes off; of a wait only its first refusal is logged, so an agent that keeps trying pushes nothing out of the log).
-  The message starts a chain at step 1, so what the bot hands on counts from there. It is in the hand-off
+  The message starts a chain at step 1, so what the bot hands on counts from there (nothing, when an assistant outside Trace may control
+  the channel: 26.2). It is in the hand-off
   log like a hand-off, its sender an id made from the channel's.
 - **Paused, removed, at a Round Table or turned off meanwhile:** the run is recorded `skipped` or `failed`, saying why.
   One cut off by quitting Trace is not made again: the agent that asked can send it again.

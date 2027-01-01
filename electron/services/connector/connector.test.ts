@@ -389,7 +389,9 @@ describe('the Trace connector', () => {
     share(at('app')); expect(reach('one')).toBeNull(); share(at('app'), 'control'); const { channels } = await use('list_channels') as unknown as { channels: { id: string }[] }; await use('send_message', { channel: channels[0].id, text: 'go' }); await connector.decide(connector.status().asks[0].id, true); share(at('app'));
     expect(reach('one')).toEqual(['one read', 'peer read', 'strong read', 'terminal read', 'read read', 'private', 'custom']); expect(reach('peer')).toBeNull(); world.channels[0] = near.channel('one', at('app'), { run: 'r2' }); expect(reach('one')).toBeNull(); share(at('app'), 'control');
     // Two assistants: only what both may use. Paused changes nothing; disconnected, there is no limit.
-    const code = near.ask({ action: 'connector-sign-in', open: true }).signIn!.code; const other = (await far.code(code, 'chatgpt.com', 'ChatGPT') as { value: { grant: string } }).value.grant; share(at('app'), 'control', other); expect(reach('one')).toContain('read'); connector.pause(); expect(reach('one')).toContain('peer read write');
+    const code = near.ask({ action: 'connector-sign-in', open: true }).signIn!.code; const other = (await far.code(code, 'chatgpt.com', 'ChatGPT') as { value: { grant: string } }).value.grant; share(at('app'), 'control', other); expect(reach('one')).toContain('read');
+    // At Full access only when each of them needs no yes there.
+    near.ask({ action: 'connector-alone', id: grant, on: true }); expect(strong()).toBe(false); near.ask({ action: 'connector-alone', id: other, on: true }); expect(strong()).toBe(true); for (const id of [grant, other]) near.ask({ action: 'connector-alone', id, on: false }); connector.pause(); expect(reach('one')).toContain('peer read write');
     near.ask({ action: 'connector-disconnect', id: grant }); near.ask({ action: 'connector-disconnect', id: other }); expect(reach('one')).toBeNull();
   });
 });

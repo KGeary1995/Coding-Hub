@@ -2,9 +2,9 @@
 
 1.128.0 lets an agent message your bots also in a project that Claude or ChatGPT controls through the Trace connector.
 
-- **Agents reach your bots as they reach your channels.** An agent in such a project could not use the bot tools at all. It can now message, read and wait for the bots that assistant could reach itself: in a project it controls, on an account you gave it. The bot still treats a message as an agent's request, not yours, and asks before it edits files or runs commands. **Messages from channels** in the bot's settings must be on.
+- **Agents reach your bots as they reach your channels.** An agent in such a project could not use the bot tools at all. It can now message, read and wait for the bots that assistant could reach itself: in a project it controls, on an account you gave it. The bot still treats a message as an agent's request, not yours, and asks before it edits files or runs commands. It passes nothing on to other bots. **Messages from channels** in the bot's settings must be on.
 - **Agents with Full access can be messaged there too,** but only while you let that assistant work with such agents without asking you.
-- **Start on the phone never guesses the project.** If the computer did not send its projects in time, Start could begin in the project open there, without showing you which. It now says so and starts nothing, and your request is kept.
+- **Start on the phone never guesses the project.** If the computer did not send its projects in time, Start could begin in the project open there, without showing you which. It now says so and starts nothing, and your request is kept. Pressed before the projects have arrived, it shows them first when there is more than one.
 
 The first two are for agents in Claude Code, Codex and Gemini channels. A Gemini bot has no chat in Trace, so it takes no messages.
 
