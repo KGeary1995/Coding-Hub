@@ -36,12 +36,13 @@ function setup(start = '2026-12-07T12:00:00Z') {
     setRoutines: async (table: RunnerRoutine[]) => { runner.table = table; return true; }, firedRoutines: async () => ({ runs: runner.fired.splice(0), forget: (ids: string[]) => { runner.forgotten.push(...ids); } }) };
   let useRunner = false;
   // The Tasks board and the window, for task routines: a channel opened runs until the test stops it.
-  const spawns: { botId: string; args: string[]; stdin: string }[] = [];
+  const spawns: { botId: string; args: string[]; cwd: string; stdin: string }[] = [];
   const board = { tasks: [] as Task[], opened: [] as Omit<ScheduledRunRequest, 'requestId'>[], running: new Set<string>(), full: false, refuse: '' };
   const host: BotHost = {
     ready: () => true, held: () => null,
     deliver: async (request, turn) => { delivered.push(request); turns.push(turn); return answer; },
-    prepare: async (bot, args, stdin) => { const spawn = { file: 'claude', args: args(info), cwd: '/bots/home', env: { PATH: '/bin' }, stdin }; spawns.push({ botId: bot.id, ...spawn }); return spawn; },
+    // In the bot's real folder, as the app starts it (main.ts, `prepare`): a routine's `gh` is checked against where its run starts.
+    prepare: async (bot, args, stdin) => { const spawn = { file: 'claude', args: args(info), cwd: service.store.folderOf(bot), env: { PATH: '/bin' }, stdin }; spawns.push({ botId: bot.id, ...spawn }); return spawn; },
     run: () => ({ done: Promise.resolve(output), stop: () => {} }),
     runner: () => useRunner ? runner : null,
     memoryTitles: () => ['Shipped 1.61.0'], writeMemory: (key, title) => { notes.push({ key, title }); },
@@ -359,15 +360,15 @@ describe('BotService', () => {
       expect(service.fire(bot.id, routine.id, 'GitHub: pull request #12 opened in app/api', 'Pull request #12 in app/api')).toBe(true); await flush();
       if (engine === 'claude') {
         const settings = JSON.parse(heard[0].args[heard[0].args.indexOf('--settings') + 1]) as { hooks: { PreToolUse: { hooks: { args: string[] }[] }[] } }; const word = settings.hooks.PreToolUse[0].hooks[0].args.at(-1); const say = (command: string, cwd = service.store.folderOf(bot)) => ghAnswer(word, JSON.stringify({ cwd, tool_name: 'Bash', tool_input: { command } }));
-        expect(say('gh pr diff 12 -R app/api')).toContain('"allow"'); expect(say('gh pr diff 12'), 'in its own folder').toContain('"allow"'); expect(say('gh pr diff 12', env.root), 'in another').toBe(''); expect(say('gh pr diff 12 -R app/private')).toBe(''); expect(heard[0].args.join()).toContain('`app/web`, `app/api`'); expect(heard[0].stdin).toContain('With `gh`, name the repository');
+        expect(say('gh pr diff 12', env.spawns[0].cwd), 'where the run starts').toContain('"allow"'); expect(say('gh pr diff 12 -R app/api')).toContain('"allow"'); expect(say('gh pr diff 12'), 'in its own folder').toContain('"allow"'); expect(say('gh pr diff 12', env.root), 'in another').toBe(''); expect(say('gh pr diff 12 -R app/private')).toBe(''); expect(heard[0].args.join()).toContain('`app/web`, `app/api`'); expect(heard[0].stdin).toContain('With `gh`, name the repository');
       } else expect(env.delivered.at(-1)?.message, engine).toContain('With `gh`, name the repository');
     }
   });
   it('holds a routine’s gh to the same check while Trace is closed', async () => {
     const { service, runner, runnerOn, root } = setup('2026-12-07T12:00:00Z'); runnerOn(); (service as unknown as { host: BotHost }).host.ghCheck = { command: '/kit/gh-check', args: [] };
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0]; const made = fromTemplate('daily-standup', templateAnswers('daily-standup', { timezone: 'Europe/London', engine: { engine: 'claude', model: '' } })).routines[0];
-    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: made }); await service.tick(); const args = runner.table![0].spawn.args; const settings = JSON.parse(args[args.indexOf('--settings') + 1]) as { permissions: { allow: string[] }; hooks: { PreToolUse: { hooks: { command: string; args: string[] }[] }[] } };
-    const hook = settings.hooks.PreToolUse[0].hooks[0]; expect(hook.command).toBe('/kit/gh-check'); const say = (cwd: string) => ghAnswer(hook.args[0], JSON.stringify({ cwd, tool_name: 'Bash', tool_input: { command: 'gh pr list' } })); expect(say(service.store.folderOf(bot))).toContain('"allow"'); expect(say(root), 'in another folder').toBe(''); expect(settings.permissions.allow.join()).not.toContain('gh ');
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: made }); await service.tick(); const { args, cwd } = runner.table![0].spawn; const settings = JSON.parse(args[args.indexOf('--settings') + 1]) as { permissions: { allow: string[] }; hooks: { PreToolUse: { hooks: { command: string; args: string[] }[] }[] } };
+    const hook = settings.hooks.PreToolUse[0].hooks[0]; expect(hook.command).toBe('/kit/gh-check'); const say = (cwd: string) => ghAnswer(hook.args[0], JSON.stringify({ cwd, tool_name: 'Bash', tool_input: { command: 'gh pr list' } })); expect(say(cwd), 'where the run starts').toContain('"allow"'); expect(say(service.store.folderOf(bot))).toContain('"allow"'); expect(say(root), 'in another folder').toBe(''); expect(settings.permissions.allow.join()).not.toContain('gh ');
   });
   it('gives the Daily standup its project’s open tasks for every agent, and a routine of the person’s own none', async () => {
     const { service, board, spawns, delivered, root } = setup('2026-12-07T13:00:20Z'); const project = path.join(root, 'project'); const elsewhere = path.join(root, 'elsewhere'); fs.mkdirSync(project); fs.mkdirSync(elsewhere);

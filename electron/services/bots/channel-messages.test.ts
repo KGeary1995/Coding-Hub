@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CHANNEL_ROUTINE, channelHeadOf, channelLabel, MAX_CHANNEL_MESSAGE, PRINT_RULE } from '../../../shared/bot-channel';
+import { BUILD_RULES, CHANNEL_ROUTINE, channelHeadOf, channelLabel, MAX_CHANNEL_MESSAGE, PRINT_RULE } from '../../../shared/bot-channel';
 import { botPrompt, type BotData, type BotEngine, type BotInput, type RoutineInput } from '../../../shared/bots';
 import { botTemplate } from '../../../shared/bot-templates';
 import type { EngineInfo } from '../../../shared/ipc';
@@ -57,9 +57,9 @@ describe('messages from channels', () => {
   it('asks nobody: the bot may run its own routines’ read-only commands and is told so; a routine’s run is not handed that', async () => {
     const env = await setup(); env.send('Check it'); await flush(); expect(env.turns[0].level).toBe('ask'); expect(env.turns[0].alone, 'printing lines, with no routine of its own').toEqual([PRINT_RULE]); expect(env.delivered[0].message).toContain('Nobody is asked to approve anything'); expect(env.delivered[0].message).toContain('You may also run `sed -n`. ');
     const template = botTemplate('pr-reviewer').routine!; const routine = (instruction: string): RoutineInput => ({ name: 'Review', instruction, trigger: { kind: 'github', repos: ['octo/app'], events: ['pr-opened'] }, target: 'chat', paused: false });
-    for (const engine of ['claude', 'codex'] as const) for (const [instruction, rules] of [[template.instruction, template.allow], ['Do as you like.', []]] as const) {
+    for (const chosen of [{ engine: 'claude', model: '' }, { engine: 'codex', model: '' }, { engine: 'custom', agent: 'hermes', model: '' }] as BotEngine[]) for (const [instruction, rules] of [[template.instruction, template.allow], ['Do as you like.', []]] as const) {
       // Rules come from a template's routine as shipped; one the person rewrote brings none, as on its own run.
-      const own = await setup({ engine: { engine, model: '' } as BotEngine }); await own.service.execute({ action: 'bot-routine-save', botId: own.bram.id, routine: routine(instruction) });
+      const { engine } = chosen; const own = await setup({ engine: chosen }); await own.service.execute({ action: 'bot-routine-save', botId: own.bram.id, routine: routine(instruction) });
       own.send('Check it'); await flush(); expect(own.turns[0].alone, engine).toEqual([...rules, PRINT_RULE]); expect(own.delivered[0].message.includes('`gh pr view`'), engine).toBe(rules.length > 0);
       own.service.chatEvent(own.bram.chatSessionId, 'done'); await flush(); const saved = own.service.data().bots[0].routines[0]; await own.service.execute({ action: 'bot-run-now', botId: own.bram.id, routineId: saved.id }); await flush(); expect(own.turns.at(-1)).not.toHaveProperty('alone');
     }
@@ -159,6 +159,9 @@ describe('messages from channels', () => {
       // On, but in the main checkout: never there.
       expect((await save({ channelEdits: true })).channelEdits).toBe(true); expect(await ask(), engine).toEqual(no);
       await save({}, { folder: own }); expect(await ask(), engine).toEqual(yes);
+      // With its own routines' commands and printing lines beside what building needs.
+      const template = botTemplate('pr-reviewer').routine!; const routineId = (await env.service.execute({ action: 'bot-routine-save', botId: env.bram.id, routine: { name: 'Review', instruction: template.instruction, trigger: { kind: 'github', repos: ['octo/app'], events: ['pr-opened'] }, target: 'chat', paused: false } }) as BotData).bots[0].routines[0].id;
+      expect(await ask(), engine).toEqual(yes); expect([...env.turns.at(-1)!.alone!].sort(), engine).toEqual([...new Set([...template.allow, PRINT_RULE, ...BUILD_RULES])].sort()); await env.service.execute({ action: 'bot-routine-delete', botId: env.bram.id, routineId });
       // Never above Allow edits, and not for a bot at Ask.
       await save({}, { permissions: 'full' }); expect(await ask(), engine).toEqual(yes); await save({}, { permissions: 'ask', routineLevel: 'ask' }); expect(await ask(), engine).toEqual(no); await save({}, { permissions: 'edits' });
       // A bot that runs an added agent, even in a copy, does not.
