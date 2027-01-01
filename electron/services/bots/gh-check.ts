@@ -13,16 +13,24 @@ import { githubRepo } from '../../../shared/bots';
 export const isGitHubRule = (rule: string) => rule.startsWith('Bash(gh ');
 /** The program of the hook and what comes before the rules (exec form: no shell reads it). */
 export interface GhCheck { command: string; args: string[] }
-/** The rules and repositories as one word that no shell or batch file acts on. */
-const packed = (rules: readonly string[], repos: readonly string[]) => Buffer.from(JSON.stringify({ rules, repos })).toString('base64url');
+/** The hook for one run, which works in `folder`. */
+export interface RunGhCheck extends GhCheck { folder: string }
+/** The rules, repositories and folder as one word that no shell or batch file acts on. */
+const packed = (rules: readonly string[], repos: readonly string[], folder: string) => Buffer.from(JSON.stringify({ rules, repos, folder })).toString('base64url');
 /** The `hooks` of such a run's `--settings`. */
-export const ghHooks = (check: GhCheck, rules: readonly string[], repos: readonly string[] = []) => ({ PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: check.command, args: [...check.args, packed(rules, repos)], timeout: 20 }] }] });
+export const ghHooks = (check: RunGhCheck, rules: readonly string[], repos: readonly string[] = []) => ({ PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: check.command, args: [...check.args, packed(rules, repos, check.folder)], timeout: 20 }] }] });
+/**
+ * Whether a command runs in the run's own folder: `gh` with no repository named reads that of the folder it is in, and a run can
+ * go to another. Not in a folder inside it either, which can be a checkout of its own (a submodule, a copy). By their real paths, as
+ * the system writes them (links, and letter case and slashes on Windows); it throws for a folder that is not there.
+ */
+const inOwnFolder = (cwd: unknown, folder: unknown) => typeof cwd === 'string' && typeof folder === 'string' && fs.realpathSync.native(cwd) === fs.realpathSync.native(folder);
 /** What the hook answers to Claude Code's line about a tool: an allowance, or nothing. */
 export function ghAnswer(word: string | undefined, input: string): string {
   try {
-    const given = JSON.parse(Buffer.from(word ?? '', 'base64url').toString('utf8')) as { rules?: unknown; repos?: unknown }; const words = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
-    const rules = words(given.rules).filter(isGitHubRule); const asked = JSON.parse(input) as { tool_name?: unknown; tool_input?: unknown };
-    if (asked.tool_name !== 'Bash' || !allowedAlone(rules, 'Bash', asked.tool_input, '', words(given.repos).filter(githubRepo))) return '';
+    const given = JSON.parse(Buffer.from(word ?? '', 'base64url').toString('utf8')) as { rules?: unknown; repos?: unknown; folder?: unknown }; const words = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+    const rules = words(given.rules).filter(isGitHubRule); const asked = JSON.parse(input) as { cwd?: unknown; tool_name?: unknown; tool_input?: unknown };
+    if (asked.tool_name !== 'Bash' || !allowedAlone(rules, 'Bash', asked.tool_input, '', words(given.repos).filter(githubRepo)) || !inOwnFolder(asked.cwd, given.folder)) return '';
     return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'One of this routine’s read-only commands, for a repository it may read.' } });
   } catch { return ''; }
 }
