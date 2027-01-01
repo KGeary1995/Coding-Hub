@@ -178,7 +178,7 @@ export class DriveMirror {
       const [local, old] = await Promise.all([this.local.file(project, id), from.file(project, id)]); if (!old) return;
       if (!old.holds || local?.holds !== old.holds) { differ.add(id); return; }
       if (!await to.file(project, id)) await to.put(project, id, old.holds, old.archived);
-      if ((await to.file(project, id))?.holds === old.holds) await fs.promises.unlink(old.file); else differ.add(id);
+      if ((await to.file(project, id))?.holds === old.holds) await fs.promises.unlink(old.file).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error; /* Another computer, or a turn cut short that was still ending, deleted it first: it is as it should be. */ }); else differ.add(id);
     }));
     return { differ, strange };
   }

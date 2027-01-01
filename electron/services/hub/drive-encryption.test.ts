@@ -76,6 +76,11 @@ describe('encrypted notes on Google Drive', () => {
     // One of the rest is not whole yet: it is not taken for the note, and stays.
     const again = mac.start(); await again.drive.sweep(); expect(files()).toHaveLength(20); expect(files().every((name) => name.endsWith('.sealed'))).toBe(true); expect(everything()).not.toContain('Secret'); expect(mac.notes.list('clinic')).toHaveLength(20); expect(again.keys.state().pending).toEqual([]);
   });
+  it('goes on when a plain copy it turned over was deleted by another first', async () => {
+    const { computer, plain, files, everything, folder } = setup(); const mac = computer('mac'); for (let i = 0; i < 20; i++) plain.write('clinic', `Note ${i}`, 'Secret words', 'claude');
+    const unlink = fs.promises.unlink; let raced = 0; vi.spyOn(fs.promises, 'unlink').mockImplementation(async (file) => { if (String(file).startsWith(folder) && String(file).endsWith('.json') && ++raced % 2) await unlink(file); return unlink(file); });
+    await mac.on(); vi.restoreAllMocks(); expect(raced).toBe(20); expect(files()).toHaveLength(20); expect(files().every((name) => name.endsWith('.sealed'))).toBe(true); expect(everything()).not.toContain('Secret'); expect(mac.notes.list('clinic')).toHaveLength(20); expect(mac.keys.state().pending).toEqual([]);
+  });
   it('names the key on Drive at the next sync when it stopped right after choosing, and deletes no plain copy whose encrypted one does not read back', async () => {
     const { computer, base, files } = setup(); const mac = computer('mac'); mac.notes.write('clinic', 'One', 'Body', 'claude'); await mac.drive.syncLater('clinic'); const rename = fs.promises.rename; vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => { if (String(to).endsWith(LOCK_FILE)) throw Object.assign(new Error('Stopped'), { code: 'EIO' }); return rename(from, to); });
     await expect(mac.drive.lockOn()).rejects.toThrow('Stopped'); vi.restoreAllMocks(); expect(fs.existsSync(path.join(base, LOCK_FILE))).toBe(false); const next = mac.start(); expect((await next.drive.lock()).on).toBe(true);
