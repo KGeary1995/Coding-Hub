@@ -476,6 +476,18 @@ describe('phone remote', () => {
     const refused = await change({ sessionId: 's1', model: 'refused' }); expect(refused.status).toBe(409); expect((await refused.json() as { error: string }).error).toContain('only while the channel is stopped');
   });
 
+  it.each(['phone', 'computer'] as const)("takes an added agent's model names for its own channel from a %s, and no others' (AGENT_MODEL)", async (kind) => {
+    const { server } = await remote(); const changes: unknown[] = []; const host = (server as unknown as { host: RemoteHost }).host; const engines = ['claude', 'codex', 'gemini', 'custom', 'shell'] as const;
+    host.sessions = () => engines.map((engine) => ({ id: engine, title: engine, engine })); host.botChats = () => ['bot']; host.channelSettings = async () => null; host.changeChannel = async (change) => { changes.push(change); };
+    await server.setEnabled(true); const token = kind === 'phone' ? await runner(server) : await computer(server);
+    const change = async (sessionId: string, model: string, more = {}) => (await fetch(base(server) + '/api/channel-settings', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, model, ...more }) })).status;
+    for (const model of ['ollama:llama3@latest', 'vendor/big+fast@1', 'plain', 'x'.repeat(120), '']) { expect(await change('custom', model), model).toBe(200); expect(changes.splice(0)).toEqual([{ sessionId: 'custom', model }]); }
+    // It becomes a launch argument: nothing that reads as an option, no space, and nothing its saved channel could not hold (brackets, over 120).
+    for (const model of ['--bad', '-m', '@latest', '+fast', 'two words', ' padded@1', 'padded@1 ', 'a@1\n', 'a@1;rm', 'sonnet[1m]', 'x'.repeat(121)]) expect(await change('custom', model), JSON.stringify(model)).toBe(400);
+    // The others keep their limits; a bot's chat, whose agent is not known here, has theirs. The rest of a refused change is not made either.
+    for (const id of ['claude', 'codex', 'gemini', 'shell', 'bot']) { for (const model of ['opus@latest', 'big+fast', '--bad', 'two words', 'x'.repeat(161)]) expect(await change(id, model, { title: 'New' }), `${id} ${model}`).toBe(400); expect(changes).toEqual([]); for (const model of ['sonnet[1m]', 'x'.repeat(160), '']) expect(await change(id, model), `${id} ${model}`).toBe(200); expect(changes.splice(0)).toHaveLength(3); }
+  });
+
   it("keeps a phone's size when an old stream of it closes while a newer one follows the channel", async () => {
     const { server, running } = await remote(); const resizes: number[][] = [];
     Object.assign(running[0], { cols: 120, rows: 40 });

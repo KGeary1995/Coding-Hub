@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '../../shared/types';
 import type { ChainStep, RoundTableState } from '../../shared/chat';
+import { channelConfigSchema } from '../../shared/schemas';
 
 const spy = vi.hoisted(() => ({ tasks: [] as string[], handoffs: [] as string[] }));
 vi.mock('../state/task-store', async (original) => ({ ...(await original<typeof import('../state/task-store')>()), taskTurnDone: async (id: string) => { spy.tasks.push(id); } }));
@@ -102,6 +103,11 @@ describe('a channel’s folder chosen from another computer or a phone', () => {
       expect(await remoteSettings({ sessionId: stopped.id, model: 'gpt-6.2-sol' })).toBeUndefined(); expect(models()[1]).toBe('gpt-6.2-sol');
       expect(await remoteSettings({ sessionId: terminal.id, model: 'claude-haiku-5-5' })).toMatch(/only while the channel is stopped/); expect(chat).toHaveBeenCalledTimes(1);
     } finally { vi.unstubAllGlobals(); }
+  });
+  it('keeps an added agent’s model with @ and + in its stopped channel, as its saved workspace takes it', async () => {
+    const stopped = createSession('custom', undefined, { id: 'fake-acp', name: 'Fake' }); useWorkspaceStore.setState({ sessions: [stopped], persistenceReady: true, rootDirectory: '/project' });
+    expect(await remoteSettings({ sessionId: stopped.id, model: 'vendor/big+fast@1' })).toBeUndefined(); const { config } = useWorkspaceStore.getState().sessions[0];
+    expect(config).toMatchObject({ engine: 'custom', model: 'vendor/big+fast@1' }); expect(channelConfigSchema.safeParse(config).success).toBe(true);
   });
   it('moves a stopped channel to the folder, and keeps a running one where it is', async () => {
     const stopped = createSession('claude'); const busy = running(createSession('claude'));

@@ -6,7 +6,7 @@ import type { RunReference, RunningSession } from '../../../shared/ipc';
 import type { ChannelControl, LinkedComputerEvent } from '../../../shared/remote';
 import type { AgentLook } from '../../../shared/agent-look';
 import type { RemoteBotChat } from '../../../shared/bot-chat';
-import { RemoteServer, type RemoteHost } from './remote-server';
+import { channelChangeSchema, RemoteServer, type RemoteHost } from './remote-server';
 import { INPUT_TIMEOUT, LINK_LIMIT, LinkFailed, LinkedComputers, connectionError, isOldTrace, linkableAddress, siblingOrigin, tailnetOf } from './linked-computers';
 import { HubError } from '../cli/engine-adapter';
 import { ChatReplayBuffer } from './chat-replay';
@@ -172,6 +172,20 @@ describe('linked computers', () => {
     (mac as unknown as { fetcher: unknown }).fetcher = async () => new Response(JSON.stringify({ error: 'Not found.' }), { status: 404 });
     await expect(mac.settings(PC, 'pc-1')).rejects.toMatchObject({ code: 'LINK_OLD', message: expect.stringContaining('Obsidian-Halo') });
     await expect(mac.changeSettings(PC, { sessionId: 'pc-1', title: 'x' })).rejects.toMatchObject({ code: 'LINK_OLD' });
+  });
+  it('changes an added agent’s channel there to a model with @ and +, from this window and from a phone of this computer, and no other agent’s', async () => {
+    const pc = await computer(PC, 'Studio-PC', 'own'); const host = (pc.server as unknown as { host: RemoteHost }).host; const changes: unknown[] = []; const model = 'vendor/big+fast@1';
+    const engines = ['custom', 'claude', 'codex', 'gemini'] as const; host.sessions = () => engines.map((engine) => ({ id: engine, title: engine, engine })); host.running = () => [];
+    host.channelSettings = async (sessionId) => ({ sessionId, title: sessionId, engine: sessionId as typeof engines[number], chat: true, running: false, model, models: [] }); host.changeChannel = async (change) => { changes.push(change); };
+    const here = new RemoteServer(temporary(), { sessions: () => [], running: () => [], write: () => {}, channelSettings: async () => null, changeChannel: async () => {} }, 0, '', async () => 'sent'); cleanup.push(() => here.stop()); await here.setEnabled(true);
+    const mac = new LinkedComputers(temporary(), () => ({ id: MAC, name: 'MacBook' }), () => [{ id: PC, name: 'Studio-PC', url: pc.url }], () => {}, { output: () => {}, resize: () => {}, changed: () => here.relayChanged() }); cleanup.push(() => mac.stop()); here.setRelay(mac); await mac.link(PC, pc.server.pair('computer').pairing!.code);
+    await until(() => here.channels('phone').some((channel) => channel.sessionId === 'custom'), 'the linked channels');
+    // This window's request, as main.ts reads it (`linked-change`), then sent on.
+    const change = channelChangeSchema.parse({ sessionId: 'custom', model }); expect(await mac.changeSettings(PC, change)).toMatchObject({ model }); expect(changes.splice(0)).toEqual([change]);
+    const token = await runningPhone(here); const ask = async (sessionId: string, name = model) => (await fetch(`http://127.0.0.1:${here.address}/api/channel-settings`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, model: name }) })).status;
+    expect(await ask('custom')).toBe(200); expect(changes.splice(0)).toEqual([change]); expect(await ask('custom', '--bad')).toBe(400);
+    for (const sessionId of ['claude', 'codex', 'gemini']) { await expect(mac.changeSettings(PC, { sessionId, model }), sessionId).rejects.toMatchObject({ code: 'LINK_FAILED', status: 400 }); expect(await ask(sessionId), sessionId).toBe(400); }
+    for (const bad of ['--bad', 'two words', 'a@1 ']) expect(channelChangeSchema.safeParse({ sessionId: 'custom', model: bad }).success, bad).toBe(false); expect(changes).toEqual([]);
   });
   it.each(['claude', 'codex', 'gemini'] as const)('lists the models a new %s chat there can start with, and says to update a Trace that cannot', async (engine) => {
     const pc = await computer(PC, 'Studio-PC', 'pc-1'); const asked: unknown[] = []; const host = (pc.server as unknown as { host: RemoteHost }).host; const list = { models: [{ id: 'one', name: 'One', efforts: ['low', 'high'] }], defaults: { model: 'one' } };
