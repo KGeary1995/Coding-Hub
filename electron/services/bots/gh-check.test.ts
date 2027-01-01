@@ -30,6 +30,9 @@ describe('a routine’s gh commands in a Claude Code run on its own', () => {
     const check = writeGhCheck(path.join(root, 'bin'), process.execPath, script)!; const hook = ghHooks(check, RULES).PreToolUse[0].hooks[0]; const ran = spawnSync(hook.command, hook.args, { input: '{"a":1}', encoding: 'utf8', timeout: 20_000 });
     expect(ran.stderr).toBe(''); expect(JSON.parse(ran.stdout)).toEqual(['1', word, '{"a":1}']);
   });
+  it('is written again at each start, for a Trace that has moved', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-check-')); roots.push(root); for (const [platform, name] of [['darwin', 'gh-check'], ['win32', 'gh-check.cmd']] as const) { writeGhCheck(root, '/old/Trace', '/old/s.js', platform); writeGhCheck(root, '/new/Trace', '/new/s.js', platform); const text = fs.readFileSync(path.join(root, name), 'utf8'); expect(text).toContain('"/new/Trace" "/new/s.js"'); expect(text).not.toContain('/old/'); }
+  });
   it('is left out where its launcher cannot be written or a path could be read as more than one', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-check-')); roots.push(root); fs.writeFileSync(path.join(root, 'file'), '');
     expect(writeGhCheck(path.join(root, 'file'), '/p', '/s')).toBeNull(); expect(writeGhCheck(root, '/p/$(x)', '/s', 'darwin')).toBeNull(); expect(writeGhCheck(root, 'C:\\100%PATH%\\Trace.exe', 'C:\\s.js', 'win32')).toBeNull();

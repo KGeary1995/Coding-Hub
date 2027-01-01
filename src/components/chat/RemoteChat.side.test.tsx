@@ -28,6 +28,13 @@ describe('a question asked on the side as /btw, whose copy cannot start', () => 
     await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click(); }); await act(async () => changeDraft('lead', (draft) => ({ ...draft, text: written }))); await act(async () => say(side('exited'))); await act(async () => answer());
     expect(chatDraft('lead').text).toBe(left);
   });
+  it('goes back before another one that came after something else had taken its place', async () => {
+    say(null); changeDraft('lead', () => ({ text: '/btw too soon?', images: [] })); let answer = () => {}; const host = document.body.appendChild(document.createElement('div')); const root = createRoot(host); cleanup = () => { act(() => root.unmount()); host.remove(); };
+    await act(async () => { root.render(<RemoteChat sessionId="lead" runId="r" engine="claude" running send={async () => {}} aside={() => new Promise<void>((resolve) => { answer = resolve; })} />); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click(); }); const write = (text: string) => act(async () => changeDraft('lead', (draft) => ({ ...draft, text })));
+    await write('Go on'); await act(async () => answer()); await write('/btw and this?'); await act(async () => say(side('exited')));
+    expect(chatDraft('lead').text).toBe('/btw too soon?\n\n/btw and this?');
+  });
   it('goes back before another one written after it was taken', async () => {
     say(null); changeDraft('lead', () => ({ text: '/btw too soon?', images: [] })); const host = document.body.appendChild(document.createElement('div')); const root = createRoot(host); cleanup = () => { act(() => root.unmount()); host.remove(); };
     await act(async () => { root.render(<RemoteChat sessionId="lead" runId="r" engine="claude" running send={async () => {}} aside={async () => {}} />); });

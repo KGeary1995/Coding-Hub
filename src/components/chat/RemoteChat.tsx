@@ -210,7 +210,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
     if (step.kind === 'compact') { setSending(true); pinned.current = true; const done = await act({ action: 'compact', sessionId, runId: runId! }); if (done) finish(); setSending(false); return done; }
     // `/btw <question>` is asked on the side, beside a reply too, not in this conversation.
     const btw = asideable && !attached.length ? sideQuestion(message) : null;
-    if (btw !== null) { setSending(true); const opened = await openSide(btw); if (opened) { finish(); if (!again && chatDraft(draftKey).text) setFirst((current) => current && { ...current, stayed: true }); } setSending(false); return opened; }
+    if (btw !== null) { setSending(true); const opened = await openSide(btw); if (opened) { finish(); if (!again && sideQuestion(chatDraft(draftKey).text) !== null) setFirst((current) => current && { ...current, stayed: true }); } setSending(false); return opened; }
     // Gemini and other custom agents answer one message at a time: one written during a reply is held, joined with any held before it, and sent once the reply has ended (below).
     if (chat.busy && !table && !joinsReply(engine, agentId)) { hold(holdMessage(chatWaiting.get(draftKey) ?? null, message, attached)); setError(''); finish(); return true; }
     setSending(true); pinned.current = true;
