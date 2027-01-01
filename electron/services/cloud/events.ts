@@ -1,8 +1,8 @@
 import { CLOUD_REST, type CloudItem, type CloudState } from '../../../shared/cloud-sessions';
 
 /** One page of a session's events, as Claude Code's own tool writes them (events.test.ts has real ones). */
-export interface CloudPage { items: CloudItem[]; first?: string; last?: string; more: boolean; state?: CloudState; /** What Claude Code answered to commands, in order, and the commands it has not answered yet. */ changes?: CloudChange[]; waiting?: string[]; /** For the calls still open before this page: their results, in order, and whether their turn ended, so that the rest get none any more. */ answers?: CloudAnswer[]; over?: true }
-interface CloudAnswer { output?: string; failed?: true }
+export interface CloudPage { items: CloudItem[]; first?: string; last?: string; more: boolean; state?: CloudState; /** What Claude Code answered to commands, in order, and the commands it has not answered yet. */ changes?: CloudChange[]; waiting?: string[]; /** For the calls still open before this page: their results, in order, and whether their turn ended, so that the rest get none any more. */ answers?: CloudAnswer[]; over?: true; /** The turn of the page before ended before anything else came. */ closed?: true }
+interface CloudAnswer { output?: string; failed?: true; together?: true }
 export interface CloudChange { kind: 'model' | 'effort'; value: string; ok: boolean }
 /** `, start only`: a long event, of which the tool gives no more (seen 2027-01-01). */
 const HEAD = /^\[(.+?)(?: (\d{4}-\d\d-\d\d) (\d\d:\d\d) UTC)?(, start only)?\]$/;
@@ -22,6 +22,10 @@ export const MODEL_SET = /^Set model to /; export const EFFORT_SET = /^Set effor
 type Tool = Extract<CloudItem, { kind: 'tool' }>;
 /** Whether a call still waits for its result. */
 export const isOpen = (item: CloudItem): item is Tool => item.kind === 'tool' && item.output === undefined && !item.ended;
+/** Calls made side by side are answered as each is done, not in their order (seen 2027-01-01), and a result names none: which got whose is then a guess, and is said to be one. */
+const guess = (items: readonly CloudItem[]) => { for (const item of items) if (isOpen(item)) item.together = true; };
+/** Marks where a turn of Claude's ended; the answer to a change of model is a note, and no such turn. */
+const close = (item?: CloudItem) => { if (item?.kind === 'assistant' || item?.kind === 'tool') item.last = true; };
 const end = (items: readonly CloudItem[]) => { for (const item of items) if (isOpen(item)) item.ended = true; };
 
 /**
@@ -44,7 +48,7 @@ export function readEvents(output: string, waiting: readonly string[] = [], call
   for (const { label, at, start, body } of blocks) {
     const text = body.join('\n').trim(); const call = /^Claude calls (.+)$/.exec(label); const kept = (limit: number, whole = text) => `${cut(whole, limit)}${start ? `\n${CLOUD_REST}` : ''}`;
     if (label === 'no messages on this page') continue;
-    if (label === 'turn ended') { page.state = 'done'; over(); continue; }
+    if (label === 'turn ended') { page.state = 'done'; over(); if (items.length) close(items.at(-1)); else page.closed = true; continue; }
     if (label === 'turn stopped or failed') { page.state = 'failed'; over(); continue; }
     page.state = 'working'; const message = label === 'message to Claude' || label === EITHER;
     if (call) items.push({ kind: 'tool', name: call[1].slice(0, 120), input: kept(TOOL_LIMIT), at });
@@ -52,8 +56,9 @@ export function readEvents(output: string, waiting: readonly string[] = [], call
     else if (message && NOTIFIED.test(text)) items.push({ kind: 'note', text: SUMMARY.exec(text)?.[1].replace(/\s+/g, ' ').trim().slice(0, 300) || 'A task in the background sent word.', at });
     else if (label === 'tool output' || label === 'tool error' || (label === EITHER && (calls > 0 || items.some(isOpen)))) {
       const result = { output: kept(TOOL_LIMIT), ...(label === 'tool error' ? { failed: true as const } : {}) };
-      // Calls made together are answered in their order, those of an earlier page first.
-      if (calls > 0) { calls--; (page.answers ??= []).push(result); continue; }
+      // The first open call gets it, those of an earlier page first.
+      const together = calls + items.filter(isOpen).length > 1; if (together) guess(items);
+      if (calls > 0) { calls--; (page.answers ??= []).push({ ...result, ...(together ? { together: true as const } : {}) }); continue; }
       const call = items.find(isOpen); if (call) Object.assign(call, result); else items.push({ kind: 'tool', name: 'Result', input: '', ...result, at });
     } else if (message) { if (COMMAND.test(text)) open.push(text); else if (text) items.push({ kind: 'user', text: kept(TEXT_LIMIT), at, ...(label === EITHER ? { unsure: true as const } : {}) }); }
     else if (label === 'Claude') {
@@ -72,15 +77,17 @@ export function readEvents(output: string, waiting: readonly string[] = [], call
  * none any more). `after` may also have been read knowing nothing of the calls before it (Show earlier messages), and gave its own
  * calls the results of those: each then moves on by one.
  */
-export function joinItems(before: readonly CloudItem[], after: readonly CloudItem[], { answers = [], over = false }: Pick<CloudPage, 'answers'> & { over?: boolean } = {}): CloudItem[] {
+export function joinItems(before: readonly CloudItem[], after: readonly CloudItem[], { answers = [], over = false, closed = false }: Pick<CloudPage, 'answers'> & { over?: boolean; closed?: boolean } = {}): CloudItem[] {
   const items: CloudItem[] = before.map((item) => ({ ...item })); let stopped = false;
-  for (const answer of answers) { const call = items.find(isOpen); if (call) Object.assign(call, answer); }
+  if (closed) close(items.at(-1));
+  for (const answer of answers) { if (answer.together) guess(items); const call = items.find(isOpen); if (call) Object.assign(call, answer); }
   for (const item of after) {
     if (item.kind === 'note' && item.text === STOPPED) stopped = true;
     let result: CloudAnswer | null = item.kind === 'tool' ? item.name === 'Result' && !item.input ? { output: item.output, failed: item.failed } : null : item.unsure ? { output: item.text, failed: undefined } : null;
     const first = result && !stopped ? items.findIndex(isOpen) : -1; if (!result || first < 0) { items.push({ ...item }); continue; }
     // From the first open call on, each answered one gives its result to the one before it, and the last takes this one.
     const chain = items.slice(first).filter((other, at): other is Tool => other.kind === 'tool' && (at === 0 || other.output !== undefined));
+    if (chain.length > 1 || items.filter(isOpen).length > 1) { guess(items); for (const call of chain) call.together = true; }
     for (const call of chain.reverse()) { const had = { output: call.output, failed: call.failed }; call.output = result.output; if (result.failed) call.failed = true; else delete call.failed; result = had; }
   }
   if (over || stopped) end(items.slice(0, before.length)); return items;

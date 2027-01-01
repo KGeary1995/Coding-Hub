@@ -14,14 +14,29 @@ export const CLOUD_LEVEL_HELP: Record<CloudLevel, string> = {
 export const cloudLevelsFor = (engine: string) => engine === 'claude' ? CLOUD_LEVELS : engine === 'gemini' ? CLOUD_LEVELS.filter((level) => level !== 'auto') : [];
 
 export type CloudItem =
-  | { kind: 'user' | 'assistant' | 'note'; text: string; at: string | null; failed?: true; /** Claude Code did not say whether it is a message or a tool's result, and no call was open. */ unsure?: true }
-  | { kind: 'tool'; name: string; input: string; output?: string; failed?: true; /** Its turn ended before it gave anything. */ ended?: true; at: string | null };
+  | { kind: 'user' | 'assistant' | 'note'; text: string; at: string | null; failed?: true; /** The turn ended after it. */ last?: true; /** Claude Code did not say whether it is a message or a tool's result, and no call was open. */ unsure?: true }
+  | { kind: 'tool'; name: string; input: string; output?: string; failed?: true; /** Its turn ended before it gave anything. */ ended?: true; /** Others were open when a result came, and Claude Code does not say whose it was: they may be swapped. */ together?: true; last?: true; at: string | null };
 /** Said where only the start of something was given. */
 export const CLOUD_REST = '… The rest is on claude.ai.';
 /** Whether a message as it was read back is this one: Claude Code may give only its start, and may put a backslash in it. */
 export function sameMessage(read: string, own: string): boolean {
   const plain = (text: string) => text.replace(/[\s\\]+/g, ''); const cut = read.endsWith(CLOUD_REST); const start = plain(cut ? read.slice(0, -CLOUD_REST.length).replace(/(?:…|\.{3})\s*$/, '') : read);
   return cut ? start !== '' && plain(own).startsWith(start) : start === plain(own);
+}
+/** What a call says of itself, or is answered, when it goes on in the background (Claude Code 2.1.358). */
+const BACKGROUND = /"run_in_background":\s*true/; const IN_BACKGROUND = /^(?:Command running in background|Async agent launched)/;
+/** How long after its last word a session may still go on by itself. */
+const MAY_GO_ON = 3_600_000;
+/**
+ * How long ago the last word came of a Claude Code session whose turn ended while something it started may still run in the
+ * background: once that is done, Claude goes on by itself. Nothing says whether it still runs, so each turn that came by itself
+ * since the person's last message counts as one of them done, and after an hour without a word none is waited for. Null: it waits for nothing.
+ */
+export function mayGoOn(session: Pick<CloudSession, 'engine' | 'state' | 'items'>, now = Date.now()): number | null {
+  if (session.engine !== 'claude' || session.state !== 'done') return null;
+  const since = session.items.slice(session.items.map((item) => item.kind).lastIndexOf('user') + 1); const last = Date.parse(session.items.map((item) => item.at).filter(Boolean).at(-1) ?? '');
+  const started = since.filter((item) => item.kind === 'tool' && (BACKGROUND.test(item.input) || IN_BACKGROUND.test(item.output ?? ''))).length; if (started < Math.max(1, since.filter((item) => item.last).length)) return null;
+  const ago = Math.max(0, now - last); return ago < MAY_GO_ON ? ago : null;
 }
 /** `unknown`: it has not been read yet. */
 export type CloudState = 'unknown' | 'working' | 'done' | 'failed';

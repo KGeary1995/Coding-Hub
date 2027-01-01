@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { CloudOff, ExternalLink, GitBranch, Laptop, LoaderCircle, RefreshCw, Send, ShieldCheck } from 'lucide-react';
-import { CLOUD_LEVEL_LABEL, CLOUD_SITE, type CloudItem, type CloudSession } from '../../../shared/cloud-sessions';
+import { CLOUD_LEVEL_LABEL, CLOUD_SITE, mayGoOn, type CloudItem, type CloudSession } from '../../../shared/cloud-sessions';
 import { applyCloud, changeCloud, checkCloud, continueHere, earlierCloud, openCloudSite, seenCloud, sendCloud, watchCloud } from '../../runtime/cloud-sessions';
 import { useNewChannel } from '../../runtime/new-channel';
 import { useRoom } from '../../runtime/finish-channel';
@@ -24,6 +24,7 @@ function Entry({ item, working }: { item: CloudItem; working: boolean }) {
   if (item.kind === 'tool') return <div className="chat-message assistant"><ToolCard block={{ type: 'tool', id: '', name: item.name, input: toolInput(item.input) }} result={item.output !== undefined ? { text: item.output, isError: item.failed === true, image: false } : working && !item.ended ? undefined : { text: '', isError: false, image: false, ended: true }} /></div>;
   return <p className={`chat-notice ${item.failed ? 'error' : ''}`}>{item.text}</p>;
 }
+const together = (item?: CloudItem) => item?.kind === 'tool' && item.together === true;
 /** How much a diff changes, in words. */
 export function diffSize(diff: string): string {
   const lines = diff.split('\n'); const files = lines.filter((line) => line.startsWith('diff --git ')).length; const count = (sign: string) => lines.filter((line) => line.startsWith(sign) && !line.startsWith(sign.repeat(3))).length;
@@ -72,11 +73,12 @@ export function CloudView({ id }: { id: string }) {
     <div className="chat-view">
       <div className="chat-thread" ref={thread} role="log" aria-label={`${session.title}, in the cloud`} tabIndex={0} onScroll={(event) => { pinned.current = followsBottom(event.currentTarget, lastTop, pinned.current); }}>
         {session.earlier && <button type="button" className="quiet-button small chat-earlier" disabled={Boolean(busy)} onClick={() => { const list = thread.current; keep.current = list ? list.scrollHeight - list.scrollTop : null; void earlierCloud(id).then(() => { setTimeout(() => { keep.current = null; }); }); }}>{busy === 'earlier' ? 'Reading…' : 'Show earlier messages'}</button>}
-        {session.items.map((item, index) => <Entry key={index} item={item} working={working} />)}
+        {session.items.map((item, index, all) => <Fragment key={index}><Entry item={item} working={working} />{together(item) && !together(all[index + 1]) && <p className="chat-notice">These steps ran side by side. Claude Code does not say which result is whose, so some may be swapped.</p>}</Fragment>)}
         {said?.map((text, index) => <Entry key={`said-${index}`} item={{ kind: 'user', text, at: null }} working={working} />)}
         {!session.items.length && !said?.length && !session.checkedAt && busy === 'reading' && <div className="chat-empty" role="status"><LoaderCircle className="spin" aria-hidden="true" /><strong>Reading the session…</strong></div>}
         {!claude && <Changes session={session} project={project} />}
         {working && <p className="chat-working">{session.checkedAt ? 'Still working when Trace last read it.' : 'It has begun.'} While this is open, Trace reads it again about every 15 seconds, until two reads in a row fail. Check now reads it at once.</p>}
+        {mayGoOn(session) !== null && <p className="chat-notice">Claude started something in the background, and may go on by itself when that is done. While this is open, Trace looks again now and then, for up to an hour.</p>}
         {state === 'failed' && <p className="chat-notice error">{claude ? 'Its last turn stopped before it was done. Write to it to go on.' : 'Codex says the task failed. Its page on chatgpt.com says why.'}</p>}
       </div>
       <div className="chat-composer">

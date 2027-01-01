@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CloudSession } from '../../shared/cloud-sessions';
+import { mayGoOn, type CloudSession } from '../../shared/cloud-sessions';
 import type { Session } from '../../shared/types';
 
 const host = vi.hoisted(() => ({ startSession: vi.fn(), removeChannel: vi.fn(), closeChannel: vi.fn(async () => false), stopSession: vi.fn(), settled: vi.fn(async () => {}) })); const bench = vi.hoisted(() => ({ workbenchAsk: vi.fn(), workbench: vi.fn() }));
@@ -99,6 +99,16 @@ describe('a session on the screen', () => {
   it('is read while a change is asked for and not yet answered, and not when it does nothing', async () => {
     open(one()); await pass(600_000); expect(checks()).toBe(0); leave!(); bench.workbenchAsk.mockResolvedValue(answers(one({ asked: { model: 'opus' } }))); open(one({ asked: { model: 'opus' } })); await pass(WATCH); expect(checks()).toBe(1);
     bench.workbenchAsk.mockResolvedValue(answers(one({ model: 'opus' }))); await pass(600_000); expect(checks()).toBe(2);
+  });
+  it('is read on, less and less often and for an hour, when its turn ended with something of it still in the background', async () => {
+    const at = new Date().toISOString(); const waits = (more: Partial<CloudSession['items'][number]> = {}, rest: Partial<CloudSession> = {}) => one({ state: 'done', items: [{ kind: 'user', text: 'Test it', at }, { kind: 'tool', name: 'Bash', input: '{"command":"npm test","run_in_background":true}', output: 'Command running in background with ID: b1.', at, ...more } as CloudSession['items'][number], { kind: 'assistant', text: 'I wait for it.', at }], ...rest });
+    bench.workbenchAsk.mockResolvedValue(answers(waits())); open(waits()); await pass(44_999); expect(checks()).toBe(0); await pass(1); expect(checks()).toBe(1); await pass(600_000); const early = checks(); expect(early).toBeGreaterThan(5); expect(early).toBeLessThan(13); await pass(3_600_000); const all = checks(); expect(all).toBeLessThan(30); await pass(3_600_000); expect(checks()).toBe(all); leave!(); await pass(3_600_000); expect(checks()).toBe(all);
+    // It went on by itself: read at once, as the last read is long ago, and followed closely again.
+    const now = new Date().toISOString(); const again = waits({ at: now }); again.items[2].at = now; bench.workbenchAsk.mockResolvedValue(answers({ ...again, state: 'working' })); open(again); await pass(0); expect(checks()).toBe(all + 1); await pass(WATCH * 4); expect(checks()).toBe(all + 5);
+    const fresh = Date.now(); const on = (session: CloudSession) => mayGoOn(session, fresh); const timed = (session: CloudSession) => { for (const item of session.items) item.at = new Date(fresh - 60_000).toISOString(); return session; };
+    expect(on(timed(waits()))).toBe(60_000); expect(on(timed(waits({ input: '{"command":"a long one' })))).toBe(60_000); expect(on(timed(waits({ input: '{}', output: 'ok' })))).toBeNull(); expect(on(timed(waits({}, { state: 'failed' })))).toBeNull(); expect(on(timed(waits({}, { engine: 'codex' })))).toBeNull();
+    const back = timed(waits()); back.items[2].last = true; expect(on(back), 'its turn ended').toBe(60_000); back.items.push({ kind: 'assistant', text: 'It passed.', at: back.items[0].at, last: true }); expect(on(back), 'it came back and is done').toBeNull();
+    const later = timed(waits()); later.items.push({ kind: 'user', text: 'Stop that', at: later.items[0].at }, { kind: 'assistant', text: 'Stopped.', at: null }); expect(on(later), 'written to since').toBeNull();
   });
   it('is not read while the window is hidden, and at once when it is back after longer than that', async () => {
     open(); await pass(5_000); shown(false); await pass(5_000); shown(true); await pass(4_999); expect(checks()).toBe(0); await pass(1); expect(checks()).toBe(1);

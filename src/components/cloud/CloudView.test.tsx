@@ -32,6 +32,11 @@ describe('a Claude Code session in the cloud', () => {
   it('shows a call whose turn was stopped as without a result, also while the session works again', async () => {
     const call = { kind: 'tool' as const, name: 'Bash', input: '{}', at: null }; await show({ ...claude, state: 'working', items: [{ ...call, ended: true }, call] }); expect([...page.querySelectorAll('.chat-tool-state')].map((item) => item.textContent)).toEqual(['no result', 'running…']);
   });
+  it('says once, under steps that ran side by side, that their results may be swapped, and that a session may go on by itself', async () => {
+    const at = new Date().toISOString(); const call = { kind: 'tool' as const, name: 'Bash', input: '{}', output: 'ok', at }; const notices = () => [...page.querySelectorAll('.chat-thread > .chat-notice')].map((item) => item.textContent!.slice(0, 29));
+    await show({ ...claude, items: [call, { ...call, together: true }, { ...call, together: true }, call] }); expect(notices()).toEqual(['These steps ran side by side.']); expect(page.querySelector('.chat-thread > .chat-notice')!.previousElementSibling).toBe(page.querySelectorAll('.chat-message')[2]);
+    await show({ ...claude, items: [{ ...call, output: 'Command running in background with ID: b1.' }] }); expect(notices()).toEqual(['Claude started something in t']);
+  });
   it('does not take this computer’s own model for the cloud’s', async () => { await show(claude); expect(button(/default/i).getAttribute('aria-label')).toMatch(/^Model: /); expect(page.textContent).not.toContain('local-default'); });
   it('changes the model from the menu, and shows it dimmed until the session took it', async () => {
     await show({ ...claude, model: 'opus' }); await act(async () => { page.querySelector<HTMLButtonElement>('.chat-model:not(.cloud-level)')!.click(); }); await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((item) => item.textContent!.includes('Sonnet'))!.click(); });

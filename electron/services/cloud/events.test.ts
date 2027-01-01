@@ -34,7 +34,7 @@ describe('a page of a Claude Code cloud session', () => {
     expect(readEvents(PAGE)).toEqual({ more: true, first: '11111111-1111-4111-8111-111111111111', last: '22222222-2222-4222-8222-222222222222', state: 'done', changes: [{ kind: 'model', value: 'haiku', ok: true }], items: [
       { kind: 'user', text: 'How many files are in docs?\n\nOnly the number.', at: '2026-12-28T00:41:00.000Z' },
       { kind: 'tool', name: 'Bash', input: '{"command":"find docs -maxdepth 1 -type f | wc -l"}', output: '22', at: '2026-12-28T00:41:00.000Z' },
-      { kind: 'assistant', text: 'There are 22.', at: '2026-12-28T00:41:00.000Z' },
+      { kind: 'assistant', text: 'There are 22.', at: '2026-12-28T00:41:00.000Z', last: true },
       { kind: 'note', text: 'Set model to Haiku 5.5 for this session only', at: '2026-12-28T00:48:00.000Z' }] });
   });
   it('matches each answer to its own command, also one from the page before', () => {
@@ -117,5 +117,15 @@ describe('events of a long session', () => {
   });
   it('gives a call still open when its turn ended nothing of the next turn', () => {
     for (const end of ['turn ended', 'turn stopped or failed']) { const events = [call('A'), event(end), say('Go on'), call('B'), out('b')]; const all = ['A: (ended)', 'user: Go on', 'B: b']; expect(short(readEvents(events.join('')).items)).toEqual(all); for (let at = 1; at < events.length; at++) expect(short(inTurn(events.slice(0, at).join(''), events.slice(at).join(''))), `${end} at ${at}`).toEqual(all); }
+  });
+  it('says of calls made side by side that their results may be swapped, and of no others, however the pages fall', () => {
+    // As seen on 2027-01-01: Read, Bash and Grep together, answered Read, Grep, Bash; then one call at a time.
+    const events = [call('Read'), event(EITHER, 'notes', true), call('Bash'), call('Grep'), out('from Grep'), out('from Bash'), call('Bash'), out('four'), event('Claude', 'Done'), event('turn ended')];
+    const flags = (items: ReturnType<typeof readEvents>['items']) => items.map((item) => item.kind === 'tool' ? [item.name, item.together === true] : item.kind);
+    const whole = readEvents(events.join('')).items; expect(flags(whole)).toEqual([['Read', false], ['Bash', true], ['Grep', true], ['Bash', false], 'assistant']);
+    const three = [call('A'), call('B'), call('C'), out('1'), call('D'), out('2'), out('3'), out('4'), event('turn ended')]; expect(flags(readEvents(three.join('')).items)).toEqual([['A', true], ['B', true], ['C', true], ['D', true]]);
+    for (const all of [events, three]) { const items = readEvents(all.join('')).items;
+      for (let at = 1; at < all.length; at++) for (let next = at; next < all.length; next++) expect(inTurn(all.slice(0, at).join(''), all.slice(at, next).join(''), all.slice(next).join('')), `read on at ${at} and ${next}`).toEqual(items);
+      for (let at = 1; at < all.length; at++) expect(flags(joinItems(readEvents(all.slice(0, at).join('')).items, readEvents(all.slice(at).join('')).items)), `read back at ${at}`).toEqual(flags(items)); }
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { sameMessage, type CloudEffort, type CloudLevel, type CloudRequest, type CloudSession, type CloudSessions } from '../../shared/cloud-sessions';
+import { mayGoOn, sameMessage, type CloudEffort, type CloudLevel, type CloudRequest, type CloudSession, type CloudSessions } from '../../shared/cloud-sessions';
 import type { ModelChange } from '../../shared/chat';
 import { MAX_CHANNELS } from '../../shared/schemas';
 import type { PermissionLevel } from '../../shared/types';
@@ -49,7 +49,7 @@ async function act(id: string, busy: CloudBusy, request: CloudRequest, quiet = f
   endedAt.set(id, Date.now()); if (watched?.id === id) readNext(watched);
   return 'value' in answer ? answer.value : null;
 }
-const pending = (id: string) => { const now = session(id); return Boolean(now && (now.state === 'working' || now.asked)); };
+const pending = (id: string) => { const now = session(id); return Boolean(now && (now.state === 'working' || now.asked || mayGoOn(now) !== null)); };
 
 /**
  * When a session that is not on the screen is read by itself: after something was asked of it, at growing distances and
@@ -67,6 +67,8 @@ export function follow(id: string, step = 0) {
 export const WATCH = 15_000;
 /** Reads that failed in a row, after which only the person starts another: each uses some of the plan, and what is wrong is seldom over by itself. */
 const GIVE_UP = 2;
+/** The distance to the next read: a session that only may go on by itself (`mayGoOn`) is read less and less often. */
+const distance = (id: string) => { const now = session(id); const ago = now && !now.asked ? mayGoOn(now) : null; return ago === null ? WATCH : Math.min(300_000, Math.max(45_000, ago / 4)); };
 interface Watched { id: string; failures: number; shown: boolean; timer?: ReturnType<typeof setTimeout> }
 let watched: Watched | null = null;
 /** The next read of the session on the screen. What is under way with it calls this again at its end, so there are never two. */
@@ -74,7 +76,7 @@ function readNext(mine: Watched) {
   const { id } = mine; clearTimeout(mine.timer); if (!mine.shown || mine.failures >= GIVE_UP || !pending(id) || useCloudStore.getState().busy[id]) return;
   const last = endedAt.get(id) ?? (Date.parse(session(id)?.checkedAt ?? '') || 0);
   // Never longer than that, also when the clock was set back.
-  mine.timer = setTimeout(() => { if (pending(id)) void checkCloud(id, true); }, Math.min(WATCH, Math.max(0, last + WATCH - Date.now())));
+  mine.timer = setTimeout(() => { if (pending(id)) void checkCloud(id, true); }, Math.min(distance(id), Math.max(0, last + distance(id) - Date.now())));
 }
 /** Follows a session while its view is shown, in place of `follow`, which takes it over again when the view is left. */
 export function watchCloud(id: string): () => void {
