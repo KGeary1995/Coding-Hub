@@ -161,8 +161,12 @@ export class AcpStream implements ChatStream {
   /** The agent's own id for the message it streams (ACP's `messageId`) and its text so far. */
   private said = { id: '', text: '' };
   private tools = new Map<string, { title: string; kind: string; input: Record<string, unknown>; paths: string[] }>();
-  /** What an agent said of each tool call before and while it asks for it: any of it may name another folder (approval). */
-  private told = new Map<string, { input: Record<string, unknown>; paths: string[] }[]>();
+  /**
+   * What an agent said of each tool call before and while it asks for it: any of it may name another folder (approval). `turn`: the
+   * turn it was said in. A stopped turn's call is never said to end, so one announced in a later turn under its ID is another.
+   * It is not dropped as the turn ends: a request can still come after that, and would then look as if no folder had been named.
+   */
+  private told = new Map<string, { turn: number; input: Record<string, unknown>; paths: string[] }[]>();
   /** `strict` agents: the tools that asked. */
   private askedFor = new Set<string>();
   /** The commands the agent lists (`available_commands_update`): agy's `compact` is run by a prompt of `/compact`. */
@@ -554,7 +558,7 @@ export class AcpStream implements ChatStream {
       const id = text(update.toolCallId); const input = record(update.rawInput); const title = text(update.title) || text(update.name) || 'Tool'; const kind = this.agent.kinds?.[title] ?? text(update.kind);
       // An agent whose tools are known by name (`kinds`) reports no locations: a file change's is its `file_path`.
       const paths = this.paths(update); if (!paths.length && this.agent.kinds && WRITES.has(kind) && text(input.file_path)) paths.push(text(input.file_path));
-      const tool = { title, kind, input, paths }; this.tools.set(id, tool); this.told.set(id, [...this.told.get(id) ?? [], { input, paths }]); this.flush();
+      const tool = { title, kind, input, paths }; this.tools.set(id, tool); this.told.set(id, [...(this.told.get(id) ?? []).filter((one) => one.turn === this.turn.count), { turn: this.turn.count, input, paths }]); this.flush();
       // Hermes names a delegation's card `delegate_task: <goal>` (acp_adapter/tools.py build_tool_title): its subagents' steps go under it.
       if (/^delegate_task\b/.test(tool.title)) this.delegation = id;
       this.emit({ type: 'assistant', messageId: `${this.agent.prefix}-tool-${id}`, blocks: [{ type: 'tool', id, name: text(update.name) || tool.kind || 'tool', input: { ...input, ...(paths.length ? { paths } : {}), title: tool.title } }] });
@@ -563,7 +567,7 @@ export class AcpStream implements ChatStream {
       return;
     }
     if (kind === 'tool_call_update') {
-      const id = text(update.toolCallId); const status = text(update.status); if (status !== 'completed' && status !== 'failed') { this.told.set(id, [...this.told.get(id) ?? [], { input: record(update.rawInput), paths: this.paths(update) }]); return; }
+      const id = text(update.toolCallId); const status = text(update.status); if (status !== 'completed' && status !== 'failed') { this.told.set(id, [...this.told.get(id) ?? [], { turn: this.turn.count, input: record(update.rawInput), paths: this.paths(update) }]); return; }
       this.told.delete(id);
       const strict = this.agent.strict; const ran = this.tools.get(id);
       if (strict && status === 'completed' && !this.failed && !strict.reads.has(ran?.title ?? '') && !this.askedFor.has(id)) { this.interrupt('trace'); this.fail(`${this.agent.name} ran ${ran?.title ?? 'a tool'} without asking, so Trace stopped this chat. Check the project’s changes, then start the channel again.`); }

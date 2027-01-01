@@ -4149,7 +4149,8 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   that a shell would act on and no curly quote (PowerShell takes those for quotes too), not left running in the background,
   and for Codex and added agents only in the chat's folder or one in it, with no extra access asked (`beyond`; for an added
   agent from 1.129.1, and what its request holds that Trace does not know counts as such, as does, from 1.129.2, what it said of
-  the same command before it asked, another command included: `beyondCommand` and `told`, `acp-stream.ts`. Hermes names no folder in any of them, though its terminal
+  the same command before it asked, another command included: `beyondCommand` and `told`, `acp-stream.ts`; a call announced in a later turn under the ID of one that
+  a stop cut short is another, and nothing said of the first counts. Hermes names no folder in any of them, though its terminal
   tool can run in another (`workdir`; read in its `acp_adapter`, 2027-01-01), and asks only about commands it finds dangerous, so Trace
   cannot hold it to the folder). `gh` reads the project's own
   repository only (`elsewhere`): one that names another, by `-R`, a web address or in a search, is declined, as the computer's

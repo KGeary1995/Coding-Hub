@@ -1687,6 +1687,12 @@ describe('custom agent runs (docs/custom-agents.md)', () => {
     told(924, {}); told(924, away, { sessionUpdate: 'tool_call_update' }); expect(ask(924, view), 'in an update').toBe('no'); told(925, { command: 'git push' }); expect(ask(925, view), 'another command').toBe('no'); told(926, {}); expect(ask(926, view), 'nothing told').toBe('yes'); told(927, away); told(927, { command: view }); expect(ask(927, view), 'announced twice').toBe('no');
     told(928, away); told(928, {}, { sessionUpdate: 'tool_call_update', status: 'completed' }); told(928, { command: view }); expect(ask(928, view), 'its ID used again for another').toBe('yes');
     told(929, { CommandLine: 'git push' }); expect(ask(929, view), 'another command, by its other name').toBe('no'); told(930, {}); told(930, {}, { sessionUpdate: 'tool_call_update', locations: [{ path: os.tmpdir() }] }); expect(ask(930, view), 'a place in an update').toBe('no');
+    // A stopped turn's call never ends, and the next turn may use its ID for another. One only asked for late is still the earlier call.
+    told(931, away); told(932, away); manager.chat(1, { action: 'interrupt', sessionId: 'acp1', runId: session.runId }); answer('session/prompt', { stopReason: 'cancelled' });
+    manager.capTurn('acp1', 'ask', head, undefined, false, ['Bash(gh pr view:*)']); manager.chat(1, { action: 'send', sessionId: 'acp1', runId: session.runId, text: `${head}\n\nAgain.`, images: [] });
+    // Back to its own level after the stop, then to Ask again: the message goes once both are confirmed.
+    answer('session/set_mode', {}); answer('session/set_mode', {}); expect(JSON.stringify(written().at(-1))).toContain('Again.');
+    told(931, { command: view }); expect(ask(931, view), 'its ID used again after a stop').toBe('yes'); expect(ask(932, view), 'asked for after its turn').toBe('no'); told(931, away); expect(ask(933, view, {}, { toolCallId: 't931' }), 'told again in this turn').toBe('no');
     expect(chats.some((chat) => chat.event.type === 'permission')).toBe(false); answer('session/prompt', { stopReason: 'end_turn' }); manager.chat(1, { action: 'send', sessionId: 'acp1', runId: session.runId, text: 'mine', images: [] }); answer('session/set_mode', {}); answer('session/prompt', { stopReason: 'end_turn' }); processes[0].write.mockClear();
     // It answers one message at a time: a second while it replies (from Tasks, say) is refused, and goes once it is done.
     const send = (text: string) => manager.chat(1, { action: 'send', sessionId: 'acp1', runId: session.runId, text, images: [] });
