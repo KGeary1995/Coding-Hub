@@ -304,12 +304,13 @@ export const eventJSON = (value: unknown) => JSON.stringify(value).replace(/\u20
 const sizeSchema = z.object({ sessionId: z.string().min(1).max(100), runId: z.string().min(1).max(100), cols: z.number().int().min(20).max(300), rows: z.number().int().min(6).max(200), force: z.boolean().optional() }).strict();
 const releaseSchema = z.object({ sessionId: z.string().min(1).max(100) }).strict();
 const addSchema = z.object({ engine: z.enum(['claude', 'codex', 'gemini', 'custom', 'shell']), chat: z.boolean().optional(), like: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).optional(), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional() }).strict().refine((value) => !(value.directory && value.like), 'A channel takes its folder from one choice.').refine((value) => !(value.chat && value.engine === 'shell'), 'A terminal can’t be a chat.').refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent channel names its agent.');
-/** A model and an effort as a device names them. */
-const modelText = z.string().max(160).refine((value) => modelValue(value) !== null); const effortText = z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/);
+/** Whether an agent takes a model by this name: an added agent's have the characters its definition may (@ and + too). '' is its default. */
+const modelFits = (engine: string | undefined, value: string) => engine === 'custom' ? value === '' || AGENT_MODEL.test(value) : modelValue(value) !== null;
+/** A model and an effort as a device names them. The model is one some agent takes: whoever knows the channel checks it for that agent (`modelFits`). */
+const modelText = z.string().max(160).refine((value) => modelFits(undefined, value) || modelFits('custom', value)); const effortText = z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/);
 /** Work started in one step (RemoteStart): the text read whole, up to 6 bytes a character once JSON-escaped. */
 const startSchema = z.object({ id: z.uuid(), engine: z.enum(['claude', 'codex', 'gemini', 'custom']), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional(), text: z.string().trim().min(1).max(START_TEXT), model: z.string().min(1).max(160).optional(), effort: effortText.optional() }).strict().refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent is named.')
-  // An added agent's models have the characters its definition may (@ and + too).
-  .refine((value) => value.model === undefined || (value.engine === 'custom' ? AGENT_MODEL.test(value.model) : modelValue(value.model) !== null), { path: ['model'] });
+  .refine((value) => value.model === undefined || modelFits(value.engine, value.model), { path: ['model'] });
 const startModelsSchema = z.object({ engine: z.enum(['claude', 'codex', 'gemini', 'custom']), agent: z.string().regex(AGENT_ID).optional(), directory: z.string().min(1).max(1000).optional() }).strict().refine((value) => (value.engine === 'custom') === Boolean(value.agent), 'A custom agent is named.');
 const START_BODY = START_TEXT * 6 + 4096;
 const copySchema = z.object({ id: z.uuid(), directory: z.string().min(1).max(1000).optional() }).strict();
@@ -365,7 +366,7 @@ const assistantsSchema = z.discriminatedUnion('action', [z.object({ action: z.li
 const resumeSchema = z.object({ key: z.string().min(1).max(200) }).strict();
 /** The same limits as the desktop's Memory (memory-write); a project must be one of this computer's channels'. */
 const handoffSchema = z.object({ project: z.string().min(1).max(80), title: z.string().trim().min(1).max(200), content: z.string().min(1).max(60000) }).strict();
-/** The limits the window's own fields have (a name of 100 characters, a model ID of 160 in its characters, its four levels: Auto is Ask for any agent but Claude, levelFor). */
+/** The limits the window's own fields have (a name of 100 characters, a model ID of 160 in its characters, its four levels: Auto is Ask for any agent but Claude, levelFor). It names no agent, so POST /api/channel-settings, where every such change ends, checks the model for the channel's own. */
 export const channelChangeSchema = z.object({ sessionId: z.string().min(1).max(100), title: z.string().trim().min(1).max(100).optional(), permissions: permissionLevelSchema.optional(),
   model: modelText.optional(), effort: effortText.nullable().optional(), directory: z.string().min(1).max(1000).optional(), confirmFull: z.literal(true).optional() }).strict();
 /**
@@ -732,6 +733,8 @@ export class RemoteServer {
   private me(device: Device): RemoteMe { const kind = device.kind ?? 'phone'; return { id: device.id, name: device.name, kind, canRun: kind === 'computer' || device.canRun === true, computer: this.identity?.id ?? null, ...(this.host.agents ? { agents: this.host.agents() } : {}), ...(this.host.engines ? { engines: this.host.engines() } : {}), ...(this.host.start ? { starts: true as const } : {}), ...(this.host.openTable ? { tables: true as const } : {}), ...(this.host.undo ? { manages: true as const } : {}) }; }
   /** A linked computer's channel a phone changes through this one; null for this computer's own, one nobody runs, and a linked computer's request (it is never given channels this one passes on). */
   private managed(kind: RemoteDeviceKind, sessionId: string) { return kind === 'phone' && !this.local(sessionId) ? this.relay?.manage?.(sessionId) ?? null : null; }
+  /** The agent of a channel here, or of a linked computer's that a phone changes through this one; undefined when neither lists it (a bot's own chat). */
+  private engineOf(sessionId: string) { return (this.host.sessions().find((session) => session.id === sessionId) ?? this.relay?.channels().find((channel) => channel.sessionId === sessionId))?.engine; }
   /** The device as stored now: a request whose body took a while is judged on the latest permission, or refused if removed. */
   private current(id: string) { return this.devices().find((item) => item.id === id) ?? null; }
   status(): RemoteStatus {
@@ -1555,7 +1558,7 @@ export class RemoteServer {
         if (!this.local(sessionId)) return this.send(response, 400, { error: 'Unknown channel.' });
         const settings = await this.host.channelSettings(sessionId); return settings ? this.send(response, 200, settings) : this.send(response, 400, { error: 'Unknown channel.' });
       }
-      const parsed = channelChangeSchema.safeParse(await this.body(request)); const far = parsed.success ? this.managed(kind, parsed.data.sessionId) : null; if (!parsed.success || !far && !this.local(parsed.data.sessionId)) return this.send(response, 400, { error: 'Those settings could not be read.' });
+      const parsed = channelChangeSchema.safeParse(await this.body(request)); const far = parsed.success ? this.managed(kind, parsed.data.sessionId) : null; if (!parsed.success || !far && !this.local(parsed.data.sessionId) || parsed.data.model !== undefined && !modelFits(this.engineOf(parsed.data.sessionId), parsed.data.model)) return this.send(response, 400, { error: 'Those settings could not be read.' });
       const now = this.current(device.id); if (!now) return this.send(response, 401, { error: kind === 'computer' ? 'This computer is no longer linked.' : 'This phone is not paired. Pair it again from Settings on the computer.' });
       if (!this.me(now).canRun) return this.send(response, 403, { error: SETTINGS_REFUSED });
       // Full access never asks the agent again: the device asks the person first and says so (an older app that does not is told to update).
