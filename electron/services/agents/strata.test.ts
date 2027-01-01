@@ -81,7 +81,9 @@ function strict(permissions: 'ask' | 'edits' | 'full', ready = true) {
   stream.start(); push({ id: 1, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } } }); push({ id: 2, result: { sessionId: 's', configOptions: [{ id: 'model', currentValue: '["strata-local","qwen4-35b-a3b"]', options: [] }] } }); stream.send('go', []);
   const tool = (id: string, title: string, rawInput: Record<string, unknown>) => update({ sessionUpdate: 'tool_call', toolCallId: id, title, kind: 'other', status: 'in_progress', rawInput });
   const asks = (id: string, request: number, more: Record<string, unknown> = {}) => { push({ id: request, method: 'session/request_permission', params: { sessionId: 's', toolCall: { toolCallId: id, ...more }, options: [{ optionId: 'allow-once', kind: 'allow_once' }, { optionId: 'reject-once', kind: 'reject_once' }] } }); return written.find((line) => line.id === request)?.result; };
-  return { events, written, tool, asks, done: (id: string) => update({ sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed' }), notices: () => events.flatMap((event) => event.type === 'notice' ? [event.text] : []) };
+  /** The turn ends, by a Stop or by itself; `next`: and another begins. */
+  const over = (stopped = true) => { if (stopped) stream.interrupt(); push({ id: written.filter((line) => line.method === 'session/prompt').at(-1)!.id as number, result: { stopReason: stopped ? 'cancelled' : 'end_turn' } }); };
+  return { events, written, tool, asks, over, next: (stopped = true) => { over(stopped); stream.send('go on', []); }, stopped: () => events.some((event) => event.type === 'notice' && event.text.includes('without asking')) || events.some((event) => event.type === 'done' && (event.error ?? '').includes('without asking')), done: (id: string, status = 'completed') => update({ sessionUpdate: 'tool_call_update', toolCallId: id, status }), notices: () => events.flatMap((event) => event.type === 'notice' ? [event.text] : []) };
 }
 const chose = (optionId: string) => ({ outcome: { outcome: 'selected', optionId } });
 describe('Strata’s requests in a chat', () => {
@@ -106,6 +108,31 @@ describe('Strata’s requests in a chat', () => {
   it('stops the chat when a tool ran without asking, and not for one that only reads', () => {
     const chat = strict('edits'); chat.tool('t1', 'read', { file_path: '/p/a' }); chat.done('t1'); expect(chat.notices()).toEqual([]);
     chat.tool('t2', 'write', { file_path: '/p/a' }); chat.done('t2'); expect(chat.written.at(-1)).toMatchObject({ method: 'session/cancel' }); expect(chat.notices().join()).toContain('ran write without asking');
+  });
+  type Chat = ReturnType<typeof strict>; const write = (chat: Chat) => chat.tool('t1', 'write', { file_path: '/p/a' });
+  it.each<[string, (chat: Chat) => void]>([
+    ['a turn that was stopped', (chat) => { write(chat); chat.asks('t1', 50); chat.next(); }],
+    ['a turn that ended by itself', (chat) => { write(chat); chat.asks('t1', 50); chat.next(false); }],
+    ['a call that ended, in the same turn', (chat) => { write(chat); chat.asks('t1', 50); chat.done('t1'); }],
+    ['a call that failed, in the same turn', (chat) => { write(chat); chat.asks('t1', 50); chat.done('t1', 'failed'); }],
+    ['a call that ended, in a later turn', (chat) => { write(chat); chat.asks('t1', 50); chat.done('t1'); chat.next(false); }],
+    ['a call asked for only after its turn', (chat) => { write(chat); chat.over(); chat.asks('t1', 50); chat.next(); }],
+  ])('stops the chat when a tool ran without asking under the ID of one that asked: %s', (_what, before) => {
+    for (const level of ['edits', 'full'] as const) { const chat = strict(level); before(chat); expect(chat.stopped(), 'so far').toBe(false); write(chat); chat.done('t1'); expect(chat.stopped(), level).toBe(true); expect(chat.written.some((line) => line.method === 'session/cancel')).toBe(true); }
+  });
+  it.each<[string, (chat: Chat) => void]>([
+    ['asked, then announced', (chat) => { chat.asks('t1', 50); write(chat); chat.done('t1'); }],
+    ['announced twice, asked between', (chat) => { write(chat); chat.asks('t1', 50); write(chat); chat.done('t1'); }],
+    ['said to end twice', (chat) => { write(chat); chat.asks('t1', 50); chat.done('t1'); chat.done('t1'); }],
+    ['said to end again in the next turn', (chat) => { write(chat); chat.asks('t1', 50); chat.done('t1'); chat.next(false); chat.done('t1'); }],
+    ['ends in the turn after the one it asked in', (chat) => { write(chat); chat.asks('t1', 50); chat.next(); chat.done('t1'); }],
+    ['asked after its turn, ends in the next', (chat) => { write(chat); chat.over(); chat.asks('t1', 50); chat.next(); chat.done('t1'); }],
+    ['asked in the next turn, ends there', (chat) => { write(chat); chat.next(); chat.asks('t1', 50); chat.done('t1'); }],
+    ['its ID used again, asking each time', (chat) => { for (let n = 0; n < 3; n++) { write(chat); chat.asks('t1', 50 + n); chat.done('t1'); } chat.next(false); write(chat); chat.asks('t1', 60); chat.done('t1'); }],
+    ['its ID used again, asked before announced each time', (chat) => { for (let n = 0; n < 3; n++) { chat.asks('t1', 50 + n); write(chat); chat.done('t1'); } chat.next(); chat.asks('t1', 60); write(chat); chat.done('t1'); }],
+    ['its ID used again by a tool that only reads', (chat) => { write(chat); chat.asks('t1', 50); chat.done('t1'); chat.tool('t1', 'read', { file_path: '/p/a' }); chat.done('t1'); }],
+  ])('goes on with a tool that asked: %s', (_what, run) => {
+    for (const level of ['edits', 'full'] as const) { const chat = strict(level); run(chat); expect(chat.stopped(), level).toBe(false); chat.tool('t9', 'write', { file_path: '/p/b' }); chat.done('t9'); expect(chat.stopped(), 'it still looks').toBe(true); }
   });
 });
 

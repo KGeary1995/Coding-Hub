@@ -167,8 +167,12 @@ export class AcpStream implements ChatStream {
    * It is not dropped as the turn ends: a request can still come after that, and would then look as if no folder had been named.
    */
   private told = new Map<string, { turn: number; input: Record<string, unknown>; paths: string[] }[]>();
-  /** `strict` agents: the tools that asked. */
-  private askedFor = new Set<string>();
+  /**
+   * `strict` agents: the tool calls that asked, with the turn each asked in, or null once the call ended. Kept until its ID is announced
+   * again, as an end can be said twice; a call announced after that end, or in a later turn, needs a request of its own. One that
+   * came before its announcement, in the same turn, is that call's.
+   */
+  private askedFor = new Map<string, number | null>();
   /** The commands the agent lists (`available_commands_update`): agy's `compact` is run by a prompt of `/compact`. */
   private commands = new Set<string>();
   /** `cumulativeUsage`: the session's counters at the last report (a turn's tokens are what they gained since). */
@@ -558,7 +562,7 @@ export class AcpStream implements ChatStream {
       const id = text(update.toolCallId); const input = record(update.rawInput); const title = text(update.title) || text(update.name) || 'Tool'; const kind = this.agent.kinds?.[title] ?? text(update.kind);
       // An agent whose tools are known by name (`kinds`) reports no locations: a file change's is its `file_path`.
       const paths = this.paths(update); if (!paths.length && this.agent.kinds && WRITES.has(kind) && text(input.file_path)) paths.push(text(input.file_path));
-      const tool = { title, kind, input, paths }; this.tools.set(id, tool); this.told.set(id, [...(this.told.get(id) ?? []).filter((one) => one.turn === this.turn.count), { turn: this.turn.count, input, paths }]); this.flush();
+      const tool = { title, kind, input, paths }; this.tools.set(id, tool); this.told.set(id, [...(this.told.get(id) ?? []).filter((one) => one.turn === this.turn.count), { turn: this.turn.count, input, paths }]); if (this.askedFor.get(id) !== this.turn.count) this.askedFor.delete(id); this.flush();
       // Hermes names a delegation's card `delegate_task: <goal>` (acp_adapter/tools.py build_tool_title): its subagents' steps go under it.
       if (/^delegate_task\b/.test(tool.title)) this.delegation = id;
       this.emit({ type: 'assistant', messageId: `${this.agent.prefix}-tool-${id}`, blocks: [{ type: 'tool', id, name: text(update.name) || tool.kind || 'tool', input: { ...input, ...(paths.length ? { paths } : {}), title: tool.title } }] });
@@ -571,6 +575,7 @@ export class AcpStream implements ChatStream {
       this.told.delete(id);
       const strict = this.agent.strict; const ran = this.tools.get(id);
       if (strict && status === 'completed' && !this.failed && !strict.reads.has(ran?.title ?? '') && !this.askedFor.has(id)) { this.interrupt('trace'); this.fail(`${this.agent.name} ran ${ran?.title ?? 'a tool'} without asking, so Trace stopped this chat. Check the project’s changes, then start the channel again.`); }
+      if (this.askedFor.has(id)) this.askedFor.set(id, null);
       const output = record(update.rawOutput); const content = Array.isArray(update.content) ? update.content.map((item) => text(record(record(item).content).text)).filter(Boolean).join('\n') : '';
       this.emit({ type: 'tool-result', toolUseId: id, text: shorten(text(output.output) || content || (status === 'failed' ? 'Failed.' : 'Done.')), isError: status === 'failed', image: false });
     }
@@ -596,7 +601,7 @@ export class AcpStream implements ChatStream {
   }
   private paths(update: Record<string, unknown>) { return Array.isArray(update.locations) ? update.locations.map((item) => text(record(item).path)).filter(Boolean) : []; }
   private approval(message: Record<string, unknown>) {
-    const params = record(message.params); const call = record(params.toolCall); const known = this.agent.kinds ? this.tools.get(text(call.toolCallId)) : undefined; const kind = text(call.kind) || known?.kind || ''; this.askedFor.add(text(call.toolCallId));
+    const params = record(message.params); const call = record(params.toolCall); const known = this.agent.kinds ? this.tools.get(text(call.toolCallId)) : undefined; const kind = text(call.kind) || known?.kind || ''; this.askedFor.set(text(call.toolCallId), this.turn.count);
     const requestId = `${this.agent.prefix}-${String(message.id)}`;
     const options = Array.isArray(params.options) ? params.options.map((item) => ({ optionId: text(record(item).optionId), kind: text(record(item).kind) })) : [];
     this.approvals.set(requestId, { id: message.id as number | string, options });
