@@ -23,4 +23,8 @@ describe('routineMessage', () => {
     // Claude Code opens a file named with @ unasked, inside the fence too: an entity opens nothing, and an address stays as it is.
     expect(inside(routineMessage(routine, 'github', 'See @/etc/hosts, @../x,\n@"/a b" (@me) or me@example.com'))).toBe('See &#64;/etc/hosts, &#64;../x,\n&#64;"/a b" (&#64;me) or me@example.com');
   });
+  it('says to name the repository to gh when GitHub sent it, as a number alone is the folder’s own, and not otherwise', () => {
+    const github = { ...routine, trigger: { kind: 'github' as const, repos: ['app/web'], events: ['pr-opened' as const] } }; const message = routineMessage(github, 'GitHub: pull request #12 opened in app/web', 'Pull request #12');
+    expect(message.slice(message.indexOf('</untrusted>'))).toContain('`-R owner/name`'); expect(routineMessage(github, 'Run now', null)).not.toContain('-R owner'); expect(routineMessage({ ...routine, trigger: { kind: 'webhook' } }, 'webhook', 'x')).not.toContain('-R owner');
+  });
 });

@@ -13,6 +13,7 @@ import type { BotSaved } from '../../../shared/bots';
 import { sign } from './webhook';
 import { fromTemplate, templateAnswers } from '../../../shared/bot-templates';
 import { HubError } from '../cli/engine-adapter';
+import { ghAnswer } from './gh-check';
 import type { Task } from '../../../shared/workbench';
 import type { ScheduledRunRequest } from '../../../shared/remote';
 import type { WebhookPayload } from '../../../shared/bot-webhook';
@@ -348,6 +349,25 @@ describe('BotService', () => {
     // With its switch on, a run takes no settings for its own, so one with no read-only commands has none.
     await service.execute({ action: 'bot-save', bot: botInput({ id: bot.id }), outside: true }); await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: own.id }); await flush();
     expect(args[2]).not.toContain('--settings'); expect((await service.execute({ action: 'bot-list' }) as BotData).bots[0].outside).toBe(true);
+  });
+  it('lets a routine read the repositories it watches, and has every agent name the event’s', async () => {
+    const env = setup('2026-12-07T13:00:20Z'); const { service } = env; const host = (service as unknown as { host: BotHost }).host; host.ghCheck = { command: '/kit/gh-check', args: [] }; const heard: { args: string[]; stdin: string }[] = []; const prepare = host.prepare; host.prepare = async (item, make, stdin) => { const sealed = await prepare(item, make, stdin); heard.push({ args: sealed.args, stdin }); return sealed; };
+    for (const engine of ['claude', 'codex', 'gemini'] as const) {
+      const made = fromTemplate('pr-reviewer', { ...templateAnswers('pr-reviewer', { timezone: 'Europe/London', engine: { engine, model: '' } }), repo: 'app/web' }); const known = new Set(service.data().bots.map((bot) => bot.id));
+      const bot = (await service.execute({ action: 'bot-save', bot: { ...made.bot, folder: { kind: 'own' } } }) as BotData).bots.find((item) => !known.has(item.id))!;
+      const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...made.routines[0], trigger: { kind: 'github', repos: ['app/web', 'app/api'], events: ['pr-opened'] } } }) as BotData).bots.find((item) => item.id === bot.id)!.routines[0];
+      expect(service.fire(bot.id, routine.id, 'GitHub: pull request #12 opened in app/api', 'Pull request #12 in app/api')).toBe(true); await flush();
+      if (engine === 'claude') {
+        const settings = JSON.parse(heard[0].args[heard[0].args.indexOf('--settings') + 1]) as { hooks: { PreToolUse: { hooks: { args: string[] }[] }[] } }; const word = settings.hooks.PreToolUse[0].hooks[0].args.at(-1); const say = (command: string) => ghAnswer(word, JSON.stringify({ tool_name: 'Bash', tool_input: { command } }));
+        expect(say('gh pr diff 12 -R app/api')).toContain('"allow"'); expect(say('gh pr diff 12 -R app/private')).toBe(''); expect(heard[0].args.join()).toContain('`app/web`, `app/api`'); expect(heard[0].stdin).toContain('With `gh`, name the repository');
+      } else expect(env.delivered.at(-1)?.message, engine).toContain('With `gh`, name the repository');
+    }
+  });
+  it('holds a routine’s gh to the same check while Trace is closed', async () => {
+    const { service, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn(); (service as unknown as { host: BotHost }).host.ghCheck = { command: '/kit/gh-check', args: [] };
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0]; const made = fromTemplate('daily-standup', templateAnswers('daily-standup', { timezone: 'Europe/London', engine: { engine: 'claude', model: '' } })).routines[0];
+    await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: made }); await service.tick(); const args = runner.table![0].spawn.args; const settings = JSON.parse(args[args.indexOf('--settings') + 1]) as { permissions: { allow: string[] }; hooks: { PreToolUse: { hooks: { command: string; args: string[] }[] }[] } };
+    const hook = settings.hooks.PreToolUse[0].hooks[0]; expect(hook.command).toBe('/kit/gh-check'); expect(ghAnswer(hook.args[0], '{"tool_name":"Bash","tool_input":{"command":"gh pr list"}}')).toContain('"allow"'); expect(settings.permissions.allow.join()).not.toContain('gh ');
   });
   it('gives the Daily standup its project’s open tasks for every agent, and a routine of the person’s own none', async () => {
     const { service, board, spawns, delivered, root } = setup('2026-12-07T13:00:20Z'); const project = path.join(root, 'project'); const elsewhere = path.join(root, 'elsewhere'); fs.mkdirSync(project); fs.mkdirSync(elsewhere);

@@ -554,7 +554,7 @@ export class AcpStream implements ChatStream {
       const id = text(update.toolCallId); const input = record(update.rawInput); const title = text(update.title) || text(update.name) || 'Tool'; const kind = this.agent.kinds?.[title] ?? text(update.kind);
       // An agent whose tools are known by name (`kinds`) reports no locations: a file change's is its `file_path`.
       const paths = this.paths(update); if (!paths.length && this.agent.kinds && WRITES.has(kind) && text(input.file_path)) paths.push(text(input.file_path));
-      const tool = { title, kind, input, paths }; this.tools.set(id, tool); this.told.set(id, [{ input, paths }]); this.flush();
+      const tool = { title, kind, input, paths }; this.tools.set(id, tool); this.told.set(id, [...this.told.get(id) ?? [], { input, paths }]); this.flush();
       // Hermes names a delegation's card `delegate_task: <goal>` (acp_adapter/tools.py build_tool_title): its subagents' steps go under it.
       if (/^delegate_task\b/.test(tool.title)) this.delegation = id;
       this.emit({ type: 'assistant', messageId: `${this.agent.prefix}-tool-${id}`, blocks: [{ type: 'tool', id, name: text(update.name) || tool.kind || 'tool', input: { ...input, ...(paths.length ? { paths } : {}), title: tool.title } }] });

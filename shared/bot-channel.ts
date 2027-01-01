@@ -75,6 +75,12 @@ function outside(word: string, folder: string): boolean {
  * ones the channel's agent, or an assistant that controls it, was never given.
  */
 const elsewhere = (word: string) => /^(?:--repo|-[A-Za-z]*R)/.test(word) || /:\/\/|\/(?:pull|issues)\/|(?:^|^-[a-z]+?|[^a-z])(?:repo|org|user|owner)\s*:/i.test(word);
+/** A `gh` command's words without the `-R owner/name` (`--repo`) of repositories it may read: only these plain forms, so any other is still one it may not. */
+const withoutRepos = (words: readonly string[], repos: readonly string[]) => {
+  const may = (name: string | undefined) => name !== undefined && repos.some((repo) => repo.toLowerCase() === name.toLowerCase()); const left: string[] = [];
+  for (let at = 0; at < words.length; at++) { if (/^(?:-R|--repo)$/.test(words[at]) && may(words[at + 1])) at++; else if (!(words[at].startsWith('--repo=') && may(words[at].slice(7)))) left.push(words[at]); }
+  return left;
+};
 /**
  * Whether a list of issues or pull requests might search beyond its repository. `gh` puts the words of a search, and of some
  * filters, in brackets before `repo:`, so a bracket or a quote of their own can end those early (seen with gh 2.102.0: `x) OR (y`
@@ -91,9 +97,10 @@ const RUNS_ANOTHER: readonly [RegExp, RegExp][] = [
  * Whether a request to approve, made while nobody is asked, is one of the read-only commands or tools the bot's own routines
  * may use (`routineAllowance`), or one of `BUILD_RULES`. Trace reads the command itself, so it is strict: one plain command,
  * with nothing outside quotes a shell would act on, none that opens a browser or an editor, watches for changes or is left running, and
- * one that builds names no place outside `folder`, where it runs, nor, by the options known for it, another program to run. GitHub's read the project's own repository only. What it cannot read for sure is declined.
+ * one that builds names no place outside `folder`, where it runs, nor, by the options known for it, another program to run. GitHub's read the project's own repository only, and `repos`
+ * (owner/name) when given: those a bot's own routine watches, never for an agent's message. What it cannot read for sure is declined.
  */
-export function allowedAlone(rules: readonly string[], tool: string, input: unknown, folder = ''): boolean {
+export function allowedAlone(rules: readonly string[], tool: string, input: unknown, folder = '', repos: readonly string[] = []): boolean {
   if (tool !== 'Bash' && tool !== 'Shell') return !tool.startsWith('Bash(') && rules.includes(tool);
   const asked = input as { command?: unknown; run_in_background?: unknown } | null; const given = asked?.command; if (typeof given !== 'string' || asked!.run_in_background) return false;
   const windows = WINDOWS.exec(given); if (windows && /[^\n\x20-\x7e]/.test(given)) return false;
@@ -106,7 +113,7 @@ export function allowedAlone(rules: readonly string[], tool: string, input: unkn
   if (all.some((word) => /^--watch/.test(word) && !word.endsWith('=false'))) return false;
   // Of GitHub's commands, `-w` opens a browser too; for `gh run list` it names a workflow.
   if (starts('gh') && all.some((word) => /^--web/.test(word) || (/^-[A-Za-z]*w/.test(word) && !starts('gh run list')))) return false;
-  if (starts('gh') && (all.some(elsewhere) || environment(all) || ((starts('gh issue list') || starts('gh pr list')) && searches(all)))) return false;
+  if (starts('gh') && (withoutRepos(all, repos).some(elsewhere) || environment(all) || ((starts('gh issue list') || starts('gh pr list')) && searches(all)))) return false;
   if (!build) return true;
   if (RUNS_ANOTHER.some(([name, option]) => name.test(all[0]) && all.some((word) => option.test(word)))) return false;
   // A check's own `-w` watches, and `--ui` stays open; npm's, before `--`, names a workspace.

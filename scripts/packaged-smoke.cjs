@@ -9,6 +9,7 @@ const { _electron } = require('playwright-core');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { openProject } = require('./lib/navigate.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
+const { checkGh } = require('./lib/gh-check.cjs');
 (async () => {
   const executable = process.argv[2]; if (!executable) throw new Error('Usage: node scripts/packaged-smoke.cjs <packaged app executable>');
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'hub-packaged-'))); const bin = path.join(root, 'bin'); const project = path.join(root, 'project');
@@ -23,6 +24,7 @@ const { NO_DRIVE } = require('./lib/no-drive.cjs');
     app = await _electron.launch({ executablePath: executable, args, env }); const page = await app.firstWindow(); page.setDefaultTimeout(30000);
     await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     assert.equal(await page.evaluate(async () => (await window.codingHub.workbench({ action: 'runtime' })).value.edition), 'installed');
+    checkGh(env.CODING_HUB_STORAGE_DIR);
     // Check the installed host's width provider, including whether it silently fell back to Unicode 11.
     const unicode = await app.evaluate(({ app }) => {
       const load = process.getBuiltinModule('node:module').createRequire(app.getAppPath() + '/package.json');

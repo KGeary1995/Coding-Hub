@@ -165,7 +165,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
   useEffect(() => follow && hiddenIds.length ? followSeats(follow, hiddenIds) : undefined, [hiddenKey, follow]);
   /** The side question open on this chat, its thread, and a question typed as `/btw …` that waits for the copy to run. */
   const kept = useRemoteSides((state) => state.bySession[sessionId]); const asks = sides ?? kept; const side = aside ? asks?.side ?? null : null; const asideable = Boolean(aside && asks?.can && !table);
-  const sideThread = useChatStore((state) => side ? state.threads[keyOf(side.id)] ?? EMPTY : EMPTY); const [first, setFirst] = useState<{ question: string; /** The stopped side chat it was asked over, if one was still shown: not the one it is for. */ over?: string } | null>(null);
+  const sideThread = useChatStore((state) => side ? state.threads[keyOf(side.id)] ?? EMPTY : EMPTY); const [first, setFirst] = useState<{ question: string; /** The stopped side chat it was asked over, if one was still shown: not the one it is for. */ over?: string; /** Written on while it was sent, so it stayed in the box, as it is now. */ stayed?: true } | null>(null);
   const pending = first && side && side.id !== first.over ? first.question : '';
   useEffect(() => follow && side?.id ? follow(side.id) : undefined, [side?.id, follow === undefined]);
   const openSide = async (question = '') => {
@@ -173,7 +173,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
     try { await aside(true); return true; } catch (e) { setFirst(null); setError((e as Error).message); return false; }
   };
   // The copy could not start: its panel says why, and the question goes back in the box. Not while it is still there: the panel can say so before the computer has answered. Nor twice: written on meanwhile, it stayed there.
-  useEffect(() => { if (!pending || sending || side?.status !== 'exited') return; setFirst(null); changeDraft(draftKey, (draft) => ({ ...draft, text: draft.text.startsWith(`/btw ${pending}`) ? draft.text : joinMessages(`/btw ${pending}`, draft.text) })); }, [pending, sending, side?.status]);
+  useEffect(() => { if (!pending || sending || side?.status !== 'exited') return; setFirst(null); changeDraft(draftKey, (draft) => ({ ...draft, text: first?.stayed && sideQuestion(draft.text) !== null ? draft.text : joinMessages(`/btw ${pending}`, draft.text) })); }, [pending, sending, side?.status]);
   const askSide = async (request: ChatRequest) => { try { await send(request); return null; } catch (e) { return (e as Error).message; } };
   const [listening, setListening] = useState(false); const stopListening = useRef<(() => void) | null>(null);
   useEffect(() => () => stopListening.current?.(), []);
@@ -210,7 +210,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
     if (step.kind === 'compact') { setSending(true); pinned.current = true; const done = await act({ action: 'compact', sessionId, runId: runId! }); if (done) finish(); setSending(false); return done; }
     // `/btw <question>` is asked on the side, beside a reply too, not in this conversation.
     const btw = asideable && !attached.length ? sideQuestion(message) : null;
-    if (btw !== null) { setSending(true); const opened = await openSide(btw); if (opened) finish(); setSending(false); return opened; }
+    if (btw !== null) { setSending(true); const opened = await openSide(btw); if (opened) { finish(); if (!again && chatDraft(draftKey).text) setFirst((current) => current && { ...current, stayed: true }); } setSending(false); return opened; }
     // Gemini and other custom agents answer one message at a time: one written during a reply is held, joined with any held before it, and sent once the reply has ended (below).
     if (chat.busy && !table && !joinsReply(engine, agentId)) { hold(holdMessage(chatWaiting.get(draftKey) ?? null, message, attached)); setError(''); finish(); return true; }
     setSending(true); pinned.current = true;

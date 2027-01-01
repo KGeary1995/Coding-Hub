@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { allowedAlone } from '../../../shared/bot-channel';
+import { githubRepo } from '../../../shared/bots';
 
 /**
- * Holds a Claude Code routine's run on its own to the project's own repository on GitHub, as an agent's message already is
- * (docs/bots.md, section 13). Claude Code's rules read only how a command begins, so `Bash(gh pr view:*)` also takes
+ * Holds a Claude Code routine's run on its own to the project's own repository on GitHub, as an agent's message already is,
+ * and to those the routine itself watches (docs/bots.md, section 13). Claude Code's rules read only how a command begins, so `Bash(gh pr view:*)` also takes
  * `-R someone/else`. The run is therefore given no rule for `gh`: this script, a PreToolUse hook, reads each command as
  * Trace reads one (`allowedAlone`) and allows it. About anything else it says nothing, and Claude Code goes on as without
  * it: a command no rule allows is declined, as no one is there to ask. So it is too when the script cannot start.
@@ -12,16 +13,17 @@ import { allowedAlone } from '../../../shared/bot-channel';
 export const isGitHubRule = (rule: string) => rule.startsWith('Bash(gh ');
 /** The program of the hook and what comes before the rules (exec form: no shell reads it). */
 export interface GhCheck { command: string; args: string[] }
-/** The rules as one word that no shell or batch file acts on. */
-const packed = (rules: readonly string[]) => Buffer.from(JSON.stringify(rules)).toString('base64url');
+/** The rules and repositories as one word that no shell or batch file acts on. */
+const packed = (rules: readonly string[], repos: readonly string[]) => Buffer.from(JSON.stringify({ rules, repos })).toString('base64url');
 /** The `hooks` of such a run's `--settings`. */
-export const ghHooks = (check: GhCheck, rules: readonly string[]) => ({ PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: check.command, args: [...check.args, packed(rules)], timeout: 20 }] }] });
+export const ghHooks = (check: GhCheck, rules: readonly string[], repos: readonly string[] = []) => ({ PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: check.command, args: [...check.args, packed(rules, repos)], timeout: 20 }] }] });
 /** What the hook answers to Claude Code's line about a tool: an allowance, or nothing. */
 export function ghAnswer(word: string | undefined, input: string): string {
   try {
-    const rules = (JSON.parse(Buffer.from(word ?? '', 'base64url').toString('utf8')) as unknown[]).filter((rule): rule is string => typeof rule === 'string' && isGitHubRule(rule)); const asked = JSON.parse(input) as { tool_name?: unknown; tool_input?: unknown };
-    if (asked.tool_name !== 'Bash' || !allowedAlone(rules, 'Bash', asked.tool_input)) return '';
-    return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'One of this routine’s read-only commands, for this project’s own repository.' } });
+    const given = JSON.parse(Buffer.from(word ?? '', 'base64url').toString('utf8')) as { rules?: unknown; repos?: unknown }; const words = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+    const rules = words(given.rules).filter(isGitHubRule); const asked = JSON.parse(input) as { tool_name?: unknown; tool_input?: unknown };
+    if (asked.tool_name !== 'Bash' || !allowedAlone(rules, 'Bash', asked.tool_input, '', words(given.repos).filter(githubRepo))) return '';
+    return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: 'One of this routine’s read-only commands, for a repository it may read.' } });
   } catch { return ''; }
 }
 /**

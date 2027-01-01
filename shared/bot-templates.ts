@@ -112,13 +112,13 @@ export const routineAllowance = (routine: Parameters<typeof shipped>[0]): readon
 /**
  * What a Claude Code run on its own is told of its allowance. Without it the run could not know: a standup joined `gh`
  * with `echo` and `;`, Claude Code refused each whole line for the one piece no rule allows, and it read nothing
- * (seen 2026-12-29). Every template's routine has it, with no change to the bot.
+ * (seen 2026-12-29). Every template's routine has it, with no change to the bot. `repos`: those its routine watches (owner/name).
  */
-export function allowanceNote(rules: readonly string[]): string {
+export function allowanceNote(rules: readonly string[], repos: readonly string[] = []): string {
   const commands = rules.filter((rule) => rule.startsWith('Bash(')); const tools = rules.filter((rule) => !rule.startsWith('Bash('));
   const named = commands.map((rule) => `\`${allowedCommands([rule])[0]}\`${rule.endsWith(':*)') ? '' : ' (exactly so)'}`);
   return ['No one is there to approve anything in this run, so whatever is not allowed is refused.',
-    commands.length ? `Besides Git's commands that only read, you may run only these: ${named.join(', ')}. Run one command at a time, each on its own: a line that also holds \`;\`, \`&&\`, \`|\`, \`$(...)\`, \`export\`, \`echo\` or a redirect is refused as a whole.${commands.some((rule) => rule.startsWith('Bash(gh ')) ? ' `gh` only for this project’s own repository: name none, give no web address, search with plain words, without quotes, brackets or OR inside, and read no environment in a filter.' : ''}` : '',
+    commands.length ? `Besides Git's commands that only read, you may run only these: ${named.join(', ')}. Run one command at a time, each on its own: a line that also holds \`;\`, \`&&\`, \`|\`, \`$(...)\`, \`export\`, \`echo\` or a redirect is refused as a whole.${commands.some((rule) => rule.startsWith('Bash(gh ')) ? `${repos.length ? ` \`gh\` only for this project’s own repository and the ones this routine watches (${repos.map((repo) => `\`${repo}\``).join(', ')}, each named with \`-R owner/name\` after the command). Name no other,` : ' `gh` only for this project’s own repository: name none,'} give no web address, search with plain words, without quotes, brackets or OR inside, and read no environment in a filter.` : ''}` : '',
     tools.length ? `You may use these tools of the project's shared memory, when you have them: ${allowedCommands(tools).map((tool) => `\`${tool}\``).join(', ')}.` : '',
     'If something is refused, say so in your answer and go on; do not try to get it another way.'].filter(Boolean).join(' ');
 }

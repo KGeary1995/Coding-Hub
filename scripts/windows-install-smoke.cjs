@@ -9,6 +9,7 @@ const { artifactNames, installBaselineVersion } = require('./release-paths.cjs')
 const { product, LEGACY } = require('./product.cjs');
 const { waitForPage } = require('./lib/wait.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
+const { checkGh } = require('./lib/gh-check.cjs');
 const command = promisify(execFile);
 const version = require('../package.json').version;
 
@@ -103,6 +104,7 @@ async function nativeResult(page, method, request) {
     for (let i = 0; i < logs.length; i++) assert.deepEqual(await nativeResult(page, 'readRunLog', { runId: before.history[i].runId }), logs[i]);
     for (const [i, file] of ['CLAUDE.md', 'AGENTS.md', '.mcp.json', '.codex/config.toml'].entries()) assert.deepEqual(await fs.readFile(path.join(project, file)), instructions[i]);
     report.checks.push('installer-upgrade-preserves-data-and-config');
+    checkGh(data); report.checks.push('installed-gh-check');
     await app.close(); app = null;
     await command(path.join(install, `Uninstall ${product().name}.exe`), ['/S'], { timeout: 120_000 });
     await waitFor(async () => !await exists(installedExecutable), 'Uninstaller did not remove the app executable.');

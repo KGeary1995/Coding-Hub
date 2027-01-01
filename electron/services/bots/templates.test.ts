@@ -76,6 +76,9 @@ describe('what a template’s run on its own may do', () => {
     const note = allowanceNote(['Bash(gh pr list:*)', 'Bash(npm audit)', 'mcp__coding-hub-memory__read_memory']);
     expect(note).toContain('you may run only these: `gh pr list`, `npm audit` (exactly so). Run one command at a time'); expect(note).toContain('shared memory, when you have them: `read_memory`.');
     expect(allowanceNote(['Bash(npm audit)'])).not.toContain('shared memory');
+    // gh's limits, told only where it has gh; the repositories its routine watches are named, as a pull request's number alone is the folder's own.
+    expect(note).toContain('`gh` only for this project’s own repository: name none, give no web address'); expect(allowanceNote(['Bash(npm audit)'])).not.toContain('own repository'); expect(allowanceNote(['Bash(npm audit)'], ['app/web'])).not.toContain('app/web');
+    const watching = allowanceNote(['Bash(gh pr diff:*)'], ['app/web', 'app/api']); expect(watching).toContain('the ones this routine watches (`app/web`, `app/api`, each named with `-R owner/name` after the command)'); expect(watching).not.toContain('name none');
   });
   it('never allows a command that writes, publishes or runs anything else', () => {
     for (const template of BOT_TEMPLATES) for (const rule of template.routine?.allow ?? []) {

@@ -14,6 +14,7 @@ const { startChat, openSettings, openView, openProject } = require('./lib/naviga
 const { botChatClis, botChatLog, chatBot } = require('./lib/bot-chat-fixture.cjs');
 const { removeFolder } = require('./lib/cleanup.cjs');
 const { NO_DRIVE } = require('./lib/no-drive.cjs');
+const { checkGh } = require('./lib/gh-check.cjs');
 const { openPhoneWindow } = require('./lib/phone-window.cjs');
 
 const PORT = 47836; const SHOTS = process.env.MESSAGE_BOTS_SMOKE_SHOTS; const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -30,6 +31,7 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
     app = await _electron.launch({ executablePath: require('electron'), args, env }); page = await app.firstWindow(); page.setDefaultTimeout(20000); page.on('pageerror', (error) => errors.push(error.stack ?? String(error))); await page.waitForSelector('.tr-empty, .session-tile, .tr-new');
     await app.evaluate(({ dialog, BrowserWindow }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); const [window] = BrowserWindow.getAllWindows(); window.unmaximize(); window.setBounds({ x: 0, y: 0, width: 1024, height: 728 }); }, project);
     const ok = async (request) => { const result = await page.evaluate((value) => window.codingHub.workbench(value), request); assert.ok(result.ok, `${request.action}: ${result.ok ? '' : result.error.message}`); return result.value; };
+    checkGh(storage);
     const received = async (type) => (await botChatLog(log)).filter((entry) => entry.type === type);
     assert.equal((await page.evaluate(() => window.codingHub.hub({ action: 'update-preferences', changes: { channelTools: true } }))).ok, true);
     // Bram may edit without asking and Tess runs Codex: neither is open to channels yet. Another project's bot is not listed.
