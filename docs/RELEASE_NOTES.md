@@ -1,5 +1,11 @@
 ## What's new
 
+1.131.0 folds what a bot learned into a short list, and follows a cloud session's background work more exactly.
+
+- **A bot's lessons no longer fill the page.** They begin with a line that says how many there are, then the newest three, one line each. Open one to read it whole, see where it is from, and undo it. The rest is folded by routine, ten at a time. A small "+2" says that a line holds two more lessons. Lessons that wait for you and skills a bot offers stay whole, at the top.
+- **The same everywhere.** The list is in the bot's Memory, in its settings, on the phone and for a linked computer. The phone and a linked computer get the newest 20 entries, as before, and now say so. Nothing a bot learned is changed or removed, and it is the same for the bots of every agent.
+- **A cloud session is followed while newer work still runs in the background.** If you wrote to Claude while one command ran in the background and it then started another, the end of the first could make Trace stop looking. It now tells them apart where Claude Code names them. This is for Claude Code sessions: a Codex task gives no conversation, and a Gemini remote agent is live in its terminal.
+
 1.130.0 makes a cloud session in Trace easier to follow, and starts one without a silent wait.
 
 - **A cloud session you have open keeps up by itself.** While it works, Trace reads it again 15 seconds after each look, so new steps appear about every 20 seconds. Before, it looked only a few times after you wrote, and then stopped. It stops when the work is done, when you leave the session, hide the window or lock the computer, and after two looks in a row that failed. If Claude waits for something it runs in the background, Trace looks less and less often, for up to an hour. This is for Claude Code sessions and Codex tasks; a Gemini remote agent is already live in its terminal. Each look at a Claude Code session uses a little of your plan, so leave a long one's page when you do not need to watch it.

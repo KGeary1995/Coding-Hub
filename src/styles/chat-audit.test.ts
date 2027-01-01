@@ -17,9 +17,9 @@ describe('check boxes and radios', () => {
 });
 
 describe('the chat stylesheet', () => {
-  it('hides the words read out and not drawn, on the phone too (it loads chat.css, not changes.css)', () => {
-    expect(rule(chat, '.tr-sr-only')).toContain('clip-path: inset(50%)');
-    for (const file of ['changes.css', 'settings.css']) expect(read(file)).not.toMatch(/\.tr-(sr|sr-only|visually-hidden) \{/);
+  it('hides the words read out and not drawn from the first page on, on the phone too (it reads chat.css only once a chat is opened)', () => {
+    expect(rule(read('../tokens.css'), '.tr-sr-only')).toContain('clip-path: inset(50%)'); for (const page of ['../main.tsx', '../../phone/main.ts']) expect(read(page)).toMatch(/^import '.*tokens\.css';$/m);
+    for (const file of ['chat.css', 'changes.css', 'settings.css']) expect(read(file)).not.toMatch(/\.tr-(sr|sr-only|visually-hidden) \{/);
     expect(read('../ui.css')).not.toContain('.tr-sr-only {');
   });
   it('shows a call that ended without its result dim, not in the success green', () => {

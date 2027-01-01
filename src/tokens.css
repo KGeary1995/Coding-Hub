@@ -194,3 +194,8 @@ body { background: var(--tr-window); color: var(--tr-fg); font: var(--tr-t-body)
   .spin { animation: tr-still-pulse 1.6s ease-in-out infinite !important; transform: none !important; }
   .tr-toast { animation: tr-fade-in var(--tr-d-base) var(--tr-ease) !important; }
 }
+
+/* Read out, not drawn: a view's first heading where its look needs none, "Writing a reply…", who wrote each message. The
+   app's one hidden-text rule. Here, as every page loads this file first: the phone has no ui.css, and reads chat.css only
+   once a chat is opened, so in chat.css the words were drawn on its other screens until then. */
+.tr-sr-only { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
