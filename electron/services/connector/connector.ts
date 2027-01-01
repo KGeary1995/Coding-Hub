@@ -138,11 +138,16 @@ export class Connector {
   /**
    * The same for the project's bots (docs/bots.md, section 26): only one in a project every such assistant controls now, on an
    * account it is given, and no added agent, which the connector has nothing to do with. Its level does not count: what an
-   * agent sends it runs at Ask.
+   * agent sends it runs at Ask. One in a copy made by hand belongs to its team's `project`, unless that copy is itself a
+   * project given to the assistant: its own access then decides, Read too.
    */
-  botLimits(sessionId: string): ((bot: { engine: string; directory: string | null; account: string | null }) => boolean) | null {
-    const by = this.controllers(sessionId).map(({ item }) => item);
-    return by.length ? ({ engine, directory, account }) => engine !== 'custom' && by.every((item) => this.shared(item)(directory)?.control === true && this.onAccount(item, { accounts: [account] })) : null;
+  botLimits(sessionId: string): ((bot: { engine: string; directory: string | null; project: string | null; account: string | null }) => boolean) | null {
+    const by = this.controllers(sessionId).map(({ item }) => item); if (!by.length) return null;
+    return ({ engine, directory, project, account }) => {
+      // A folder the connector refuses stays refused, whatever project it is a copy of; where Trace made the copy, that is Trace's own folder.
+      if (engine === 'custom' || !directory || (!this.host.worktreeOf(directory) && this.host.refusal(directory))) return false;
+      return by.every((item) => { const shared = this.shared(item); return (shared(directory) ?? shared(project))?.control === true && this.onAccount(item, { accounts: [account] }); });
+    };
   }
   /** The assistants that may control a channel's agent, or whose message its run took, with the channels each may use. */
   private controllers(sessionId: string) {

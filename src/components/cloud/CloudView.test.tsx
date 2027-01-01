@@ -27,6 +27,7 @@ describe('a Claude Code session in the cloud', () => {
   it('shows what was said, says where it runs and when it was read, and offers a model, the access and a message box', async () => {
     await show(claude); expect(page.textContent).toContain('Claude Code in the cloud, on alpha. Read at'); expect(page.querySelector('.chat-tool')!.className).toContain('error'); expect(page.querySelector('.chat-message.assistant strong')).toBeTruthy(); expect(page.textContent).toContain('Set model to Opus 5.6');
     expect(button('Access: Allow edits. Change it on claude.ai')).toBeTruthy(); expect(page.querySelector('textarea')).toBeTruthy(); expect(did.filter(([name]) => name === 'checkCloud')).toEqual([]);
+    expect([...page.querySelectorAll('.chat-input-row [aria-label]')].map((item) => item.getAttribute('aria-label')!.split(':')[0])).toEqual(['Model', 'Access', 'Message to the session in the cloud', 'Send']);
   });
   it('does not take this computer’s own model for the cloud’s', async () => { await show(claude); expect(button(/default/i).getAttribute('aria-label')).toMatch(/^Model: /); expect(page.textContent).not.toContain('local-default'); });
   it('changes the model from the menu, and shows it dimmed until the session took it', async () => {

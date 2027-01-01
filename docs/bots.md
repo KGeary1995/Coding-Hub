@@ -4104,7 +4104,8 @@ Trace saved as a channel, and a Round Table seat).
 tools until 1.128.0. Now it reaches bots as it reaches channels: only those every such assistant could reach itself, so a
 bot of a project that assistant controls, on an account it may use, and no added agent (`Connector.botLimits`; the project
 is the one whose team the bot is in, so one that works in a Git worktree of it counts, made by hand too, from 1.128.1:
-section 21.1; or the bot's own folder, where such a copy is shared as a project itself (`reachesBot`); looked at again for each call and at each look of a wait). So such an assistant can have an agent it controls message those bots, as it
+section 21.1; but where that copy is itself a project the assistant was given, the copy's own access decides, **Read** too; looked at
+again for each call and at each look of a wait). So such an assistant can have an agent it controls message those bots, as it
 can have it message chats. What the bot gets is the same as from any channel (26.3): a request at Ask, never the person's
 words. The bot's own **Messages from channels** still has to be on. Such a bot hands nothing on, not even to one that takes
 outside text (`apart` in its chain): the next bot runs at its own routine level, and may be one that assistant may not

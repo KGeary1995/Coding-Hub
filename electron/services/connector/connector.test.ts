@@ -12,7 +12,7 @@ import type { WaitOutcome } from '../cli/channel-tools';
 import { acceptKey, frame, FrameReader } from '../remote/websocket';
 import { allowed } from '../workbench/backups';
 import { Connector, type ConnectorChannel } from './connector';
-import { connectorAccount, connectorAccounts, connectorBot, connectorChannels, reachesBot, type ChannelFacts } from './channels';
+import { connectorAccount, connectorAccounts, connectorBot, connectorChannels, type ChannelFacts } from './channels';
 import { ConnectorLog, LOG_FILE } from './log';
 import { HubError } from '../cli/engine-adapter';
 
@@ -398,19 +398,24 @@ describe('the Trace connector', () => {
 
 describe('the bots an agent an assistant may control reaches', () => {
   const connectorBots = async () => { const here = await connected(); const { near, share } = here; near.world.projects = ['app', 'other', 'secret'].map((name) => ({ directory: at(name), name, open: false })); share(at('app'), 'control'); share(at('other')); near.world.channels = [near.channel('one', at('app')), near.channel('read', at('other'))]; return here; };
-  const bot = (name: string | null, more: { engine?: string; account?: string | null } = {}) => ({ engine: 'claude', directory: name && at(name), account: 'work', ...more });
+  const bot = (name: string | null, more: { engine?: string; project?: string | null; account?: string | null } = {}) => ({ engine: 'claude', directory: name && at(name), project: name && at(name), account: 'work', ...more });
   it('are those of projects it controls, a worktree of one included, whatever agent of the three runs them; never an added agent or a bot in its own folder', async () => {
     const { near } = await connectorBots(); near.world.trees = { [at('tree')]: at('app') }; const may = near.connector.botLimits('one')!;
     for (const engine of ['claude', 'codex', 'gemini']) expect(may(bot('app', { engine })), engine).toBe(true); expect(may(bot('tree'))).toBe(true); expect(['other', 'secret', null].map((name) => may(bot(name)))).toEqual([false, false, false]); expect(may(bot('app', { engine: 'custom' }))).toBe(false);
     // An agent no assistant may control has no such limit.
     expect(near.connector.botLimits('read')).toBeNull();
   });
-  it('are judged by the project of their team, or by their own folder where that copy is shared as a project itself', async () => {
-    const { near } = await connectorBots(); const may = near.connector.botLimits('one')!; const labels = { default: { name: 'Default' }, profiles: {} } as unknown as Parameters<typeof connectorAccount>[1];
+  it('in a copy made by hand are judged by the project of their team, unless that copy is shared itself: then by its own access, for each assistant', async () => {
+    const { near, far, share } = await connectorBots(); near.world.projects.push({ directory: at('copy'), name: 'copy', open: false }); const team = (project: string | null, engine = 'claude') => bot('copy', { project: project && at(project), engine }); const may = (one: ReturnType<typeof bot>) => near.connector.botLimits('one')!(one);
     for (const engine of ['claude', 'codex', 'gemini']) {
-      const takes = (directory: string | null, project: string | null) => reachesBot(may, { engine: { engine, model: '' }, folder: directory ? { kind: 'project', directory } : { kind: 'own' } } as unknown as Parameters<typeof reachesBot>[1], project, null, labels);
-      expect([takes(at('copy'), at('app')), takes(at('app'), at('other')), takes(at('other'), at('other')), takes(at('secret'), null), takes(null, null)], engine).toEqual([true, true, false, false, false]);
+      expect([may(team('app', engine)), may(team('other', engine)), may(team(null, engine))], engine).toEqual([true, false, false]);
+      // Read on the copy holds, though its project is controlled; control of it is enough, though its project is not.
+      share(at('copy'), true); expect([may(team('app', engine)), may(team('other', engine))], engine).toEqual([false, false]); share(at('copy'), 'control'); expect([may(team('app', engine)), may(team('other', engine))], engine).toEqual([true, true]); share(at('copy'), false);
     }
+    // A second assistant counts by what it was given itself.
+    const code = near.ask({ action: 'connector-sign-in', open: true }).signIn!.code; const other = (await far.code(code, 'chatgpt.com', 'ChatGPT') as { value: { grant: string } }).value.grant; share(at('app'), 'control', other); expect(may(team('app'))).toBe(true); share(at('copy'), true, other); expect(may(team('app'))).toBe(false); share(at('copy'), false, other);
+    // A folder that holds sign-ins stays out, whatever it is a copy of; one Trace made is in Trace's own folder.
+    near.world.refused = [at('copy')]; expect(may(team('app'))).toBe(false); near.world.trees = { [at('copy')]: at('app') }; expect(may(team('app'))).toBe(true);
   });
   it('are only those on an account it is given, and none while Trace cannot tell the account', async () => {
     const { near, grant } = await connectorBots(); near.ask({ action: 'connector-accounts', id: grant, accounts: ['work'] }); const may = near.connector.botLimits('one')!; expect([may(bot('app')), may(bot('app', { account: 'home' })), may(bot('app', { account: null }))]).toEqual([true, false, false]);
@@ -425,8 +430,8 @@ describe('the bots an agent an assistant may control reaches', () => {
 
 describe('connectorChannels', () => {
   it('looks at a bot by its project and the account it runs on', () => {
-    const labels = { default: { name: 'Default' }, defaultProfile: 'w', profiles: { w: { name: 'Work' }, p: { name: 'Personal' } } } as unknown as Parameters<typeof connectorAccount>[1]; const made = (engine: string) => ({ engine: { engine, model: '' } }) as unknown as Parameters<typeof connectorBot>[0];
-    expect(connectorBot(made('claude'), '/p', null, labels)).toEqual({ engine: 'claude', directory: '/p', account: 'w' }); expect(connectorBot(made('claude'), '/p', 'p', labels)).toMatchObject({ account: 'p' }); expect(connectorBot(made('codex'), '/p', null, labels)).toMatchObject({ engine: 'codex', account: 'default-codex' }); expect(connectorBot(made('claude'), '/p', 'removed', labels)).toMatchObject({ account: null }); expect(connectorBot(made('gemini'), null, null, labels)).toEqual({ engine: 'gemini', directory: null, account: 'default-gemini' });
+    const labels = { default: { name: 'Default' }, defaultProfile: 'w', profiles: { w: { name: 'Work' }, p: { name: 'Personal' } } } as unknown as Parameters<typeof connectorAccount>[1]; const made = (engine: string, directory: string | null = '/copy') => ({ engine: { engine, model: '' }, folder: directory ? { kind: 'project', directory } : { kind: 'own' } }) as unknown as Parameters<typeof connectorBot>[0];
+    expect(connectorBot(made('claude'), '/p', null, labels)).toEqual({ engine: 'claude', directory: '/copy', project: '/p', account: 'w' }); expect(connectorBot(made('claude'), '/p', 'p', labels)).toMatchObject({ account: 'p' }); expect(connectorBot(made('codex'), '/p', null, labels)).toMatchObject({ engine: 'codex', account: 'default-codex' }); expect(connectorBot(made('claude'), '/p', 'removed', labels)).toMatchObject({ account: null }); expect(connectorBot(made('gemini', null), null, null, labels)).toEqual({ engine: 'gemini', directory: null, project: null, account: 'default-gemini' });
   });
   const facts = (more: Partial<ChannelFacts> = {}): ChannelFacts => ({ list: [{ channel: 1, sessionId: 'a', name: 'A', engine: 'claude' }, { channel: 2, sessionId: 'bot', name: 'Bot', engine: 'claude' }], all: [{ id: 'a', engine: 'claude', directory: '/p' }, { id: 'seat', engine: 'codex', seatedAt: 'a', directory: '/p' }], botChats: new Set(['bot']), run: () => 'r', agent: () => 'Claude Code', chat: () => true, table: () => false, waiting: () => false, working: () => false, account: (id) => id === 'seat' ? { id: 'p1', name: 'Work' } : { id: 'default-claude', name: 'Default' }, levels: () => ['ask', null], ...more });
   it('names an account as the person did, the CLI’s own sign-in as the profile on it or as Default, and never by an email', () => {
