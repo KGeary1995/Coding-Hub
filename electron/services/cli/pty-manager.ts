@@ -42,7 +42,7 @@ import { repositoryState } from '../workbench/repository-state';
 import { ChatTape, SEED, seededIds, type ChatAction, type ReplayFailure } from '../chat/chat-tape';
 import { JOURNAL_BYTES, type JournalEntry } from '../runner/journal';
 import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
-import { allowedAlone, DECLINED_ALONE } from '../../../shared/bot-channel';
+import { allowedAlone, DECLINED_ALONE, toolAsked } from '../../../shared/bot-channel';
 
 /** The runs of a table's seats other than its lead, which have no tile of their own. */
 const hiddenRuns = (table: RoundTableState) => (table.seats ?? []).slice(1).map((seat) => seat.runId);
@@ -923,8 +923,9 @@ export class PtyManager {
       // One whose message has not gone yet says nothing of the turn under way: the one before it does.
       let now = event.type === 'permission' ? this.caps.get(sessionId) : undefined; while (now && !now.sent && !now.table) now = now.prior;
       if (event.type === 'permission' && now?.alone && now.sent && !now.table) {
-        // `Bash` is Claude Code's own; another agent's tool may have that title and run in any shell.
-        const { cwd, engine } = run.session; const named = event.tool ?? event.toolName; const allow = !event.beyond && allowedAlone(now.alone, engine !== 'claude' && named === 'Bash' ? 'Shell' : named, event.input, cwd, [], (files) => printable(files, cwd, event.folders)); run.chat?.answer(event.requestId, allow, false, undefined, allow ? undefined : DECLINED_ALONE, 'trace');
+        // gh reads the repository of the folder it runs in, and another checkout may lie inside this one: so not from a folder in it.
+        const { cwd, engine } = run.session; const inner = event.folders?.some((folder) => !withinFolder(cwd, folder)); const rules = inner ? now.alone.filter((rule) => !rule.startsWith('Bash(gh ')) : now.alone;
+        const allow = !event.beyond && allowedAlone(rules, toolAsked(engine, event.tool ?? event.toolName), event.input, cwd, [], (files) => printable(files, cwd, event.folders)); run.chat?.answer(event.requestId, allow, false, undefined, allow ? undefined : DECLINED_ALONE, 'trace');
         if (!allow) emit({ type: 'notice', text: `Declined ${askMessage(event).replace(/^(Approve|Question:) /, '')}: nobody is asked while the bot works on a channel’s message. Write here to be asked.` }); return;
       }
       if (event.type === 'permission') { const handled = this.tables.observe({ sessionId, runId, event }) ?? this.chains.observe({ sessionId, runId, event }); if (handled !== null) { if (handled) emit({ type: 'notice', text: handled }); return; } }

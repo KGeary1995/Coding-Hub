@@ -742,8 +742,9 @@ describe('Chat channels', () => {
   });
   it('prints on a channel’s message only ordinary files that are really in the run’s folder (Claude Code, Codex and an added agent)', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-print-')); const app = path.join(root, 'app'); const sub = path.join(app, 'sub'); fs.mkdirSync(sub, { recursive: true }); fs.mkdirSync(path.join(root, 'other'));
+    fs.mkdirSync(path.join(sub, 'in')); const piped = process.platform !== 'win32'; if (piped) execFileSync('mkfifo', [path.join(app, 'pipe')]);
     for (const file of ['secret.txt', 'other/c.ts', 'app/a.ts', 'app/same.ts', 'app/sub/b.ts']) fs.writeFileSync(path.join(root, file), 'x\n');
-    if (canSymlink) for (const [to, link] of [[path.join(root, 'secret.txt'), 'app/away.ts'], [path.join(root, 'secret.txt'), 'app/sub/same.ts'], [path.join(root, 'other'), 'app/others'], [path.join(app, 'a.ts'), 'app/inside.ts'], [path.join(root, 'nothing'), 'app/broken.ts'], [app, 'link']]) fs.symlinkSync(to, path.join(root, link));
+    if (canSymlink) for (const [to, link] of [[path.join(root, 'secret.txt'), 'app/away.ts'], [path.join(root, 'secret.txt'), 'app/sub/same.ts'], [path.join(root, 'other'), 'app/others'], [path.join(app, 'a.ts'), 'app/inside.ts'], [path.join(root, 'nothing'), 'app/broken.ts'], [path.join(sub, 'in'), 'app/deep'], [app, 'link']]) fs.symlinkSync(to, path.join(root, link));
     const slashed = (folder: string) => folder.replace(/\\/g, '/');
     try {
       for (const engine of ['claude', 'codex', 'custom'] as const) for (const cwd of [app, ...(canSymlink ? [path.join(root, 'link')] : [])]) {
@@ -755,9 +756,9 @@ describe('Chat channels', () => {
         const settle = (method: string, result: object) => pty.data(JSON.stringify({ jsonrpc: '2.0', id: lines().filter((line) => line.method === method).at(-1)!.id, result }) + '\n');
         if (engine === 'codex') { pty.data(JSON.stringify({ id: 1, result: {} }) + '\n'); pty.data(JSON.stringify({ id: 2, result: { thread: { id: '01a24cce-b49a-7a41-8dd7-67d166eb3e4f' }, model: 'm' } }) + '\n'); }
         if (engine === 'custom') { settle('initialize', { protocolVersion: 1, agentCapabilities: {} }); settle('session/new', { sessionId: 'S1', modes: { currentModeId: 'default', availableModes: [] } }); settle('session/set_mode', {}); }
-        const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn(sessionId, 'ask', head, undefined, false, [PRINT_RULE]); manager.chat(1, { action: 'send', sessionId, runId, text: `${head}\n\nCheck it.`, images: [] }); let asked = 700;
+        const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn(sessionId, 'ask', head, undefined, false, ['Bash(gh pr view:*)', PRINT_RULE]); manager.chat(1, { action: 'send', sessionId, runId, text: `${head}\n\nCheck it.`, images: [] }); let asked = 700;
         const tell = (id: number, command: string, folder?: string) => pty.data(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S1', update: { sessionUpdate: 'tool_call', toolCallId: `t${id}`, kind: 'execute', title: 'Shell', rawInput: { command, ...(folder ? { cwd: folder } : {}) } } } }) + '\n');
-        const may = (files: string, folder?: string, told?: string) => { const id = ++asked; const command = `sed -n 5p ${files}`; if (told) tell(id, command, told);
+        const may = (files: string, folder?: string, told?: string, command = `sed -n 5p ${files}`) => { const id = ++asked; if (told) tell(id, command, told);
           pty.data(JSON.stringify(engine === 'claude' ? { type: 'control_request', request_id: String(id), request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command } } }
             : engine === 'codex' ? { id, method: 'item/commandExecution/requestApproval', params: { command: `/bin/zsh -lc '${command}'`, ...(folder ? { cwd: folder } : {}) } }
               : { jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 'S1', toolCall: { toolCallId: `t${id}`, kind: 'execute', title: command, rawInput: { command, ...(folder ? { cwd: folder } : {}) } }, options: [{ optionId: 'accept', kind: 'allow_once' }, { optionId: 'decline', kind: 'reject_once' }] } }) + '\n');
@@ -766,7 +767,13 @@ describe('Chat channels', () => {
         expect(all(['a.ts', './sub/b.ts', 'a.ts sub/b.ts', `${slashed(own)}/a.ts`]), where).toHaveLength(4);
         expect(all(['gone.ts', 'sub', '.', 'a.ts gone.ts', 'a.ts/b.ts', slashed(own)]), where).toEqual([]);
         if (canSymlink) { expect(all(['inside.ts', 'same.ts']), where).toHaveLength(2); expect(all(['away.ts', 'a.ts away.ts', 'away.ts a.ts', 'sub/same.ts', 'others/c.ts', 'broken.ts', `${slashed(own)}/away.ts`]), where).toEqual([]); }
+        if (piped) expect(all(['pipe', 'a.ts pipe']), `${where}: a pipe, which could wait for ever`).toEqual([]);
+        const gh = (folder?: string, told?: string) => may('', folder, told, 'gh pr view 12'); expect(gh(), where).toBe(true);
         if (engine === 'claude') continue;
+        // gh reads the repository of the folder it runs in: another checkout may lie inside this one.
+        expect(gh(own), where).toBe(true); for (const folder of [[path.join(cwd, 'sub')], ...(engine === 'custom' ? [['sub'], [undefined, 'sub']] : [])] as [string?, string?][]) expect(gh(...folder), `${where}, ${folder}`).toBe(false);
+        // A folder that climbs out of a link is not where its text says: it is in none Trace can name.
+        if (canSymlink) for (const folder of [`${own}/others/..`, `${own}/deep/..`, ...(engine === 'custom' ? ['others/..', 'deep/..'] : [])]) { expect(may('a.ts', folder), `${where}, ${folder}`).toBe(false); expect(gh(folder), `${where}, ${folder}`).toBe(false); if (engine === 'custom') expect(may('a.ts', undefined, folder), `${where}, told ${folder}`).toBe(false); }
         // Where its request says it runs in a folder inside, its names count from there; an added agent may say so before it asks.
         const inner = path.join(cwd, 'sub'); for (const folder of [[inner], ...(engine === 'custom' ? [['sub'], [undefined, 'sub']] : [])] as [string?, string?][]) { expect(all(['b.ts', `${slashed(own)}/a.ts`], ...folder), `${where}, ${folder}`).toHaveLength(2); expect(all(['a.ts', 'sub/b.ts', 'same.ts'].slice(0, canSymlink ? 3 : 2), ...folder), `${where}, ${folder}`).toEqual([]); }
         // Two places said for one command: it must be one it may print in both.

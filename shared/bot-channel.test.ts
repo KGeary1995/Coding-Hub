@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aloneNote, allowedAlone, BUILD_RULES, channelHead, channelMessage, PRINT_RULE } from './bot-channel';
+import { aloneNote, allowedAlone, BUILD_RULES, channelHead, channelMessage, PRINT_RULE, toolAsked } from './bot-channel';
 import { BOT_TEMPLATES } from './bot-templates';
 
 const rules = BOT_TEMPLATES.find((template) => template.id === 'pr-reviewer')!.routine!.allow; const npm = BOT_TEMPLATES.flatMap((template) => template.routine?.allow ?? []).filter((rule) => rule.startsWith('Bash(npm'));
@@ -114,6 +114,8 @@ describe('what a bot may run on a channel’s message, where nobody is asked', (
       expect(may(command), `an added agent on Windows: ${command}`).toBe(false);
     }
     for (const command of ['gh pr view 12', 'sed -n "1,40p" a.ts', 'sed -n -e "1,40p" -e "60,80p" "a,b.ts"', 'git add "a,b.ts"', 'git commit -m "Fix a, b"']) { for (const shell of shells) expect(may(shell(command)), shell(command)).toBe(true); expect(may(command), command).toBe(true); }
+    // A tool an added agent titles Bash is no more than any shell.
+    for (const [engine, said] of [['claude', true], ['codex', false], ['custom', false]] as const) expect(may('gh pr view 12,-R,other/private', undefined, toolAsked(engine, 'Bash')), engine).toBe(said); expect(toolAsked('custom', 'WebFetch')).toBe('WebFetch');
     // Other shells keep it one word: Claude Code's Bash on Windows too, and a Mac's or Linux's.
     for (const command of ['sed -n 1,40p a.ts', 'git add a.ts,b.ts']) { expect(may(command, undefined, 'Bash'), command).toBe(true); expect(may(`/bin/bash -lc '${command}'`), command).toBe(true); expect(may(command, '/work/app'), command).toBe(true); }
   });

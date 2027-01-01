@@ -4147,7 +4147,7 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   too, with a line in the chat and no Needs you or alert. Trace reads the command itself (`allowedAlone`,
   `shared/bot-channel.ts`), so it is strict: one plain command, each word plain or quoted whole, with nothing outside quotes
   that a shell would act on and no curly quote (PowerShell takes those for quotes too), nor a comma outside quotes where PowerShell may run it (it makes several words of one, so `12,-R,other/repo` would name another repository; for Codex on Windows, and an added agent there, which names no shell), not left running in the background,
-  and for Codex and added agents only in the chat's folder or one in it, with no extra access asked (`beyond`; for an added
+  and for Codex and added agents only in the chat's folder or one in it (`gh` only in the chat's own, as another checkout may lie inside it), named without a `..` (`climbs`: after a link it is another place than its text says), with no extra access asked (`beyond`; for an added
   agent from 1.129.1, and what its request holds that Trace does not know counts as such, as does, from 1.129.2, what it said of
   the same command before it asked, another command included: `beyondCommand` and `told`, `acp-stream.ts`; a call announced in a later turn under the ID of one that
   a stop cut short is another, and nothing said of the first counts. Hermes names no folder in any of them, though its terminal
@@ -4164,7 +4164,7 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   (`printable`, in `PtyManager`): each must be there, be an ordinary file and really lie in that folder, so a link that leads out,
   as one on a branch someone else wrote could, shows nothing. Names count from the folder the request says it runs in, for Codex
   and added agents (`folders`; from each, where an added agent says more than one). Claude Code's request names none, so they count from the bot's
-  folder: after a `cd` of its own, a name could be another file than the one looked at. The build commands' paths are not looked up so. `$` is allowed only in single quotes, so not where Codex puts the whole line in double ones. It is a rule in
+  folder: after a `cd` of its own, a name could be another file than the one looked at, and `gh` could read a checkout inside that folder (accepted by the owner for `sed`, 2027-01-01). The build commands' paths are not looked up so. `$` is allowed only in single quotes, so not where Codex puts the whole line in double ones. It is a rule in
   the bot's list, so the message names it, and a routine's run on its own, whose `gh` check uses `allowedAlone` too, does not have it.
   The message tells the bot so beforehand, with its commands (`aloneNote`), and Claude Code is told of each one that Trace
   declined it, not the person; Codex and added agents have no place for a reason. What the agent runs at Ask without

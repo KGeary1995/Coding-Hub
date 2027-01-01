@@ -109,6 +109,8 @@ const environment = (words: readonly string[]) => words.some((word) => /^(?:--jq
 const RUNS_ANOTHER: readonly [RegExp, RegExp][] = [
   [/^go$/, /^--?(?:exec|toolexec|vettool|(?:ld|gc|asm|gccgo)flags)(?:=|$)/], [/^(?:npm|pnpm|yarn)$/, /^-+scr/] /* npm takes any number of dashes, and a name cut short */, [/^cargo$/, /^--config(?:=|$)/], [/^dotnet$/, /^[-/]{1,2}(?:p|property)(?::|=|$)/i],
 ];
+/** A tool as `allowedAlone` takes it: `Bash` is Claude Code's own, and another agent's tool with that title may be any shell. */
+export const toolAsked = (engine: string, tool: string) => engine !== 'claude' && tool === 'Bash' ? 'Shell' : tool;
 /**
  * Whether a request to approve, made while nobody is asked, is one of the read-only commands or tools the bot's own routines
  * may use (`routineAllowance`), printing lines (`PRINT_RULE`), or one of `BUILD_RULES`. Trace reads the command itself, so it is strict: one plain command,

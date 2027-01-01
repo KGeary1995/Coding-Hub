@@ -23,6 +23,8 @@ export function withinFolder(given: string, folder: string) {
   if (plain(given) === plain(folder)) return true;
   try { return realpathSync.native(given).startsWith(`${realpathSync.native(folder)}${sep}`); } catch { return false; }
 }
+/** Whether a folder's text climbs (`link/..`): read as text it is one place, and where the link is followed first another, so Trace takes it for neither. */
+export const climbs = (given: string) => given.split(/[\\/]/).includes('..');
 function panelRead(command: string) {
   const git = WINDOWS_SHELL.exec(command)?.[1] ?? command;
   return /^git (?:show HEAD(?::[a-zA-Z0-9_./-]+)?|status(?: --short)?|rev-parse HEAD)$/.test(git) && !git.includes('..') ? git : undefined;
@@ -315,7 +317,7 @@ export class CodexStream implements ChatStream {
           (params.kind == null || params.kind === 'command') && (params.environmentId == null || params.environmentId === 'local') &&
           (params.availableDecisions == null || (Array.isArray(params.availableDecisions) && params.availableDecisions.includes('accept'))) &&
           Object.entries(params).every(([key, value]) => value == null || COMMAND_KEYS.includes(key)) && panelRead(command);
-        const beyond = Boolean(params.cwd && !withinFolder(text(params.cwd), this.options.cwd)) || (params.kind != null && params.kind !== 'command') || (params.environmentId != null && params.environmentId !== 'local') || Object.entries(params).some(([key, value]) => value != null && !COMMAND_KEYS.includes(key));
+        const beyond = Boolean(params.cwd && (climbs(text(params.cwd)) || !withinFolder(text(params.cwd), this.options.cwd))) || (params.kind != null && params.kind !== 'command') || (params.environmentId != null && params.environmentId !== 'local') || Object.entries(params).some(([key, value]) => value != null && !COMMAND_KEYS.includes(key));
         if (!auto) this.emit({ type: 'permission', requestId, toolName: 'Shell', description: text(params.reason) || command, input: { command, ...(groupable ? { panelReadDirectory: this.options.cwd, panelGitRead: groupable } : {}) }, canAllowEdits: true, ...(beyond ? { beyond: true as const } : {}), ...(text(params.cwd) && params.cwd !== this.options.cwd ? { folders: [text(params.cwd)] } : {}) });
       } else if (method === 'item/fileChange/requestApproval' || method === 'applyPatchApproval') {
         const exact = method === 'item/fileChange/requestApproval' && this.options.approvalScope && fileApproval.safeParse(params).success &&

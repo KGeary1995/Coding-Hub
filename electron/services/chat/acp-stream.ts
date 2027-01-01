@@ -5,7 +5,7 @@ import path from 'node:path';
 import { STOPPED, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, shortenText, type ChatEvent, type ChatHistoryMessage, type ChatImage, type ModelChange, type StopBy, type SubagentStep } from '../../../shared/chat';
 import { STALE_GATEWAY } from './hermes-gateway';
 import type { ChatStream } from './claude-stream';
-import { withinFolder } from './codex-stream';
+import { climbs, withinFolder } from './codex-stream';
 import type { BasicLevel, PermissionLevel } from '../../../shared/types';
 import { basicLevel } from '../../../shared/schemas';
 import { acpCommands } from '../../../shared/chat-commands';
@@ -99,7 +99,7 @@ export function hermesSubagentStep(type: string, payload: Record<string, unknown
 const COMMAND_KEYS = ['command', 'CommandLine', 'description', 'timeout', 'timeout_ms', 'run_in_background']; const FOLDER_KEYS = ['cwd', 'Cwd', 'workdir', 'working_dir', 'working_directory', 'workingDirectory', 'directory'];
 /** Whether a command asks for more than to run in the chat's folder (`beyond`, as for Codex): it names another folder, or something Trace does not know, which could be one or the command's environment. */
 function beyondCommand(input: Record<string, unknown>, places: readonly string[], folder: string) {
-  const here = (given: unknown) => typeof given === 'string' && withinFolder(path.resolve(folder, given), folder);
+  const here = (given: unknown) => typeof given === 'string' && !climbs(given) && withinFolder(path.resolve(folder, given), folder);
   return !places.every(here) || Object.entries(input).some(([key, value]) => value != null && value !== '' && (FOLDER_KEYS.includes(key) ? !here(value) : !COMMAND_KEYS.includes(key)));
 }
 /** `safeCommands`: the person's "Let agents run safe commands without asking" (on unless false). */
