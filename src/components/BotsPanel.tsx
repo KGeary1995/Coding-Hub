@@ -107,7 +107,7 @@ type BotForm = BotInput & { factsText: string;
   /** A Claude Code bot's account profile ('' the default login), and what it was when opened (sent only when changed). */ profile?: string; profileWas?: string;
   /** Which bots may hand it work (bots-extra.json, docs/bots.md section 16), and what it was when opened, as JSON (sent only when changed). */ handoff?: HandoffSettings | null; handoffWas?: string;
   /** Whether agents in its project's channels may message it (bots-extra.json, docs/bots.md section 26), and what it was when opened (sent only when changed). */ channels?: boolean; channelsWas?: boolean;
-  /** Whether it may change files for them, in its own copy of the project, and what it was when opened (sent only when changed). `teamDirectory`: it works in a copy (BotView), said of `folderWas`, the folder when opened. */ channelEdits?: boolean; channelEditsWas?: boolean; teamDirectory?: string; folderWas?: string;
+  /** Whether it may change files for them, in its own copy of the project, and what it was when opened (sent only when changed). `teamDirectory`: it works in a copy (BotView), said of `folderWas`, the folder when opened. */ channelEdits?: boolean; channelEditsWas?: boolean; teamDirectory?: string; copyNote?: string; folderWas?: string;
   /** Post to Discord (bots-extra.json, docs/bots.md section 18), and what it was when opened, as JSON (sent only when changed). */ discord?: DiscordBotSettings | null; discordWas?: string } & HookForm;
 /** A web address results also go to (docs/bots.md, section 17), and what it was when opened, as JSON (sent only when changed). */
 type HookForm = { webhook?: HookValue | null; webhookWas?: string };
@@ -353,7 +353,7 @@ export function BotEditor({ form, setForm, agents, bots = [], busy, error, nameE
         <BotHandoffField bare id={form.id} engine={form.engine.engine} bots={bots} value={form.handoff ?? null} onChange={(handoff) => setForm({ ...form, handoff })} /></Section>
       <Section more title={CHANNEL_ROUTINE} open={form.channels === true} state={form.channels ? 'On' : 'Off'}>
         <BotChannelsField engine={form.engine.engine} own={form.folder.kind === 'own'} value={form.channels === true} onChange={(channels) => setForm({ ...form, channels, ...(channels ? {} : { channelEdits: false }) })}
-          edits={form.channelEdits === true} onEdits={(channelEdits) => setForm({ ...form, channelEdits })} copy={copyOf(form)} level={form.permissions} /></Section>
+          edits={form.channelEdits === true} onEdits={(channelEdits) => setForm({ ...form, channelEdits })} copy={copyOf(form)} note={form.copyNote} level={form.permissions} /></Section>
       {discord && <Section more title="Discord" open={Boolean(form.discord) || Boolean(discord.note)} state={form.discord ? discord.channel ? `Posts in #${discord.channel}` : 'On' : 'Off'}>
         <BotDiscordField bare value={form.discord ?? null} onChange={(value) => setForm({ ...form, discord: value })} state={discord.state} channel={discord.channel ?? null} note={discord.note ?? null} saved={Boolean(form.id) && JSON.stringify(discordOf(form.discord)) === (form.discordWas ?? 'null')} busy={busy} onTest={discord.test} onConnect={() => openSettings('discord')} engine={form.engine.engine} level={form.permissions} /></Section>}
       {children}

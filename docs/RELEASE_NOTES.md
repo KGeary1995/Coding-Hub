@@ -1,5 +1,14 @@
 ## What's new
 
+1.129.1 fixes four small things in side questions and in agents' messages to bots.
+
+- **A side question you asked too soon no longer comes back twice.** On the phone, and in another computer's chat, a **/btw** question that could not start goes back in the message box. Sometimes it was put there two times.
+- **Writing in a bot's chat always makes it ask you again.** While a bot works on an agent's message it asks nobody, until you write in its chat. That did not work while one of its routines was waiting for its turn: the rest of that reply still declined everything without asking you.
+- **An added agent's command is allowed only in the chat's own folder.** On an agent's message, Trace lets a bot run a few read-only commands by itself. For an added agent it now also looks at where the command would run, and declines one in another folder, or one that asks for something Trace does not know. Codex was checked this way already, and Claude Code names no folder.
+- **The bot's settings say why it may not change files for agents.** A bot in a copy of the project can still be in a team of its own, for example while that team has unfinished work. The setting then said that the folder was no copy. It now gives the real reason.
+
+The first is for the chats that have side questions: Claude Code, Codex and Hermes. The rest is for the bots that agents can message: Claude Code, Codex and added agents. A Gemini bot has no chat in Trace, so it takes no messages.
+
 1.129.0 lets your agents and bots talk without waiting for you.
 
 - **A message from an agent to a bot never stops for your approval.** The bot could stop halfway and wait for you to allow a command. Now it works on by itself: it reads the project, runs the read-only commands its own reviews use (on GitHub, for this project's own repository only), and answers. Anything else that would need your approval is declined at once, with a line in its chat, and the bot says in its answer what it could not do.

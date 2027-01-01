@@ -711,6 +711,8 @@ describe('Chat channels', () => {
     message(); expect(ask('own-10')).toBe(false); manager.capTurn(sessionId, 'edits', check); send(`${check}\n\nCheck.`); expect(modes().at(-1), 'a routine in such a turn').toBe('default'); end(); expect(modes().at(-1)).toBe('bypassPermissions');
     // Its turn ends as Claude's own, and the person's message is answered in the next one: at that level still, until that reply ends.
     message(); expect(ask('own-9')).toBe(false); send('And this.'); pty.data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok', origin: { kind: 'task-notification' } }) + '\n'); expect(modes().at(-1)).toBe('default'); expect(ask('joined-2')).toBe(true); manager.chat(1, { action: 'answer', sessionId, runId, requestId: 'joined-2', allow: false }); end(); expect(modes().at(-1)).toBe('bypassPermissions');
+    // Written while a routine waits above it: the person is asked all the same, and the routine, queued over that turn, runs at no higher level.
+    manager.capTurn(sessionId, 'ask', head, undefined, false, []); send(`${head}\n\nCheck it.`); manager.capTurn(sessionId, 'edits', check); expect(ask('own-11')).toBe(false); send('And this.'); expect(ask('joined-3'), 'under a waiting routine').toBe(true); manager.chat(1, { action: 'answer', sessionId, runId, requestId: 'joined-3', allow: false }); end(); send(`${check}\n\nCheck.`); expect(modes().at(-1)).toBe('default'); end(); expect(modes().at(-1)).toBe('bypassPermissions');
     // It ends while a routine waits above it, which is then held back: the next message is the person's own, at their level.
     manager.capTurn(sessionId, 'ask', head, undefined, false, []); send(`${head}\n\nCheck it.`); manager.capTurn(sessionId, 'edits', check); end(); manager.uncapTurn(sessionId); expect(ask('own-8')).toBe(false); end(); send('Mine after it.'); expect(modes().at(-1)).toBe('bypassPermissions'); end();
     manager.capTurn(sessionId, 'ask', check); send(`${check}\n\nCheck.`); manager.capTurn(sessionId, 'edits', '[Routine "Later" · webhook]'); end(); manager.uncapTurn(sessionId); expect(modes().at(-1), 'a routine’s own too').toBe('bypassPermissions');
@@ -1260,7 +1262,9 @@ describe('Chat channels', () => {
     manager.chat(1, { action: 'table-send', ...reference, text: '[Routine "Later" · schedule]\n\nCheck again.', images: [] });
     expect([level(lead.runId), level(seat.runId)]).toEqual(['ask', 'ask']);
     // One nobody is asked in stays that.
-    const caps = (manager as unknown as { caps: Map<string, { alone?: readonly string[] }> }).caps; manager.capTurn(lead.sessionId, 'ask', '[Message from CH1 (Fix) · 0011aabb]', undefined, false, ['Bash(gh pr view:*)']); say(1, 'Seat again.'); say(0, 'Lead again.'); await until(() => table()?.phase === 'idle'); expect(caps.get(lead.sessionId)?.alone).toEqual(['Bash(gh pr view:*)']);
+    const caps = (manager as unknown as { caps: Map<string, { marker: string; strict?: boolean; alone?: readonly string[] }> }).caps; manager.capTurn(lead.sessionId, 'ask', '[Message from CH1 (Fix) · 0011aabb]', undefined, false, ['Bash(gh pr view:*)']); say(1, 'Seat again.'); say(0, 'Lead again.'); await until(() => table()?.phase === 'idle'); expect(caps.get(lead.sessionId)?.alone).toEqual(['Bash(gh pr view:*)']);
+    // Nor does one from Discord become less strict.
+    manager.uncapTurn(lead.sessionId); manager.capTurn(lead.sessionId, 'ask', ROUTINE); manager.chat(1, { action: 'table-send', ...reference, text: `${ROUTINE}\n\nCheck the build.`, images: [] }); manager.capTurn(lead.sessionId, 'ask', '[Discord · Kim]', undefined, true); say(1, 'Seat once more.'); say(0, 'Lead once more.'); await until(() => table()?.phase === 'idle'); expect(caps.get(lead.sessionId)).toMatchObject({ marker: '[Discord · Kim]', strict: true });
   });
   it('lifts every seat’s routine cap when the table refuses the routine’s message', async () => {
     const { manager, start, level, say, sentTo, until } = await routineTables();
@@ -1668,8 +1672,11 @@ describe('custom agent runs (docs/custom-agents.md)', () => {
     expect(host.run(session.runId)).toMatchObject({ engine: 'custom', agentName: 'Fake ACP', permissions: 'full' });
     // A channel's message: nobody is asked, as with Claude Code and Codex.
     const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn('acp1', 'ask', head, undefined, false, ['Bash(gh pr view:*)']); manager.chat(1, { action: 'send', sessionId: 'acp1', runId: session.runId, text: `${head}\n\nCheck it.`, images: [] }); answer('session/set_mode', {});
-    const ask = (id: number, command: string) => { processes[0].data(JSON.stringify({ jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 'S1', toolCall: { toolCallId: `t${id}`, kind: 'execute', title: command, rawInput: { command } }, options: [{ optionId: 'yes', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }] } }) + '\n'); return (written().find((line) => line.id === id && !line.method) as { result?: { outcome?: { optionId?: string } } } | undefined)?.result?.outcome?.optionId; };
-    expect([ask(901, 'gh pr view 12'), ask(902, 'git push')]).toEqual(['yes', 'no']); expect(chats.some((chat) => chat.event.type === 'permission')).toBe(false); answer('session/prompt', { stopReason: 'end_turn' }); manager.chat(1, { action: 'send', sessionId: 'acp1', runId: session.runId, text: 'mine', images: [] }); answer('session/set_mode', {}); answer('session/prompt', { stopReason: 'end_turn' }); processes[0].write.mockClear();
+    const ask = (id: number, command: string, more: Record<string, unknown> = {}, call: Record<string, unknown> = {}) => { processes[0].data(JSON.stringify({ jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 'S1', toolCall: { toolCallId: `t${id}`, kind: 'execute', title: command, rawInput: { command, ...more }, ...call }, options: [{ optionId: 'yes', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }] } }) + '\n'); return (written().find((line) => line.id === id && !line.method) as { result?: { outcome?: { optionId?: string } } } | undefined)?.result?.outcome?.optionId; };
+    expect([ask(901, 'gh pr view 12'), ask(902, 'git push')]).toEqual(['yes', 'no']);
+    // Only in the chat's own folder, and with nothing Trace does not know.
+    expect([ask(903, 'gh pr view 12', { cwd: process.cwd(), timeout: 1000, description: 'Look' }), ask(904, 'gh pr view 12', { workdir: '.' }), ask(905, 'gh pr view 12', { cwd: os.tmpdir() }), ask(906, 'gh pr view 12', { workdir: '..' }), ask(907, 'gh pr view 12', { env: { GH_REPO: 'x/y' } }), ask(908, 'gh pr view 12', {}, { locations: [{ path: os.tmpdir() }] })]).toEqual(['yes', 'yes', 'no', 'no', 'no', 'no']);
+    expect(chats.some((chat) => chat.event.type === 'permission')).toBe(false); answer('session/prompt', { stopReason: 'end_turn' }); manager.chat(1, { action: 'send', sessionId: 'acp1', runId: session.runId, text: 'mine', images: [] }); answer('session/set_mode', {}); answer('session/prompt', { stopReason: 'end_turn' }); processes[0].write.mockClear();
     // It answers one message at a time: a second while it replies (from Tasks, say) is refused, and goes once it is done.
     const send = (text: string) => manager.chat(1, { action: 'send', sessionId: 'acp1', runId: session.runId, text, images: [] });
     send('first'); expect(() => send('second')).toThrow(expect.objectContaining({ code: 'CHAT_BUSY', message: 'Fake ACP answers one message at a time. Send this once its reply has finished.' }));
@@ -1741,10 +1748,10 @@ describe('chats kept in the background runner', () => {
     /** `later`: output the CLI wrote after the journal was read, held for the listener (as one socket chunk can bring it). */
     take(overflowed = false, later: string[] = []): HeldRun { const journal = decodeJournal(this.journal.encode()); this.held = [...later]; return { pty: this.facade() as unknown as IPty, meta: this.meta, tail: '', journal: overflowed ? { overflowed: true, entries: [] } : journal }; }
   }
-  function trace(holder: Holder, options: { kept?: () => HeldRun | null; chatsHeld?: boolean; defaultEffort?: () => Promise<string> } = {}) {
+  function trace(holder: Holder, options: { kept?: () => HeldRun | null; chatsHeld?: boolean; levels?: boolean; defaultEffort?: () => Promise<string> } = {}) {
     const chats: ChatEnvelope[] = []; const replays: ChatEnvelope[] = []; const events: SessionEvent[] = []; const adopted: string[] = []; const windows: [string, number][] = [];
     const history = { type: 'history' as const, messages: [{ role: 'user' as const, text: 'from the transcript', images: 0 }], results: {} };
-    const manager = new PtyManager((_owner, event) => events.push(event), { discover: async () => chatEngine(), environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} },
+    const manager = new PtyManager((_owner, event) => events.push(event), { discover: async () => { const found = chatEngine(); if (options.levels) found.info.supportsPermissions = true; return found; }, environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} },
       ...(options.defaultEffort && { defaultEffort: options.defaultEffort }), onReplay: (_, envelope) => replays.push(envelope),
       onChat: (_owner, envelope) => chats.push(envelope), chatHistory: (config) => config.resumeId === '11111111-2222-4333-8444-555555555555' ? history : null, onAdopted: (session) => adopted.push(session.runId), onContextWindow: (runId, size) => windows.push([runId, size]),
       held: { spawn: async () => { throw new Error('Terminals are not held here.'); }, spawnChat: holder.spawn, take: async () => options.kept?.() ?? null }, chatsHeld: () => options.chatsHeld ?? true });
@@ -1823,6 +1830,28 @@ describe('chats kept in the background runner', () => {
       first.manager.capTurn('alone-kept', 'ask', head, undefined, false, []); await send(`${head}\n\nhello`); first.manager.capTurn('alone-kept', 'edits', '[Routine "Check" · webhook]'); expect(first.manager.heldCount).toBe(0); first.manager.uncapTurn('alone-kept'); await send('mine'); expect(first.manager.heldCount).toBe(1);
       first.manager.capTurn('alone-kept', 'ask', head, undefined, false, []); await send(`${head}\n\nhello again`); await first.manager.dispose(false); await until(() => holder.exited);
     } finally { holder.child?.kill(); }
+  });
+
+  it('takes up a chat in which Trace declined something while nobody was asked', async () => {
+    const holder = new Holder();
+    try {
+      const first = trace(holder); const session = await first.manager.start(1, chatRequest('declined-kept')); const head = '[Message from CH1 (Fix) · 0011aabb]';
+      const send = async (text: string) => { const ended = first.said('done').length; first.manager.chat(1, { action: 'send', sessionId: 'declined-kept', runId: session.runId, text, images: [] }); await until(() => first.said('done').length > ended); };
+      first.manager.capTurn('declined-kept', 'ask', head, undefined, false, []); await send(`${head}\n\nplease write a file`); expect(first.said('permission')).toEqual([]); await send('mine'); expect(first.manager.heldCount).toBe(1);
+      const notes = decodeJournal(holder.journal.encode()).entries.filter((entry) => entry.dir === 'note').map((entry) => JSON.parse(entry.data.subarray(6).toString()) as { do: string; allow?: boolean; by?: string }); expect(notes.filter((note) => note.do === 'answer')).toEqual([expect.objectContaining({ allow: false, by: 'trace' })]);
+      await first.manager.dispose(false); holder.quit(); const second = trace(holder, { kept: () => holder.take() }); const taken = await second.manager.start(1, chatRequest('declined-kept'));
+      expect(taken).toMatchObject({ runId: session.runId, pid: holder.child.pid }); expect(taken).not.toHaveProperty('restarted'); expect(second.said('permission')).toEqual([]); expect(second.manager.midTurn('declined-kept')).toBe(false);
+    } finally { holder.child?.kill(); }
+  });
+  it('starts a chat at Allow edits again at that level after a quit in the middle of an agent’s message', async () => {
+    const holder = new Holder(); const again = new Holder(); const request = { ...chatRequest('edits-again'), config: { ...chatRequest('edits-again').config, permissions: 'edits' as const } }; const head = '[Message from CH1 (Fix) · 0011aabb]';
+    const level = (manager: PtyManager, runId: string) => (manager as unknown as { tableHost(): { run(runId: string): { permissions?: string } | null } }).tableHost().run(runId)?.permissions;
+    try {
+      const first = trace(holder, { levels: true }); const session = await first.manager.start(1, request); expect(level(first.manager, session.runId)).toBe('edits'); first.manager.capTurn('edits-again', 'ask', head, undefined, false, []);
+      first.manager.chat(1, { action: 'send', sessionId: 'edits-again', runId: session.runId, text: `${head}\nslow-fixture-reply`, images: [] }); expect(level(first.manager, session.runId)).toBe('ask'); await first.manager.dispose(false); await until(() => holder.exited);
+      const second = trace(again, { levels: true }); const fresh = await second.manager.start(1, request); expect(fresh.runId).not.toBe(session.runId); expect(level(second.manager, fresh.runId)).toBe('edits');
+      second.manager.chat(1, { action: 'send', sessionId: 'edits-again', runId: fresh.runId, text: 'mine', images: [] }); await until(() => second.said('done').length === 1); expect(level(second.manager, fresh.runId)).toBe('edits');
+    } finally { holder.child?.kill(); again.child?.kill(); }
   });
 
   it('hears output that came after the journal only once the window has the run, so an approval and a done in it are not lost', async () => {

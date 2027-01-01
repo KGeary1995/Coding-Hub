@@ -4130,7 +4130,8 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   too, with a line in the chat and no Needs you or alert. Trace reads the command itself (`allowedAlone`,
   `shared/bot-channel.ts`), so it is strict: one plain command, each word plain or quoted whole, with nothing outside quotes
   that a shell would act on and no curly quote (PowerShell takes those for quotes too), not left running in the background,
-  and for Codex only in the chat's folder or one in it, with no extra access asked (`beyond`). `gh` reads the project's own
+  and for Codex and added agents only in the chat's folder or one in it, with no extra access asked (`beyond`; for an added
+  agent from 1.129.1, and what its request holds that Trace does not know counts as such: `beyondCommand`, `acp-stream.ts`). `gh` reads the project's own
   repository only (`elsewhere`): one that names another, by `-R`, a web address or in a search, is declined, as the computer's
   sign-in may read private ones that agent was never given. A list's search takes plain words only (`searches`): `gh` puts it in
   brackets before its own `repo:`, and a bracket in it ended those early and gave other repositories' issues (gh 2.102.0, 2026-12-31). Nor may a filter (`-q`, `--jq`) read the environment, which can hold
@@ -4143,7 +4144,8 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   turn to Ask does not take them back. So such a message gets an answer, a review or
   a plan, not a change: for a change the person tells the bot, themselves or with **Send as me** (26.4), unless they let it
   build for agents (next). Once the person
-  writes in that chat while the reply runs, the rest of it asks them as usual. Claude Code can begin a turn by itself
+  writes in that chat while the reply runs, the rest of it asks them as usual, also while a routine waits for its turn there
+  (`capSend`; from 1.129.1). Claude Code can begin a turn by itself
   after it (a command it left running ended): so the chat stays at that level, asking nobody, until its next message
   (`ended`). One sent while such a turn runs has the rest of it ask the person, and the level comes back when the reply to it
   ends: Claude may answer it in a turn of its own, at the lower level still. So too after a Stop that Claude never confirms. A

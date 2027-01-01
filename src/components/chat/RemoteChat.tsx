@@ -172,8 +172,8 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
     setError(''); setFirst(question ? { question, ...(side?.status === 'exited' ? { over: side.id } : {}) } : null); if (side && side.status !== 'exited' || !aside) return true;
     try { await aside(true); return true; } catch (e) { setFirst(null); setError((e as Error).message); return false; }
   };
-  // The copy could not start: its panel says why, and the question goes back in the box.
-  useEffect(() => { if (!pending || side?.status !== 'exited') return; setFirst(null); changeDraft(draftKey, (draft) => ({ ...draft, text: joinMessages(`/btw ${pending}`, draft.text) })); }, [pending, side?.status]);
+  // The copy could not start: its panel says why, and the question goes back in the box. Not while it is still there: the panel can say so before the computer has answered.
+  useEffect(() => { if (!pending || sending || side?.status !== 'exited') return; setFirst(null); changeDraft(draftKey, (draft) => ({ ...draft, text: joinMessages(`/btw ${pending}`, draft.text) })); }, [pending, sending, side?.status]);
   const askSide = async (request: ChatRequest) => { try { await send(request); return null; } catch (e) { return (e as Error).message; } };
   const [listening, setListening] = useState(false); const stopListening = useRef<(() => void) | null>(null);
   useEffect(() => () => stopListening.current?.(), []);

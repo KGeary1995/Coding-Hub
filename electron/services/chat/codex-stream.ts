@@ -17,8 +17,8 @@ const text = (value: unknown) => typeof value === 'string' ? value : '';
 const WINDOWS_SHELL = /^"C:\\{1,2}Windows\\{1,2}System32\\{1,2}WindowsPowerShell\\{1,2}v1\.0\\{1,2}powershell\.exe" (?:-NoProfile )?-Command '([^']+)'$/;
 /** What of a request to run a command says only which command, where and why; anything else asks for more. */
 const COMMAND_KEYS = ['threadId', 'turnId', 'itemId', 'command', 'cwd', 'reason', 'commandActions', 'approvalId', 'kind', 'startedAtMs', 'environmentId', 'availableDecisions', 'proposedExecpolicyAmendment'];
-/** Whether a folder Codex names is the chat's own, however it writes the path (Windows: either slash, any case), or really one in it: a link may lead out. */
-function withinFolder(given: string, folder: string) {
+/** Whether a folder an agent names is the chat's own, however it writes the path (Windows: either slash, any case), or really one in it: a link may lead out. */
+export function withinFolder(given: string, folder: string) {
   const windows = /^(?:[A-Za-z]:|\\\\)/.test(folder); const plain = (value: string) => (windows ? value.replace(/\\/g, '/').toLowerCase() : value).replace(/\/+$/, '');
   if (plain(given) === plain(folder)) return true;
   try { return realpathSync.native(given).startsWith(`${realpathSync.native(folder)}${sep}`); } catch { return false; }

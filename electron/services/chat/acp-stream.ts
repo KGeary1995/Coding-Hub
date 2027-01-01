@@ -1,9 +1,11 @@
 import { ModelUse } from './model-use';
 import { formQuestions, QuestionRequests } from './questions';
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { STOPPED, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, shortenText, type ChatEvent, type ChatHistoryMessage, type ChatImage, type ModelChange, type StopBy, type SubagentStep } from '../../../shared/chat';
 import { STALE_GATEWAY } from './hermes-gateway';
 import type { ChatStream } from './claude-stream';
+import { withinFolder } from './codex-stream';
 import type { BasicLevel, PermissionLevel } from '../../../shared/types';
 import { basicLevel } from '../../../shared/schemas';
 import { acpCommands } from '../../../shared/chat-commands';
@@ -92,6 +94,13 @@ export function hermesSubagentStep(type: string, payload: Record<string, unknown
   if (type === 'subagent.tool') { const name = words(payload.tool_name); return name ? { kind: 'tool', id: `hermes-sub-${words(payload.subagent_id) || 'agent'}-${index}`, name, summary: (words(payload.tool_preview) || words(payload.text)).slice(0, SUBAGENT_SUMMARY_LIMIT) } : null; }
   if (type === 'subagent.complete') { const status = words(payload.status) || 'completed'; const summary = words(payload.summary); return { kind: 'text', text: shortenText(`${count}${status === 'completed' ? 'Finished' : `Ended (${status})`}${summary ? `: ${summary}` : '.'}`, SUBAGENT_TEXT_LIMIT) }; }
   return null;
+}
+/** What a command's request may hold besides the command, and where it may say it runs. */
+const COMMAND_KEYS = ['command', 'CommandLine', 'description', 'timeout', 'timeout_ms', 'run_in_background']; const FOLDER_KEYS = ['cwd', 'Cwd', 'workdir', 'working_dir', 'working_directory', 'workingDirectory', 'directory'];
+/** Whether a command asks for more than to run in the chat's folder (`beyond`, as for Codex): it names another folder, or something Trace does not know, which could be one or the command's environment. */
+function beyondCommand(input: Record<string, unknown>, places: readonly string[], folder: string) {
+  const here = (given: unknown) => typeof given === 'string' && withinFolder(path.resolve(folder, given), folder);
+  return !places.every(here) || Object.entries(input).some(([key, value]) => value != null && value !== '' && (FOLDER_KEYS.includes(key) ? !here(value) : !COMMAND_KEYS.includes(key)));
 }
 /** `safeCommands`: the person's "Let agents run safe commands without asking" (on unless false). */
 export interface AcpOptions { cwd: string; model?: string; resumeId?: string; /** A side question's copy: the session to fork (ACP `session/fork`, unstable in the spec; Hermes Agent offers it). */ forkOf?: string; permissions?: PermissionLevel; confirmMs?: number; safeCommands?: boolean; /** Where its run tag comes from (random); a replay gives the same one (runner step 2). */ ids?: () => string; /** A turn went out in this session (`running`), or its answer came (Hermes runs turns in its gateway, which outlive the program: hermes-gateway.ts). */ onTurn?: (sessionId: string, running: boolean) => void }
@@ -591,6 +600,7 @@ export class AcpStream implements ChatStream {
     const toolName = WRITES.has(kind) ? 'File changes' : kind === 'execute' ? 'Shell' : title || 'Tool';
     // A chat at Ask is read-only: a file change is declined, and said. (A table's read-only seat is the table's to decline.)
     if (WRITES.has(kind) && this.level === 'ask' && !this.readOnly) { this.answer(requestId, false, false, undefined, undefined, undefined, false); this.emit({ type: 'notice', text: `${this.agent.name} asked to change ${paths.length ? paths.join(', ') : 'files'}. At Ask it only reads, so Trace said no. Choose Allow edits to let it edit.` }); return; }
-    this.emit({ type: 'permission', requestId, toolName, description: paths.length ? paths.join(', ') : title, input: known ? known.input : record(call.rawInput), canAllowEdits: false, ...(text(call.toolCallId) ? { toolUseId: text(call.toolCallId) } : {}) });
+    const input = known ? known.input : record(call.rawInput);
+    this.emit({ type: 'permission', requestId, toolName, description: paths.length ? paths.join(', ') : title, input, canAllowEdits: false, ...(kind === 'execute' && beyondCommand(input, paths, this.options.cwd) ? { beyond: true as const } : {}), ...(text(call.toolCallId) ? { toolUseId: text(call.toolCallId) } : {}) });
   }
 }

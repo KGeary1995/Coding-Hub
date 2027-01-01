@@ -170,6 +170,15 @@ describe('messages from channels', () => {
       // None may control it any more (the channel closed, or the assistant was disconnected, while it waited): not for what was sent while one could.
       env.host.mayBuildFor = () => null; expect(await from({ apart: true }), engine).toEqual(['ask', false, false]); expect(await from({}), engine).toEqual(['edits', true, true]); env.host.mayBuildFor = undefined;
       expect((await save({ channelEdits: false })).channelEdits).toBeUndefined(); expect(await ask(), engine).toEqual(no);
+      // Changed while a message waits: as it is when its turn comes.
+      for (const [what, more, change, back] of [['turned off', { channelEdits: false }, {}, {}], ['lowered to Ask', {}, { permissions: 'ask', routineLevel: 'ask' }, { permissions: 'edits' }]] as [string, Record<string, unknown>, Partial<BotInput>, Partial<BotInput>][]) {
+        await save({ channelEdits: true }); const n = env.delivered.length; env.send(`First ${n}`); await vi.waitFor(() => expect(env.delivered).toHaveLength(n + 1)); expect(env.turns.at(-1)!.level).toBe('edits'); env.send(`Second ${n}`); await flush(); expect(env.delivered, what).toHaveLength(n + 1);
+        await save(more, change); env.service.chatEvent(env.bram.chatSessionId, 'done'); await vi.waitFor(() => expect(env.delivered).toHaveLength(n + 2)); const turn = env.turns.at(-1)!; expect([turn.level, turn.alone!.includes('Bash(git commit:*)'), env.delivered.at(-1)!.message.includes('The person lets you change files')], `${engine}, ${what}`).toEqual(['ask', false, false]);
+        env.service.chatEvent(env.bram.chatSessionId, 'done'); await flush(); await save({}, back);
+      }
+      // Moved to the main checkout meanwhile: what waited is not run there at all.
+      { const n = env.delivered.length; env.send(`First ${n}`); await vi.waitFor(() => expect(env.delivered).toHaveLength(n + 1)); env.send(`Second ${n}`); await flush(); await save({}, { folder: { kind: 'project', directory: env.project } }); env.service.chatEvent(env.bram.chatSessionId, 'done');
+        await vi.waitFor(() => expect(env.service.store.runs(env.bram.id).at(-1)).toMatchObject({ result: 'skipped', note: expect.stringContaining('moved to another folder') })); expect(env.delivered, engine).toHaveLength(n + 1); await save({}, { folder: own }); }
       // Turned off with the messages themselves, and not back with them.
       await save({ channelEdits: true }); await save({ channels: false }); expect((await save({ channels: true })).channelEdits).toBeUndefined(); expect(await ask(), engine).toEqual(no);
     }
