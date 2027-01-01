@@ -4,7 +4,7 @@ import { dailyArgs, freshArgs, MAX_PROMPT, readFresh } from './fresh';
 import { allowanceNote } from '../../../shared/bot-templates';
 import { ghHooks } from './gh-check';
 
-const info = { available: true, supportsAppendSystemPrompt: true, supportsModel: true, supportsConfig: true, supportsSettings: true } as EngineInfo;
+const info = { available: true, supportsAppendSystemPrompt: true, supportsModel: true, supportsConfig: true, supportsSettings: true, version: '2.1.358' } as EngineInfo;
 
 describe('a routine’s fresh run', () => {
   it('delivers bot effort for one-shot and tool-free runs while keeping MCP last', () => {
@@ -33,6 +33,9 @@ describe('a routine’s fresh run', () => {
     expect(settings(given)).toEqual({ permissions: { allow: ['Bash(npm audit)'] }, hooks: ghHooks(check, ['Bash(gh pr diff:*)']) }); expect(settings(freshArgs('claude', '', 'edits', 'p', info, allow, { settings: { disableClaudeAiConnectors: true } }, null, undefined, check))).toMatchObject({ permissions: { allow: ['Bash(npm audit)'] }, hooks: ghHooks(check, ['Bash(gh pr diff:*)']), disableClaudeAiConnectors: true });
     // The repositories its routine watches come with them, and it is told of them; not where gh is not given.
     const watching = freshArgs('claude', '', 'ask', 'p', info, allow, undefined, null, undefined, check, ['app/web', 'not one']); expect(settings(watching)).toMatchObject({ hooks: ghHooks(check, ['Bash(gh pr diff:*)'], ['app/web']) }); expect(watching.join()).toContain('the ones this routine watches (`app/web`,'); expect(watching.join()).not.toContain('not one'); expect(freshArgs('claude', '', 'ask', 'p', info, allow, undefined, null, undefined, null, ['app/web']).join()).not.toContain('app/web');
+    // An older Claude Code, or one of no known version, would start the check's program with none of its arguments: it gets no gh either.
+    for (const version of ['2.1.318 (Claude Code)', null]) { const old = freshArgs('claude', '', 'ask', 'p', { ...info, version }, allow, undefined, null, undefined, check, ['app/web']); expect(settings(old), String(version)).toEqual({ permissions: { allow: ['Bash(npm audit)'] } }); expect(old.join()).not.toContain('gh pr diff'); }
+    expect(settings(freshArgs('claude', '', 'ask', 'p', { ...info, version: '2.1.319 (Claude Code)' }, allow, undefined, null, undefined, check))).toHaveProperty('hooks');
     // Without the check they are not given, nor is the run told of them.
     expect(settings(freshArgs('claude', '', 'ask', 'p', info, allow))).toEqual({ permissions: { allow: ['Bash(npm audit)'] } }); expect(freshArgs('claude', '', 'ask', 'p', info, allow).join()).not.toContain('gh pr diff'); expect(freshArgs('claude', '', 'ask', 'p', info, ['Bash(gh pr diff:*)'])).not.toContain('--settings');
     // The run is told of them, whole even after a prompt cut to its length; not where they are not given.

@@ -28,13 +28,14 @@ export function ghAnswer(word: string | undefined, input: string): string {
 }
 /**
  * Its launcher in `folder`, written again at each start: Trace's program as plain Node (as the plugins' `trace` helper is).
- * Without ELECTRON_RUN_AS_NODE, which a hook cannot set, it would open Trace itself. Null when it cannot be written.
+ * Without ELECTRON_RUN_AS_NODE, which a hook cannot set, it would open Trace itself. On Windows it reads its own text as UTF-8, for
+ * a user's name with an accent. Null when it cannot be written, or a path could be read as more than one.
  */
 export function writeGhCheck(folder: string, program: string, script: string, platform: NodeJS.Platform = process.platform, root = process.env.SystemRoot ?? 'C:\\Windows'): GhCheck | null {
   const windows = platform === 'win32'; const file = path.join(folder, windows ? 'gh-check.cmd' : 'gh-check');
-  // A path in a batch file is read for % and in a shell script's quotes for $, ` and ".
-  if ((windows ? /[%"\r\n]/ : /[$`"\\\r\n]/).test(program + script)) return null;
-  const text = windows ? `@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${program}" "${script}" %1\r\n` : `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec "${program}" "${script}" "$1"\n`;
+  // A path in a batch file is read for % and in a shell script's quotes for $, ` and ". cmd.exe is given the launcher's own as a command line.
+  if ((windows ? /[%"\r\n]/ : /[$`"\\\r\n]/).test(program + script) || (windows && /[&|<>^()@,;=%"\r\n]/.test(file))) return null;
+  const text = windows ? `@echo off\r\n"%SystemRoot%\\System32\\chcp.com" 65001 >nul\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${program}" "${script}" %1\r\n` : `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec "${program}" "${script}" "$1"\n`;
   try { fs.mkdirSync(folder, { recursive: true, mode: 0o700 }); fs.writeFileSync(file, text, { mode: 0o755 }); } catch { return null; }
   return windows ? { command: path.win32.join(root, 'System32', 'cmd.exe'), args: ['/d', '/c', file] } : { command: file, args: [] };
 }

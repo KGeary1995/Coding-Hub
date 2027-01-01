@@ -75,12 +75,17 @@ function outside(word: string, folder: string): boolean {
  * ones the channel's agent, or an assistant that controls it, was never given.
  */
 const elsewhere = (word: string) => /^(?:--repo|-[A-Za-z]*R)/.test(word) || /:\/\/|\/(?:pull|issues)\/|(?:^|^-[a-z]+?|[^a-z])(?:repo|org|user|owner)\s*:/i.test(word);
-/** A `gh` command's words without the `-R owner/name` (`--repo`) of repositories it may read: only these plain forms, so any other is still one it may not. */
-const withoutRepos = (words: readonly string[], repos: readonly string[]) => {
-  const may = (name: string | undefined) => name !== undefined && repos.some((repo) => repo.toLowerCase() === name.toLowerCase()); const left: string[] = [];
-  for (let at = 0; at < words.length; at++) { if (/^(?:-R|--repo)$/.test(words[at]) && may(words[at + 1])) at++; else if (!(words[at].startsWith('--repo=') && may(words[at].slice(7)))) left.push(words[at]); }
-  return left;
-};
+/**
+ * A `gh` command's words without the `-R owner/name` (`--repo`) of repositories it may read: only these plain forms, so any other
+ * is still one it may not. `kept`: all its words, each such name as `x`, which is no filter and no search whatever it holds (`env-tools`).
+ */
+function withoutRepos(words: readonly string[], repos: readonly string[]): { left: string[]; kept: string[] } {
+  const may = (name: string | undefined) => name !== undefined && repos.some((repo) => repo.toLowerCase() === name.toLowerCase()); const left: string[] = []; const kept: string[] = [];
+  for (let at = 0; at < words.length; at++) {
+    if (/^(?:-R|--repo)$/.test(words[at]) && may(words[at + 1])) { kept.push(words[at], 'x'); at++; } else if (words[at].startsWith('--repo=') && may(words[at].slice(7))) kept.push('--repo=x'); else { left.push(words[at]); kept.push(words[at]); }
+  }
+  return { left, kept };
+}
 /**
  * Whether a list of issues or pull requests might search beyond its repository. `gh` puts the words of a search, and of some
  * filters, in brackets before `repo:`, so a bracket or a quote of their own can end those early (seen with gh 2.102.0: `x) OR (y`
@@ -113,7 +118,7 @@ export function allowedAlone(rules: readonly string[], tool: string, input: unkn
   if (all.some((word) => /^--watch/.test(word) && !word.endsWith('=false'))) return false;
   // Of GitHub's commands, `-w` opens a browser too; for `gh run list` it names a workflow.
   if (starts('gh') && all.some((word) => /^--web/.test(word) || (/^-[A-Za-z]*w/.test(word) && !starts('gh run list')))) return false;
-  if (starts('gh') && (withoutRepos(all, repos).some(elsewhere) || environment(all) || ((starts('gh issue list') || starts('gh pr list')) && searches(all)))) return false;
+  if (starts('gh')) { const { left, kept } = withoutRepos(all, repos); if (left.some(elsewhere) || environment(kept) || ((starts('gh issue list') || starts('gh pr list')) && searches(kept))) return false; }
   if (!build) return true;
   if (RUNS_ANOTHER.some(([name, option]) => name.test(all[0]) && all.some((word) => option.test(word)))) return false;
   // A check's own `-w` watches, and `--ui` stays open; npm's, before `--`, names a workspace.

@@ -3,6 +3,7 @@ import type { EngineInfo } from '../../../shared/ipc';
 import { githubRepo } from '../../../shared/bots';
 import { allowanceNote } from '../../../shared/bot-templates';
 import { effortArgs, HubError } from '../cli/engine-adapter';
+import { supportsSessionHook } from '../cli/attention';
 import { rateLimited } from '../../../shared/routine-clock';
 import { ghHooks, isGitHubRule, type GhCheck } from './gh-check';
 import { withClaudeOwn, withCodexOwn } from './isolate';
@@ -31,11 +32,12 @@ export const MAX_PROMPT = 24_000;
  */
 /** `own`: what keeps the run to the bot's own skills and apps (isolate.ts), unless its switch lets in the rest: Claude Code's settings or Codex's config values. */
 export interface OwnOnly { settings?: Record<string, unknown>; config?: string[] }
-/** `check`: what allows the `gh` ones of `allow`, for the project's own repository only and `watched`, those its routine watches (gh-check.ts); without it they are left out, and so declined. */
+/** `check`: what allows the `gh` ones of `allow`, for the project's own repository only and `watched`, those its routine watches (gh-check.ts); without it, or on a Claude Code that may start the check's program with no arguments (supportsSessionHook), they are left out, and so declined. */
 /** `memory`: a Claude Code run's shared memory server file (AutoMemory.botServer), given as `--mcp-config`, which stays last. */
 export function freshArgs(engine: 'claude' | 'codex', model: string, level: BotLevel, prompt: string, info: EngineInfo, allow: readonly string[] = [], own?: OwnOnly, memory?: string | null, effort?: string, check?: GhCheck | null, watched: readonly string[] = []): string[] {
   if (!info.available) throw new HubError('ENGINE_UNAVAILABLE', info.error ?? 'The bot’s CLI is unavailable.');
   const flags = effortArgs(engine, effort, info);
+  if (!supportsSessionHook(info.version)) check = null;
   const gh = allow.filter(isGitHubRule); const repos = watched.filter(githubRepo); if (gh.length && !check) allow = allow.filter((rule) => !isGitHubRule(rule));
   const allowed = engine === 'claude' && allow.length > 0 && level !== 'full' && info.supportsSettings; const note = allowed ? `\n\n${allowanceNote(allow, repos)}` : '';
   const system = prompt.slice(0, MAX_PROMPT - note.length) + note;

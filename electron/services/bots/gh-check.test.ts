@@ -25,14 +25,16 @@ describe('a routine’s gh commands in a Claude Code run on its own', () => {
     const line = JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'gh pr view 12' } }); for (const [rules, input] of [[undefined, line], ['', line], ['%%', line], [word, ''], [word, '{"tool_name":'], [word, 'null'], [word, '{"tool_name":"Bash"}']] as const) expect(ghAnswer(rules, input)).toBe(''); for (const odd of [null, 7, [], {}, { rules: 'Bash(gh pr view:*)' }]) expect(ghAnswer(Buffer.from(JSON.stringify(odd)).toString('base64url'), line)).toBe('');
     const other = ghHooks({ command: 'x', args: [] }, ['Bash(git push:*)', 'Write']).PreToolUse[0].hooks[0].args[0]; expect(ghAnswer(other, JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git push' } }))).toBe(''); expect(ghAnswer(other, JSON.stringify({ tool_name: 'Write', tool_input: {} }))).toBe('');
   });
-  it('starts its script as plain Node with the rules and the request, from a folder with a space, on this system', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gh check ')); roots.push(root); const script = path.join(root, 'echo.js'); fs.writeFileSync(script, "let s='';process.stdin.on('data',(d)=>{s+=d}).on('end',()=>process.stdout.write(JSON.stringify([process.env.ELECTRON_RUN_AS_NODE,process.argv[2],s])))");
+  for (const name of ['gh check ', 'José 李 ']) it(`starts its script as plain Node with the rules and the request, from a folder such as “${name.trim()}”, on this system`, () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), name)); roots.push(root); const script = path.join(root, 'echo.js'); fs.writeFileSync(script, "let s='';process.stdin.on('data',(d)=>{s+=d}).on('end',()=>process.stdout.write(JSON.stringify([process.env.ELECTRON_RUN_AS_NODE,process.argv[2],s])))");
     const check = writeGhCheck(path.join(root, 'bin'), process.execPath, script)!; const hook = ghHooks(check, RULES).PreToolUse[0].hooks[0]; const ran = spawnSync(hook.command, hook.args, { input: '{"a":1}', encoding: 'utf8', timeout: 20_000 });
     expect(ran.stderr).toBe(''); expect(JSON.parse(ran.stdout)).toEqual(['1', word, '{"a":1}']);
   });
   it('is left out where its launcher cannot be written or a path could be read as more than one', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-check-')); roots.push(root); fs.writeFileSync(path.join(root, 'file'), '');
     expect(writeGhCheck(path.join(root, 'file'), '/p', '/s')).toBeNull(); expect(writeGhCheck(root, '/p/$(x)', '/s', 'darwin')).toBeNull(); expect(writeGhCheck(root, 'C:\\100%PATH%\\Trace.exe', 'C:\\s.js', 'win32')).toBeNull();
+    // cmd.exe reads its own path as a command line: one with & or brackets could run as two.
+    for (const name of ['R&D', 'a(x)', 'a^b', 'a,b', 'a%b']) expect(writeGhCheck(path.join(root, name), 'C:\\Trace.exe', 'C:\\s.js', 'win32'), name).toBeNull(); expect(writeGhCheck(path.join(root, 'R&D (x)'), '/p', '/s', 'darwin')).not.toBeNull();
     expect(writeGhCheck(root, 'C:\\Program Files\\Trace\\Trace.exe', 'C:\\s.js', 'win32', 'C:\\Windows')).toEqual({ command: 'C:\\Windows\\System32\\cmd.exe', args: ['/d', '/c', path.join(root, 'gh-check.cmd')] });
   });
 });

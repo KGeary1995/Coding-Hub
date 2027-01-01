@@ -877,7 +877,9 @@ begins, so `Bash(gh pr view:*)` also took `-R` another repository, which the com
 prints the environment. Such a run is now given no rule for `gh`: a PreToolUse hook in its `--settings`
 (`electron/services/bots/gh-check.ts`; its launcher is written to `bots/bin` at each start) allows a listed command that holds to
 the limits of an agent's message (`allowedAlone`, section 26.3) and says nothing of any other, which Claude Code then declines, as no
-one is there to ask. The same when the hook cannot start, and when the person's Claude Code settings hold `disableAllHooks` (by reading
+one is there to ask. It needs Claude Code 2.1.319 (`supportsSessionHook`): an older one may start the hook's program
+without its arguments, so it is given no `gh` at all. The same when the hook cannot start (on Windows also where the path of Trace's storage folder holds `&`,
+a bracket or the like), and when the person's Claude Code settings hold `disableAllHooks` (by reading
 only, not tried): the run is still told of the commands, and says that they were refused. A GitHub routine may also read the repositories
 it watches itself (up to 10, which need not be its folder's), named in the plain forms `-R owner/name` and `--repo owner/name`; the hook is given
 them with the commands. Every agent's message for a GitHub event, in a chat too, says to name the event's repository to `gh`: a
