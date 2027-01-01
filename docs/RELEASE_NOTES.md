@@ -2,7 +2,7 @@
 
 1.128.1 makes the New channel box wider, puts the buttons of every chat in one order, and lets an agent message a bot that works in a copy of its project.
 
-- **The New channel box uses the room there is.** The project, agent, permission, model and folder stay on one line, with **Start** beside them. A long model or account name is shortened with … when the line is full, and shown whole when you point at it. In a narrow window the choices still go onto a second line.
+- **The New channel box uses the room there is.** The project, agent, model, permission and folder stay on one line, with **Start** beside them. A long model or account name is shortened with … when the line is full, and shown whole when you point at it. In a narrow window the choices still go onto a second line.
 - **One order for the buttons, before a chat starts and after.** The model comes first, then what the agent may do, then **Add agents** and **Side question**. **Attach files** is now at the right, beside Send or Stop. A channel's settings have the model before the permissions too, also on the phone and for another computer's channels.
 - **A bot in a copy of the project is within reach.** In a project that Claude or ChatGPT controls, an agent did not see a bot whose folder is a Git worktree made outside Trace, though the Bots page shows it in that project's team. It can now message, read and wait for that bot as for the others.
 

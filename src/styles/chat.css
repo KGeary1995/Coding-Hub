@@ -276,6 +276,8 @@
   .chat-input-row:has(> .chat-permissions-wrap)::before { content: ""; order: 1; flex: 0 0 100%; }
   .chat-input-row:has(> .chat-permissions-wrap) :is(.chat-input-box, .chat-input-box ~ .chat-icon) { order: 2; }
 }
+/* The narrowest tiles (a small window): Attach files stays on the line above, or it leaves the box under 150 px, with Stop from here. */
+@container (max-width: 319px) and (not (min-height: 420px)) { .chat-input-row:has(> .chat-permissions-wrap) > .chat-icon[aria-label="Attach files"] { order: 0; } }
 /* A chat with the height for it: the box takes a row of its own, two lines tall, and its buttons stand under it with Attach files, Stop and
    Send at the right, as in Claude's and ChatGPT's apps (after 1.101.0; one row left it half the width). A shorter chat, a
    bot's chat (two buttons) and the phone keep one row. */
