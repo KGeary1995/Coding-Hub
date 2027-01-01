@@ -923,7 +923,8 @@ export class PtyManager {
       // One whose message has not gone yet says nothing of the turn under way: the one before it does.
       let now = event.type === 'permission' ? this.caps.get(sessionId) : undefined; while (now && !now.sent && !now.table) now = now.prior;
       if (event.type === 'permission' && now?.alone && now.sent && !now.table) {
-        const { cwd } = run.session; const allow = !event.beyond && allowedAlone(now.alone, event.tool ?? event.toolName, event.input, cwd, [], (files) => printable(files, cwd, event.folders)); run.chat?.answer(event.requestId, allow, false, undefined, allow ? undefined : DECLINED_ALONE, 'trace');
+        // `Bash` is Claude Code's own; another agent's tool may have that title and run in any shell.
+        const { cwd, engine } = run.session; const named = event.tool ?? event.toolName; const allow = !event.beyond && allowedAlone(now.alone, engine !== 'claude' && named === 'Bash' ? 'Shell' : named, event.input, cwd, [], (files) => printable(files, cwd, event.folders)); run.chat?.answer(event.requestId, allow, false, undefined, allow ? undefined : DECLINED_ALONE, 'trace');
         if (!allow) emit({ type: 'notice', text: `Declined ${askMessage(event).replace(/^(Approve|Question:) /, '')}: nobody is asked while the bot works on a channel’s message. Write here to be asked.` }); return;
       }
       if (event.type === 'permission') { const handled = this.tables.observe({ sessionId, runId, event }) ?? this.chains.observe({ sessionId, runId, event }); if (handled !== null) { if (handled) emit({ type: 'notice', text: handled }); return; } }

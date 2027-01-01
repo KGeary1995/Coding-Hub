@@ -1713,6 +1713,8 @@ describe('custom agent runs (docs/custom-agents.md)', () => {
     expect([ask(901, 'gh pr view 12'), ask(902, 'git push')]).toEqual(['yes', 'no']);
     // Only in the chat's own folder, and with nothing Trace does not know.
     expect([ask(903, 'gh pr view 12', { cwd: process.cwd(), timeout: 1000, description: 'Look' }), ask(904, 'gh pr view 12', { workdir: '.' }), ask(905, 'gh pr view 12', { cwd: os.tmpdir() }), ask(906, 'gh pr view 12', { workdir: '..' }), ask(907, 'gh pr view 12', { env: { GH_REPO: 'x/y' } }), ask(908, 'gh pr view 12', {}, { locations: [{ path: os.tmpdir() }] })]).toEqual(['yes', 'yes', 'no', 'no', 'no', 'no']);
+    // By whatever title its tool has: on Windows PowerShell may run it, which makes several words of one with a comma.
+    for (const [at, call] of [{}, { kind: 'other', title: 'Bash' }, { kind: undefined, title: 'Bash' }].entries()) expect([ask(950 + at * 2, 'gh pr view 12', {}, call), ask(951 + at * 2, 'gh pr view 12,-R,other/private', {}, call)], JSON.stringify(call)).toEqual(['yes', process.platform === 'win32' ? 'no' : 'yes']);
     expect([ask(940, "sed -n -e '1,40p' -e '60,80p' package.json"), ask(941, 'sed -n 5p ../a.ts'), ask(942, 'sed -i 5p package.json'), ask(943, 'sed -n 5p package.json', { cwd: os.tmpdir() })], 'printing lines').toEqual(['yes', 'no', 'no', 'no']);
     // Whatever kind it gives a command: Trace goes by the tool's name.
     for (const [n, title] of ['Shell', 'Bash'].entries()) expect([ask(910 + n * 3, 'gh pr view 12', {}, { kind: 'other', title }), ask(911 + n * 3, 'gh pr view 12', { cwd: os.tmpdir() }, { kind: 'other', title }), ask(912 + n * 3, 'gh pr view 12', { cwd: os.tmpdir() }, { kind: undefined, title })], title).toEqual(['yes', 'no', 'no']);
