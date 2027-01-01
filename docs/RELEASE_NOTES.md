@@ -1,5 +1,14 @@
 ## What's new
 
+1.129.3 lets a bot read parts of files while it answers an agent, and closes some small gaps.
+
+- **A bot can show itself lines of a file.** On an agent's message nobody is asked, so Trace declines what would need your approval. That included a plain way to read a few parts of a long file (`sed -n`), which cost bots time. It is now allowed, for printing lines only, and only for files that are really in the bot's folder. A link that leads out of it shows nothing. This is for Claude Code, Codex and added agents; a Gemini bot takes no messages.
+- **A routine uses GitHub only from the folder it started in.** A Claude Code bot's routine that runs on its own could move to another project inside its folder, and read that project's repository. Its GitHub commands are now declined there. Codex and Gemini bots ask you, as before.
+- **More model names work from the phone.** From a phone or a linked computer, an added agent's channel can now change to a model with an at sign or a plus in its name.
+- **Strata asks for every change.** Trace stops a Strata chat when a tool ran without asking. A tool that had asked once could count as having asked again later, if Strata used the same ID for it. Each one now needs its own request.
+- **An added agent's command is not judged by an older one.** After you stopped a reply, a new command with the same ID could be declined for the folder the old one had named.
+- **Encrypting your notes on Google Drive** no longer counts an old copy as left behind when another computer had already removed it.
+
 1.129.2 keeps your bots' own routines to the repositories on GitHub that are theirs to read.
 
 - **A routine reads only this project's repository, and those you told it to watch.** A Claude Code bot's routine that runs on its own may use a few read-only GitHub commands without asking, such as reading a pull request. It could also name any other repository your computer can read, or print your computer's environment settings, which can include keys. Both are now declined, as they already were for an agent's message. Nobody is there to ask in such a run, so the bot says in its answer what it could not do. What your own Claude Code rules allow still runs. This needs Claude Code 2.1.319 or later: with an older one, such a routine has no GitHub commands until you update it. Codex and Gemini bots ask you in their chat or channel, so nothing changes for them.
