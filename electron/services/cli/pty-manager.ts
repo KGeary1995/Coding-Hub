@@ -1005,9 +1005,9 @@ export class PtyManager {
     if (live.strict) { if (!run.chat.strictAsk) throw new HubError('STRICT_ASK', 'This chat cannot be made to ask before every edit and command, so the message from Discord was not sent.'); run.chat.strictAsk(true); run.strict = true; }
     // A turn held at Ask really asks, in every chat that can (a table's Gemini seat only reads at Ask). Before the level is lowered, so the person's own mode is never sent.
     this.holdAsk(run, live.level === 'ask' || this.asksAlways(run));
-    // The person's own words joined the channel's turn, whatever waits above it: they are there, so it asks them again.
+    // The person's own words (not a waiting message's own) joined the channel's turn, whatever waits above it: they are there, so it asks them again.
     if (text.includes(live.marker)) { live.sent = true; live.runId = run.session.runId; }
-    else { let joins: TurnCap | undefined = live; while (joins && !joins.sent && !joins.table) joins = joins.prior; if (joins?.sent && joins.alone) { joins.alone = undefined; joins.joined = true; } }
+    else { let joins: TurnCap | undefined = live; while (joins && !joins.sent && !joins.table && !text.includes(joins.marker)) joins = joins.prior; if (joins?.sent && joins.alone) { joins.alone = undefined; joins.joined = true; } }
     const current = run.chat.permissions(); if (LEVEL_RANK[current] <= LEVEL_RANK[live.level]) return;
     run.restoreLevel ??= current; run.chat.setPermissions(live.level);
     if (live.alone) { this.tell(run, `This turn is an agent's message: it runs at ${LEVEL_WORDS[live.level]} and asks nobody. The chat is back at ${LEVEL_WORDS[run.restoreLevel]} with your next message.`); return; }

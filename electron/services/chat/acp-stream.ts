@@ -601,6 +601,6 @@ export class AcpStream implements ChatStream {
     // A chat at Ask is read-only: a file change is declined, and said. (A table's read-only seat is the table's to decline.)
     if (WRITES.has(kind) && this.level === 'ask' && !this.readOnly) { this.answer(requestId, false, false, undefined, undefined, undefined, false); this.emit({ type: 'notice', text: `${this.agent.name} asked to change ${paths.length ? paths.join(', ') : 'files'}. At Ask it only reads, so Trace said no. Choose Allow edits to let it edit.` }); return; }
     const input = known ? known.input : record(call.rawInput);
-    this.emit({ type: 'permission', requestId, toolName, description: paths.length ? paths.join(', ') : title, input, canAllowEdits: false, ...(kind === 'execute' && beyondCommand(input, paths, this.options.cwd) ? { beyond: true as const } : {}), ...(text(call.toolCallId) ? { toolUseId: text(call.toolCallId) } : {}) });
+    this.emit({ type: 'permission', requestId, toolName, description: paths.length ? paths.join(', ') : title, input, canAllowEdits: false, ...(['Shell', 'Bash'].includes(toolName) && beyondCommand(input, paths, this.options.cwd) ? { beyond: true as const } : {}), ...(text(call.toolCallId) ? { toolUseId: text(call.toolCallId) } : {}) });
   }
 }

@@ -88,6 +88,8 @@ describe('Strata’s requests in a chat', () => {
   it('at Ask refuses a file change, naming the file, and asks the person before a command', () => {
     const chat = strict('ask'); chat.tool('t1', 'write', { file_path: '/p/a.txt', content: 'x' }); expect(chat.asks('t1', 50)).toEqual(chose('reject-once')); expect(chat.notices().join()).toContain('/p/a.txt');
     chat.tool('t2', 'bash', { command: 'ls' }); expect(chat.asks('t2', 51)).toBeUndefined(); expect(chat.events.find((event) => event.type === 'permission')).toMatchObject({ toolName: 'Shell', input: { command: 'ls' }, toolUseId: 't2' });
+    // Its request holds only the tool's ID: the folder is the one the tool began with.
+    const asked = () => chat.events.filter((event) => event.type === 'permission').at(-1); expect(asked()).not.toHaveProperty('beyond'); chat.tool('t3', 'bash', { command: 'gh pr view 12', workdir: '/elsewhere' }); chat.asks('t3', 52); expect(asked()).toMatchObject({ toolUseId: 't3', beyond: true });
   });
   it('at Allow edits lets a file change through and still asks before a command; at Full access neither asks', () => {
     const edits = strict('edits'); edits.tool('t1', 'edit', { file_path: '/p/a.txt' }); expect(edits.asks('t1', 50)).toEqual(chose('allow-once')); edits.tool('t2', 'bash', { command: 'ls' }); expect(edits.asks('t2', 51)).toBeUndefined();
