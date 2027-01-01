@@ -59,6 +59,11 @@ describe('a session in the cloud', () => {
     bench.workbenchAsk.mockResolvedValue(answers(one({ items: [{ kind: 'user', text: 'Go on', at: null }, { kind: 'assistant', text: 'Done', at: null }] }))); await vi.advanceTimersByTimeAsync(FOLLOW[1] * 1000); expect(useCloudStore.getState().said.c1).toBeUndefined();
     const reads = requests().length; await vi.advanceTimersByTimeAsync(3_600_000); expect(requests()).toHaveLength(reads);
   });
+  it('knows a long message again of which only the start is read back, and no other', async () => {
+    const long = `Do this:\n\n${'step '.repeat(900).trim()}`; const check = async (text: string) => { bench.workbenchAsk.mockResolvedValue(answers(one({ items: [{ kind: 'user', text, at: null }] }))); await checkCloud('c1'); return useCloudStore.getState().said.c1; };
+    useCloudStore.setState({ said: { c1: [long] } }); for (const other of ['Do that: step\n… The rest is on claude.ai.', 'Do this:', '… The rest is on claude.ai.']) expect(await check(other), other).toEqual([long]);
+    expect(await check(`Do this:\n\n${'step '.repeat(300)}\n… The rest is on claude.ai.`)).toBeUndefined();
+  });
   it('is not read forever: a session that never answers is left after the last of them', async () => { bench.workbenchAsk.mockResolvedValue(answers(one({ state: 'working' }))); follow('c1'); await vi.advanceTimersByTimeAsync(3_600_000); expect(requests()).toHaveLength(FOLLOW.length); });
   it('lets what the person asks for wait for a read under way, and never drops it', async () => {
     const waits: ((answer: unknown) => void)[] = []; bench.workbenchAsk.mockImplementation(() => new Promise((resolve) => waits.push(resolve))); const read = checkCloud('c1', true); await vi.advanceTimersByTimeAsync(0); const applied = applyCloud('c1'); await vi.advanceTimersByTimeAsync(0);

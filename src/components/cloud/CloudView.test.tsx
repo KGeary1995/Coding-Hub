@@ -29,6 +29,9 @@ describe('a Claude Code session in the cloud', () => {
     expect(button('Access: Allow edits. Change it on claude.ai')).toBeTruthy(); expect(page.querySelector('textarea')).toBeTruthy(); expect(did.filter(([name]) => name === 'checkCloud')).toEqual([]);
     expect([...page.querySelectorAll('.chat-input-row [aria-label]')].map((item) => item.getAttribute('aria-label')!.split(':')[0])).toEqual(['Model', 'Access', 'Message to the session in the cloud', 'Send']);
   });
+  it('shows a call whose turn was stopped as without a result, also while the session works again', async () => {
+    const call = { kind: 'tool' as const, name: 'Bash', input: '{}', at: null }; await show({ ...claude, state: 'working', items: [{ ...call, ended: true }, call] }); expect([...page.querySelectorAll('.chat-tool-state')].map((item) => item.textContent)).toEqual(['no result', 'running…']);
+  });
   it('does not take this computer’s own model for the cloud’s', async () => { await show(claude); expect(button(/default/i).getAttribute('aria-label')).toMatch(/^Model: /); expect(page.textContent).not.toContain('local-default'); });
   it('changes the model from the menu, and shows it dimmed until the session took it', async () => {
     await show({ ...claude, model: 'opus' }); await act(async () => { page.querySelector<HTMLButtonElement>('.chat-model:not(.cloud-level)')!.click(); }); await act(async () => { [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((item) => item.textContent!.includes('Sonnet'))!.click(); });

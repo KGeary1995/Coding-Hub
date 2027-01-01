@@ -5,13 +5,13 @@ import { stripVTControlCharacters } from 'node:util';
 import type { IPty, IPtyForkOptions } from 'node-pty';
 import { z } from 'zod';
 import { cloudEffort, cloudModel, cloudRequestSchema } from '../../../shared/cloud-requests';
-import { cloudUrl, readCloudLink, titleLine, type CloudEngine, type CloudItem, type CloudSession, type CloudSessions } from '../../../shared/cloud-sessions';
+import { cloudUrl, readCloudLink, sameMessage, titleLine, type CloudEngine, type CloudItem, type CloudSession, type CloudSessions } from '../../../shared/cloud-sessions';
 import type { DiscoveredEngine } from '../cli/discovery';
 import { HubError } from '../cli/engine-adapter';
 import { stopProcess } from '../cli/stop-process';
 import { spawnChatProcess, type ChatProcess } from '../chat/chat-process';
 import { directory, load, save } from '../workbench/local-store';
-import { joinItems, readEvents, type CloudChange, type CloudPage } from './events';
+import { isOpen, joinItems, readEvents, type CloudChange, type CloudPage } from './events';
 
 /**
  * The cloud sessions this computer knows (docs/cloud-sessions.md), each used through its agent's own CLI and sign-in:
@@ -29,10 +29,10 @@ import { joinItems, readEvents, type CloudChange, type CloudPage } from './event
  */
 export const LIST_EVENTS = 'mcp__claude-code-remote__list_events';
 const FILE = 'cloud-sessions.json'; export const MAX_CLOUD = 40; const MAX_ITEMS = 400; const PAGE = 100; const DIFF_LIMIT = 200_000; const KEEP_BYTES = 3_500_000;
-const item = z.union([z.object({ kind: z.enum(['user', 'assistant', 'note']), text: z.string(), at: z.string().nullable(), failed: z.literal(true).optional() }), z.object({ kind: z.literal('tool'), name: z.string(), input: z.string(), output: z.string().optional(), failed: z.literal(true).optional(), at: z.string().nullable() })]);
+const item = z.union([z.object({ kind: z.enum(['user', 'assistant', 'note']), text: z.string(), at: z.string().nullable(), failed: z.literal(true).optional(), unsure: z.literal(true).optional() }), z.object({ kind: z.literal('tool'), name: z.string(), input: z.string(), output: z.string().optional(), failed: z.literal(true).optional(), ended: z.literal(true).optional(), at: z.string().nullable() })]);
 const saved = z.object({ sessions: z.array(z.object({
   id: z.uuid(), engine: z.enum(['claude', 'codex']), remote: z.string(), url: z.string(), directory: z.string(), profileId: z.uuid().optional(), title: z.string(), createdAt: z.string(),
-  state: z.enum(['unknown', 'working', 'done', 'failed']), checkedAt: z.string().nullable(), unread: z.boolean(), replied: z.literal(true).optional(), waiting: z.array(z.string()).optional(), items: z.array(item), first: z.string().optional(), last: z.string().optional(), earlier: z.boolean().optional(),
+  state: z.enum(['unknown', 'working', 'done', 'failed']), checkedAt: z.string().nullable(), unread: z.boolean(), replied: z.literal(true).optional(), waiting: z.array(z.string()).optional(), items: z.array(item), task: item.optional(), first: z.string().optional(), last: z.string().optional(), earlier: z.boolean().optional(),
   model: z.string().optional(), effort: z.string().optional(), asked: z.object({ model: z.string().optional(), effort: z.string().optional() }).optional(), level: z.enum(['plan', 'edits', 'auto']).optional(),
   environment: z.string().optional(), diff: z.string().optional(), diffCut: z.boolean().optional() })).max(200) });
 
@@ -54,6 +54,11 @@ interface Ran { code: number; out: string; err: string }
 /** A CLI's own words for what went wrong, on one line and never long. */
 const why = (text: string) => { const lines = stripVTControlCharacters(text).split(/\r?\n/).map((line) => line.trim()).filter((line) => /\w/.test(line)); return (lines.find((line) => /^error/i.test(line)) ?? lines.at(-1) ?? '').replace(/^error:\s*/i, '').slice(0, 300); };
 const NAME = { claude: 'Claude Code', codex: 'Codex' } as const;
+/** A conversation read back to its start, with the task Trace wrote down in front when Claude Code did not give it (seen 2027-01-01). It is there when a message before anything Claude did is the same. */
+function withTask(items: CloudItem[], task?: CloudItem): CloudItem[] {
+  if (task?.kind !== 'user') return items; const began = items.findIndex((one) => one.kind === 'assistant' || one.kind === 'tool');
+  return (began < 0 ? items : items.slice(0, began)).some((one) => one.kind === 'user' && sameMessage(one.text, task.text)) ? items : [task, ...items];
+}
 
 export class CloudSessionService {
   private sessions: CloudSession[] | null = null; private busy = new Set<string>(); private changes = 0; private stops = new Set<() => void>(); private closing = false;
@@ -65,12 +70,12 @@ export class CloudSessionService {
   private list(): CloudSession[] { return this.sessions ??= load(this.host.root, FILE, saved, { sessions: [] }).sessions as CloudSession[]; }
   private keep(next: CloudSession[]) {
     // The file has a limit: the longest conversation gives up its oldest part first, which claude.ai still has. Where that part ended is not known, so it is not read again (`first`).
-    let kept = next.map((session) => session.items.length > MAX_ITEMS ? { ...session, items: session.items.slice(-MAX_ITEMS), first: undefined, earlier: true } : session);
+    let kept = next.map((session) => session.items.length > MAX_ITEMS ? { ...session, items: session.items.slice(-MAX_ITEMS), task: undefined, first: undefined, earlier: true } : session);
     // As the file writes it, indented: that is what its limit counts.
     const sizes = new Map<CloudSession, number>(); const size = (session: CloudSession) => { let bytes = sizes.get(session); if (bytes === undefined) sizes.set(session, bytes = Buffer.byteLength(JSON.stringify({ sessions: [session] }, null, 2))); return bytes; };
     for (let turn = 0; turn < 200 && kept.reduce((sum, session) => sum + size(session), 0) > KEEP_BYTES; turn++) {
       const largest = kept.reduce((a, b) => size(b) > size(a) ? b : a);
-      kept = kept.map((session) => session !== largest ? session : session.items.length > 1 ? { ...session, items: session.items.slice(Math.ceil(session.items.length / 2)), first: undefined, earlier: true } : { ...session, items: [], diff: undefined, diffCut: true });
+      kept = kept.map((session) => session !== largest ? session : session.items.length > 1 ? { ...session, items: session.items.slice(Math.ceil(session.items.length / 2)), task: undefined, first: undefined, earlier: true } : { ...session, items: [], task: undefined, diff: undefined, diffCut: true });
     }
     save(this.host.root, FILE, { sessions: kept }); this.sessions = kept;
   }
@@ -153,16 +158,18 @@ export class CloudSessionService {
 
   private async check(session: CloudSession): Promise<void> {
     if (session.engine === 'codex') return this.checkCodex(session);
-    let { items, first, last, earlier, waiting } = session; let state = session.state; const fresh: CloudItem[] = []; const changes: CloudChange[] = [];
+    let { items, first, last, earlier, waiting, task } = session; let state = session.state; const fresh: CloudItem[] = []; const changes: CloudChange[] = [];
+    // Its turn had ended: a call an older Trace left open takes no result of the next.
+    if (state !== 'working') items = joinItems(items, [], { over: true });
     for (let turn = 0; turn < 5; turn++) {
-      const page = await this.read(session, last ? { after_id: last } : {}, waiting); const start = !last;
-      // The first page read is the newest one, and holds the task Trace itself wrote down when it started it.
-      if (start) { items = page.items; first = page.first; earlier = page.more; } else items = joinItems(items, page.items);
+      const page = await this.read(session, last ? { after_id: last } : {}, waiting, last ? items.filter(isOpen).length : 0); const start = !last;
+      // The first page read is the newest one. The task Trace itself wrote down when it started it may be on it, on an earlier one, or missing.
+      if (start) { [task] = items; items = page.more ? page.items : withTask(page.items, task); if (!page.more) task = undefined; first = page.first; earlier = page.more; } else items = joinItems(items, page.items, page);
       fresh.push(...page.items); changes.push(...page.changes ?? []); waiting = page.waiting?.slice(-20); if (page.state) state = page.state; if (page.last) last = page.last;
       if (start || !page.more) break;
     }
     const replied = session.replied || fresh.some((one) => one.kind === 'assistant'); const works = state === 'working';
-    this.put(session.id, { items, first, last, earlier, state: state === 'unknown' ? 'done' : state, checkedAt: this.now(), /* One added by its link has all it says read before. */ unread: session.unread || (replied && !works && session.state !== 'unknown'), replied: replied && works ? true : undefined, waiting, ...this.confirmed(session, changes) });
+    this.put(session.id, { items, task, first, last, earlier, state: state === 'unknown' ? 'done' : state, checkedAt: this.now(), /* One added by its link has all it says read before. */ unread: session.unread || (replied && !works && session.state !== 'unknown'), replied: replied && works ? true : undefined, waiting, ...this.confirmed(session, changes) });
   }
   /** A change of model or effort counts once Claude Code says it took that very one: an answer to an earlier one says nothing of the last. */
   private confirmed(session: CloudSession, changes: readonly CloudChange[]): Partial<CloudSession> {
@@ -179,10 +186,11 @@ export class CloudSessionService {
     if (!session.first) throw long(); const page = await this.read(session, { before_id: session.first });
     // The oldest are dropped first when the list is full, so what was just asked for is shown only while there is room.
     if (session.items.length + page.items.length > MAX_ITEMS) throw long();
-    this.put(session.id, { items: joinItems(page.items, session.items), first: page.first ?? session.first, earlier: page.more });
+    const items = joinItems(page.items, session.items, { over: session.state !== 'working' });
+    this.put(session.id, { items: page.more ? items : withTask(items, session.task), task: page.more ? session.task : undefined, first: page.first ?? session.first, earlier: page.more });
   }
   /** One page of a Claude Code session, word for word as the tool gave it. */
-  private async read(session: CloudSession, at: { after_id?: string; before_id?: string }, waiting?: readonly string[]): Promise<CloudPage> {
+  private async read(session: CloudSession, at: { after_id?: string; before_id?: string }, waiting?: readonly string[], calls = 0): Promise<CloudPage> {
     const input = { session_id: session.remote, limit: PAGE, ...at }; let call: string | null = null; let result: { text: string; failed: boolean } | null = null; let rest = '';
     const ran = await this.run('claude', session.profileId, ['-p', '--model', 'haiku', '--effort', 'low', '--max-turns', '3', '--allowedTools', LIST_EVENTS, '--permission-mode', 'dontAsk', '--setting-sources', '', '--disable-slash-commands', '--no-session-persistence', '--output-format', 'stream-json', '--verbose',
       '--system-prompt', 'You call the one tool you are asked for, once. Find it with ToolSearch first if you must.'], {
@@ -205,7 +213,7 @@ export class CloudSessionService {
     const got = result as { text: string; failed: boolean } | null;
     if (!got) throw new HubError('CLOUD_READ', `Claude Code could not read the session. ${why(ran.err) || 'Check that this account is signed in with claude.ai and Claude Code is up to date, or open the session on claude.ai.'}`);
     if (got.failed) throw new HubError('CLOUD_READ', /not found/i.test(got.text) ? 'Claude has no such session on this account. It may have been deleted, or belong to another account.' : `Claude Code could not read the session. ${why(got.text)}`);
-    const page = readEvents(got.text, waiting);
+    const page = readEvents(got.text, waiting, calls);
     if (!page.last && !/^\[no messages on this page\]$/m.test(got.text)) throw new HubError('CLOUD_READ', 'Claude Code gave the session in a form this version of Trace cannot read. Open it on claude.ai, and look for a Trace update.');
     return page;
   }

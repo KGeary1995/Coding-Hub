@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import type { CloudEffort, CloudLevel, CloudRequest, CloudSession, CloudSessions } from '../../shared/cloud-sessions';
+import { sameMessage, type CloudEffort, type CloudLevel, type CloudRequest, type CloudSession, type CloudSessions } from '../../shared/cloud-sessions';
 import type { ModelChange } from '../../shared/chat';
 import { MAX_CHANNELS } from '../../shared/schemas';
 import type { PermissionLevel } from '../../shared/types';
@@ -19,7 +19,7 @@ const session = (id: string) => useCloudStore.getState().sessions.find((item) =>
 function take({ cloud }: CloudSessions) {
   useCloudStore.setState((state) => {
     const said: Record<string, string[]> = {};
-    for (const own of cloud) { const texts = state.said[own.id]?.filter((text) => !own.items.slice(-60).some((item) => item.kind === 'user' && item.text.trim() === text.trim())); if (texts?.length) said[own.id] = texts; }
+    for (const own of cloud) { const texts = state.said[own.id]?.filter((text) => !own.items.slice(-60).some((item) => item.kind === 'user' && sameMessage(item.text, text))); if (texts?.length) said[own.id] = texts; }
     return { sessions: cloud, said, loaded: true };
   });
 }

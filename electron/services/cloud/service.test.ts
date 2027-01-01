@@ -103,6 +103,35 @@ describe('a Claude Code cloud session', () => {
     answers = [(run) => { expect(asked(run).before_id).toBe('aaaa-1'); reads('[message to Claude 2026-12-28 00:30 UTC]\n  First\n[no more pages · first 0000-0 · last 0001-1]')(run); }];
     expect((await cloud.request({ action: 'cloud-earlier', id })).cloud[0]).toMatchObject({ first: '0000-0', last: 'bbbb-2', earlier: false, items: [{ text: 'First' }, { text: 'Look' }, { text: 'Looked.' }] });
   });
+  const AT = '2027-01-01 22:22 UTC'; const texts = (items: { kind: string; text?: string }[]) => items.map((item) => item.text ?? item.kind);
+  it('keeps the task it was started with when its first page, with nothing earlier, does not hold it, and never shows it twice', async () => {
+    const cloud = service(); const begun = async (task: string = start.task) => (await cloud.request({ ...start, task, directory: root })).id!; const check = async (id: string, page: string) => { answers = [reads(page)]; return texts((await cloud.request({ action: 'cloud-check', id })).cloud.find((one) => one.id === id)!.items); };
+    const answer = `[Claude ${AT}]\n  On it.\n`; const end = '[no more pages · first a-1 · last b-1]';
+    const gone = await begun(); expect(await check(gone, answer + end)).toEqual([start.task, 'On it.']); expect(await check(gone, `[Claude ${AT}]\n  Done.\n[no more pages · first a-2 · last b-2]`)).toEqual([start.task, 'On it.', 'Done.']);
+    // Nothing there yet, then all of it.
+    const early = await begun(); expect(await check(early, '[no messages on this page]')).toEqual([start.task]); expect(await check(early, `[message to Claude ${AT}]\n  ${start.task.replace('\n', '\n  ')}\n${answer}${end}`)).toEqual([start.task, 'On it.']);
+    // Long, only its start is given; asked again later, it is another message.
+    const long = `First line\n\n${'word '.repeat(900)}`; const cut = await begun(long); const shown = await check(cut, `[tool output or message to Claude ${AT}, start only]\n  First line\n\n  ${'word '.repeat(300).trim()}…\n${answer}${end}`); expect(shown).toHaveLength(2); expect(shown[0]).toContain('The rest is on claude.ai.');
+    const again = await begun('Go on'); expect(await check(again, `${answer}[message to Claude ${AT}]\n  Go on\n${end}`)).toEqual(['Go on', 'On it.', 'Go on']);
+    // One added by its link has no task Trace knows.
+    const link = (await cloud.request({ action: 'cloud-add', link: 'session_anotherone1234', directory: root })).id!; expect(await check(link, answer + end)).toEqual(['On it.']);
+  });
+  it('keeps the task also when the first page has earlier ones, until they are read', async () => {
+    for (const held of [true, false]) {
+      const cloud = service(); const id = (await cloud.request({ ...start, directory: root })).id!; const now = async (action: 'cloud-check' | 'cloud-earlier', page: string) => { answers = [reads(page)]; return (await service().request({ action, id })).cloud.find((one) => one.id === id)!; };
+      expect(texts((await now('cloud-check', `[Claude ${AT}]\n  Third.\n[more pages · first c-1 · last c-2]`)).items)).toEqual(['Third.']); expect(texts((await now('cloud-earlier', `[Claude ${AT}]\n  Second.\n[more pages · first b-1 · last b-2]`)).items)).toEqual(['Second.', 'Third.']);
+      const read = await now('cloud-earlier', `${held ? `[message to Claude ${AT}]\n  ${start.task.replace('\n', '\n  ')}\n` : ''}[Claude ${AT}]\n  First.\n[no more pages · first a-1 · last a-2]`); expect(texts(read.items)).toEqual([start.task, 'First.', 'Second.', 'Third.']); expect(read.task).toBeUndefined();
+    }
+  });
+  it('gives each result to its own call over several reads, also after Trace started again', async () => {
+    const id = await added(service()); const check = async (page: string, at: number) => { answers = [reads(`${page}\n[no more pages · first a-${at} · last b-${at}]`)]; return (await service().request({ action: 'cloud-check', id })).cloud[0]; }; const calls = (...names: string[]) => names.map((name) => `[Claude calls ${name} ${AT}]\n  {}`).join('\n');
+    await check(calls('A', 'B'), 1); await check(`${calls('C')}\n[tool output ${AT}]\n  a`, 2); const { items } = await check(`[tool output or message to Claude ${AT}, start only]\n  b\n[message to Claude ${AT}]\n  [Request interrupted by user for tool use]`, 3);
+    expect(items).toMatchObject([{ name: 'A', output: 'a' }, { name: 'B', output: expect.stringMatching(/^b\n/) }, { name: 'C', ended: true }, { kind: 'note' }]);
+    expect((await check(`${calls('D')}\n[tool output ${AT}]\n  d\n[turn ended ${AT}]`, 4)).items.slice(2)).toMatchObject([{ name: 'C', ended: true }, { kind: 'note' }, { name: 'D', output: 'd' }]);
+    // A file of 1.129.3 or before, with a call left open though its turn ended.
+    const file = path.join(root, 'cloud-sessions.json'); const old = JSON.parse(fs.readFileSync(file, 'utf8')) as { sessions: { items: Record<string, unknown>[] }[] }; delete old.sessions[0].items[2].ended; fs.writeFileSync(file, JSON.stringify(old));
+    const after = (await check(`${calls('E')}\n[tool output ${AT}]\n  e`, 5)).items; expect(after[2]).not.toHaveProperty('output'); expect(after.at(-1)).toMatchObject({ name: 'E', output: 'e' });
+  });
   it('is sent a message by standard input, and says when it did not arrive', async () => {
     const cloud = service(); const id = await added(cloud); answers = [sends];
     expect((await cloud.request({ action: 'cloud-send', id, text: '--now go on' })).cloud[0].state).toBe('working'); expect(runs[0].input).toBe('--now go on'); expect(runs[0].args.join(' ')).not.toContain('go on');

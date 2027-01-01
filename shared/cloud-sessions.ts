@@ -14,8 +14,15 @@ export const CLOUD_LEVEL_HELP: Record<CloudLevel, string> = {
 export const cloudLevelsFor = (engine: string) => engine === 'claude' ? CLOUD_LEVELS : engine === 'gemini' ? CLOUD_LEVELS.filter((level) => level !== 'auto') : [];
 
 export type CloudItem =
-  | { kind: 'user' | 'assistant' | 'note'; text: string; at: string | null; failed?: true }
-  | { kind: 'tool'; name: string; input: string; output?: string; failed?: true; at: string | null };
+  | { kind: 'user' | 'assistant' | 'note'; text: string; at: string | null; failed?: true; /** Claude Code did not say whether it is a message or a tool's result, and no call was open. */ unsure?: true }
+  | { kind: 'tool'; name: string; input: string; output?: string; failed?: true; /** Its turn ended before it gave anything. */ ended?: true; at: string | null };
+/** Said where only the start of something was given. */
+export const CLOUD_REST = '… The rest is on claude.ai.';
+/** Whether a message as it was read back is this one: Claude Code may give only its start, and may put a backslash in it. */
+export function sameMessage(read: string, own: string): boolean {
+  const plain = (text: string) => text.replace(/[\s\\]+/g, ''); const cut = read.endsWith(CLOUD_REST); const start = plain(cut ? read.slice(0, -CLOUD_REST.length).replace(/(?:…|\.{3})\s*$/, '') : read);
+  return cut ? start !== '' && plain(own).startsWith(start) : start === plain(own);
+}
 /** `unknown`: it has not been read yet. */
 export type CloudState = 'unknown' | 'working' | 'done' | 'failed';
 export interface CloudSession {
@@ -23,7 +30,7 @@ export interface CloudSession {
   /** Its ID and address with Claude or OpenAI. */ remote: string; url: string;
   directory: string; profileId?: string; title: string; createdAt: string;
   state: CloudState; /** When Trace last read it. */ checkedAt: string | null; /** A reply came that the person has not opened. */ unread: boolean; /** Claude: a reply was read before its turn ended, so its end still makes it unread. */ replied?: true;
-  items: CloudItem[];
+  items: CloudItem[]; /** Claude: the task Trace started it with, while the messages before the first page are not all read. */ task?: CloudItem;
   /** Claude: the first and last event read, and whether there are earlier ones. */ first?: string; last?: string; earlier?: boolean;
   /** Claude: what it runs on as Trace set it (none: the account's own default), and a change it has not confirmed yet. */
   model?: string; effort?: string; asked?: { model?: string; effort?: string }; /** Its commands read without their answers yet. */ waiting?: string[]; /** What it was started with. */ level?: CloudLevel;

@@ -21,7 +21,7 @@ export function toolInput(input: string): Record<string, unknown> { try { const 
 function Entry({ item, working }: { item: CloudItem; working: boolean }) {
   if (item.kind === 'user') return <div className="chat-message user"><span className="tr-sr-only">You said:</span><p className="chat-user-text">{item.text}</p></div>;
   if (item.kind === 'assistant') return <div className="chat-message assistant"><span className="tr-sr-only">Claude Code said:</span><Markdown text={item.text} /></div>;
-  if (item.kind === 'tool') return <div className="chat-message assistant"><ToolCard block={{ type: 'tool', id: '', name: item.name, input: toolInput(item.input) }} result={item.output !== undefined ? { text: item.output, isError: item.failed === true, image: false } : working ? undefined : { text: '', isError: false, image: false, ended: true }} /></div>;
+  if (item.kind === 'tool') return <div className="chat-message assistant"><ToolCard block={{ type: 'tool', id: '', name: item.name, input: toolInput(item.input) }} result={item.output !== undefined ? { text: item.output, isError: item.failed === true, image: false } : working && !item.ended ? undefined : { text: '', isError: false, image: false, ended: true }} /></div>;
   return <p className={`chat-notice ${item.failed ? 'error' : ''}`}>{item.text}</p>;
 }
 /** How much a diff changes, in words. */
