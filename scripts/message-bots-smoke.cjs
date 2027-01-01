@@ -90,6 +90,16 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
 
     // The same for Codex: a Codex channel and a Codex bot.
     const codex = await agent('Codex', 'Hello Codex'); const asked = await codex('bot-message', { bot: 'Tess', text: 'Test the parser' }); assert.equal(asked.sent, true, JSON.stringify(asked)); const tested = await codex('bot-wait', { bot: 'Tess', timeoutSeconds: 60 }); assert.equal(tested.outcome, tested.yourLast ? 'idle' : 'done', JSON.stringify(tested)); assert.match(tested.yourLast?.reply ?? tested.reply, /Test the parser/);
+    // In a small, short tile the message box has a line of its own with Attach files and Send, under the other buttons: with a running Claude or Codex chat's four, without Side question (Gemini's, and any stopped chat's), and with the permissions alone (a Round Table's lead).
+    const rows = await page.evaluate(() => [...document.querySelectorAll('.session-tile .terminal-frame')].filter((frame) => frame.querySelector('.chat-input-row')).flatMap((frame) => {
+      const was = frame.getAttribute('style') ?? ''; const row = frame.querySelector('.chat-input-row'); const box = row.querySelector('.chat-input-box'); const [model, aside, add] = ['.chat-model', '[aria-label="Side question"]', '[aria-label="Round Table: add agents"]'].map((name) => row.querySelector(name)); const wrong = [];
+      for (const width of [300, 320, 420, 430, 500, 560]) for (const [set, hidden] of Object.entries({ all: [], 'no side question': [aside], 'permissions alone': [aside, model, add] })) {
+        frame.style.cssText = `flex: none; width: ${width}px; height: 300px`; for (const item of [model, aside, add]) if (item) item.style.display = hidden.includes(item) ? 'none' : '';
+        const line = (item) => Math.round(item.getBoundingClientRect().bottom); const shown = [...row.children].filter((item) => item.getBoundingClientRect().width); const at = shown.indexOf(box); const before = shown.slice(0, at).map(line); const after = shown.slice(at).map(line); const end = Math.round(row.getBoundingClientRect().right - shown.at(-1).getBoundingClientRect().right);
+        if (new Set(before).size !== 1 || new Set(after).size !== 1 || before[0] >= after[0] || after.length < 3 || end > 1) wrong.push({ width, set, before, after, end });
+      }
+      for (const item of [model, aside, add]) if (item) item.style.display = ''; frame.setAttribute('style', was); return [{ wrong, aside: Boolean(aside), model: Boolean(model) }];
+    })); assert.ok(rows.length >= 1 && rows.every((row) => row.aside && row.model), JSON.stringify(rows)); assert.deepEqual(rows.flatMap((row) => row.wrong), [], 'the message box of a small tile keeps Attach files and Send beside it');
     const turn = (await received('recv')).filter((entry) => entry.text.includes('Test the parser')).at(-1); assert.deepEqual([turn.approval, turn.sandbox], ['untrusted', 'readOnly'], 'Codex works read-only and asks, though Tess may edit');
     assert.equal((await received('recv')).filter((entry) => entry.engine === 'codex' && /^\[Message from CH\d+|\n\[Message from CH\d+/.test(entry.text)).length, 1);
 

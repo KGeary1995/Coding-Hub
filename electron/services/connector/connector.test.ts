@@ -12,7 +12,7 @@ import type { WaitOutcome } from '../cli/channel-tools';
 import { acceptKey, frame, FrameReader } from '../remote/websocket';
 import { allowed } from '../workbench/backups';
 import { Connector, type ConnectorChannel } from './connector';
-import { connectorAccount, connectorAccounts, connectorBot, connectorChannels, type ChannelFacts } from './channels';
+import { connectorAccount, connectorAccounts, connectorBot, connectorChannels, reachesBot, type ChannelFacts } from './channels';
 import { ConnectorLog, LOG_FILE } from './log';
 import { HubError } from '../cli/engine-adapter';
 
@@ -404,6 +404,13 @@ describe('the bots an agent an assistant may control reaches', () => {
     for (const engine of ['claude', 'codex', 'gemini']) expect(may(bot('app', { engine })), engine).toBe(true); expect(may(bot('tree'))).toBe(true); expect(['other', 'secret', null].map((name) => may(bot(name)))).toEqual([false, false, false]); expect(may(bot('app', { engine: 'custom' }))).toBe(false);
     // An agent no assistant may control has no such limit.
     expect(near.connector.botLimits('read')).toBeNull();
+  });
+  it('are judged by the project of their team, or by their own folder where that copy is shared as a project itself', async () => {
+    const { near } = await connectorBots(); const may = near.connector.botLimits('one')!; const labels = { default: { name: 'Default' }, profiles: {} } as unknown as Parameters<typeof connectorAccount>[1];
+    for (const engine of ['claude', 'codex', 'gemini']) {
+      const takes = (directory: string | null, project: string | null) => reachesBot(may, { engine: { engine, model: '' }, folder: directory ? { kind: 'project', directory } : { kind: 'own' } } as unknown as Parameters<typeof reachesBot>[1], project, null, labels);
+      expect([takes(at('copy'), at('app')), takes(at('app'), at('other')), takes(at('other'), at('other')), takes(at('secret'), null), takes(null, null)], engine).toEqual([true, true, false, false, false]);
+    }
   });
   it('are only those on an account it is given, and none while Trace cannot tell the account', async () => {
     const { near, grant } = await connectorBots(); near.ask({ action: 'connector-accounts', id: grant, accounts: ['work'] }); const may = near.connector.botLimits('one')!; expect([may(bot('app')), may(bot('app', { account: 'home' })), may(bot('app', { account: null }))]).toEqual([true, false, false]);

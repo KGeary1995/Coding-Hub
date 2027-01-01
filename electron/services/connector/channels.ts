@@ -49,6 +49,10 @@ export function connectorAccount(config: { engine: string; accountProfileId?: st
 export function connectorBot({ engine: { engine } }: Pick<Bot, 'engine'>, project: string | null, profile: string | null, labels: AccountLabels): { engine: string; directory: string | null; account: string | null } {
   return { engine, directory: project, account: connectorAccount({ engine, ...(profile ? { accountProfileId: profile } : {}) }, labels)?.id ?? null };
 }
+/** Whether `reaches` (Connector.botLimits) takes a bot: by the project of its team, or by its own folder, which may be a copy that is shared as a project itself. */
+export function reachesBot(reaches: (bot: ReturnType<typeof connectorBot>) => boolean, bot: Pick<Bot, 'engine' | 'folder'>, project: string | null, profile: string | null, labels: AccountLabels): boolean {
+  return [project, bot.folder.kind === 'project' ? bot.folder.directory : null].some((directory) => reaches(connectorBot(bot, directory, profile, labels)));
+}
 /** Every account an agent of the three can run on: the CLIs' own sign-ins, then the profiles. */
 export function connectorAccounts(profiles: { id: string; name: string; provider?: ProfileProvider }[], labels: AccountLabels, on: (engine: Engine) => boolean): ConnectorAccount[] {
   return (Object.keys(AGENTS) as Engine[]).filter(on).flatMap((engine) => [...(engine === 'claude' && labels.defaultProfile ? [] : [{ id: `default-${engine}`, name: 'Default', engine, agent: AGENTS[engine] }]), ...profiles.filter((item) => (item.provider ?? 'claude') === engine).map(({ id, name }) => ({ id, name, engine, agent: AGENTS[engine] }))]);
