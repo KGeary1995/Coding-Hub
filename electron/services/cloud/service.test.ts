@@ -57,7 +57,16 @@ describe('a Claude Code cloud session', () => {
   it('says why it did not start, and leaves a question of trust to the person', async () => {
     shown = 'Error: You must be signed in with claude.ai\r\n'; await expect(service().request({ ...start, directory: root })).rejects.toThrow(/must be signed in/);
     shown = 'Do you trust the files in this folder?'; await expect(service().request({ ...start, directory: root })).rejects.toMatchObject({ code: 'CLOUD_TRUST' });
+    // As Claude Code 2.1.358 draws it (seen 2027-01-01): it moves to each word's column and writes no spaces.
+    shown = '\x1b[1mTrust\x1b[7Gthis\x1b[12Gfolder?\x1b[0m\r\n\r\n/tmp/project\r\n\r\nFiles\x1b[7Ghere\x1b[12Gcan\x1b[16Grun\x1b[20Gcode\x1b[25Gwithout\x1b[33Gasking.\r\n❯\x1b[3GNo,\x1b[7Gexit\r\n\x1b[3GYes,\x1b[8GI\x1b[10Gtrust\x1b[16Gthis\x1b[21Gfolder\r\n\r\nenter\x1b[7Gto\x1b[10Gconfirm · esc\x1b[24Gto\x1b[27Gcancel'; await expect(service().request({ ...start, directory: root })).rejects.toMatchObject({ code: 'CLOUD_TRUST' });
+    // Any other question ends the start too: nobody sees it there.
+    for (const asked of ['Use this account?\r\n❯ Yes\r\n  No\r\nEnter to confirm · Esc to cancel', 'Use\x1b[5Gthis?\r\nenter\x1b[7Gto\x1b[10Gconfirm']) { shown = asked; await expect(service().request({ ...start, directory: root })).rejects.toMatchObject({ code: 'CLOUD_ASKS' }); }
     expect((await service().request({ action: 'cloud-list' })).cloud).toEqual([]);
+    // It is named, with its spaces, also when it comes in pieces that part a cursor move.
+    const chrome = ['\x1b[38;2;1;2;3m', '\u2500'.repeat(40), '\x1b[39m\r\n\x1b[3G\x1b[1mClaude\x1b[10Gin\x1b[1', '3GChrome\x1b[20Gextension\x1b[30Gdetected\x1b[22m\r\n\r\n\x1b[3GClaude\x1b[10Gwill\r\n\u276f\x1b[3GNo\r\nenter\x1b[7Gto\x1b[10Gconfirm'];
+    await expect(service({ terminal: ((file: string, args: string[], options: object) => { const run = new Run(file, args, options, () => {}); setImmediate(() => { for (const piece of chrome) run.out(piece); run.exit(); }); return run; }) as never }).request({ ...start, directory: root })).rejects.toThrow(/first: \u201cClaude in Chrome extension detected\u201d/);
+    // Not once the session is made, whose title may hold such words.
+    shown = `Created cloud session: Trust this folder, press enter to confirm\r\nView: https://claude.ai/code/${SESSION}\r\n`; await expect(service().request({ ...start, directory: root })).resolves.toBeDefined();
   });
   it('takes no session’s address for a task: Claude Code would open that session', async () => {
     await expect(service().request({ ...start, task: SESSION, directory: root })).rejects.toMatchObject({ code: 'CLOUD_LINK' }); expect(terminals).toEqual([]);
