@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import { aloneNote, allowedAlone, BUILD_RULES, channelHead, channelMessage } from './bot-channel';
+import { BOT_TEMPLATES } from './bot-templates';
+
+const rules = BOT_TEMPLATES.find((template) => template.id === 'pr-reviewer')!.routine!.allow; const npm = BOT_TEMPLATES.flatMap((template) => template.routine?.allow ?? []).filter((rule) => rule.startsWith('Bash(npm'));
+const may = (command: unknown, tool = 'Bash', given = rules) => allowedAlone(given, tool, { command });
+describe('what a bot may run on a channel’s message, where nobody is asked', () => {
+  it('runs its routines’ own read-only commands, as Claude Code, Codex and an added agent ask for them', () => {
+    for (const command of ['gh pr list', 'gh pr view 12 --json title,body', 'gh pr diff 12 --repo app/app', "gh pr view 12 --json body -q '.body | length'", 'gh pr list --search "is:open login"']) for (const tool of ['Bash', 'Shell']) expect(may(command, tool), command).toBe(true);
+    // Codex names its shell.
+    expect(may("/bin/zsh -lc 'gh pr diff 12'", 'Shell')).toBe(true); expect(may('bash -lc "gh pr view 12 -q \'.body\'"', 'Shell')).toBe(true);
+    expect(may('npm audit --json', 'Bash', npm)).toBe(true); expect(may('gh run list -w ci.yml', 'Bash', ['Bash(gh run list:*)']), 'there it names a workflow').toBe(true); expect(may('gh pr list --search "the -w flag"')).toBe(true);
+    const windows = String.raw`"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -Command 'gh pr view 12'`; expect(may(windows, 'Shell')).toBe(true); expect(may(windows.replace('view 12', 'view 12; git push'), 'Shell')).toBe(false); expect(may(`${windows}; git push`, 'Shell')).toBe(false);
+  });
+  it('declines everything else: another command, one that does more, and a line a shell would act on', () => {
+    for (const command of ['gh pr merge 12', 'gh pr', 'gh pr viewer', 'git push', 'gh pr view 12; git push', 'gh pr view 12 && rm -rf .', 'gh pr view 12 | sh', 'gh pr view 12 > notes.txt', 'gh pr view $(git push)', 'gh pr view `git push`', 'gh pr view 12\ngit push', 'gh pr view "$(git push)"', 'gh pr view "a\\" ; git push "', "gh pr view 'a' ; git push 'b'", 'gh pr view \\; x', 'GH_TOKEN=x gh pr view 12', '', undefined, ['gh', 'pr', 'view']]) for (const tool of ['Bash', 'Shell']) expect(may(command, tool), String(command)).toBe(false);
+    for (const command of ["/bin/zsh -lc 'gh pr view 12; git push'", "/bin/zsh -lc 'gh pr view 12' ; git push", '/bin/zsh -lc "gh pr view $(git push)"', "/tmp/sh -lc 'gh pr view 12'"]) expect(may(command, 'Shell'), command).toBe(false);
+    expect(allowedAlone(rules, 'Bash', { command: 'gh pr view 12', run_in_background: true }), 'left running, it would outlast the turn').toBe(false);
+    // A browser on the person's screen, and a wait for checks that may never end.
+    for (const command of ['gh pr view 12 --web', 'gh pr view -w', 'gh pr view -cw', 'gh pr view 12 -wc', 'gh pr view -wR a/b', 'gh pr checks 12 --watch=true', "gh pr view 12 '--web'", 'gh pr checks 12 --watch']) expect(may(command), command).toBe(false);
+    // npm's are exact, as in a routine: "audit fix" changes files.
+    for (const command of ['npm audit fix', 'npm audit --json --fix']) expect(may(command, 'Bash', npm), command).toBe(false);
+    for (const tool of ['Write', 'AskUserQuestion', 'File changes', 'MCP tool', 'Bash(gh pr view:*)']) expect(may('gh pr view 12', tool), tool).toBe(false); expect(may('gh pr view 12', 'Bash', [])).toBe(false);
+  });
+  it('runs the memory tools it is given by their whole name only', () => {
+    const memory = ['mcp__coding-hub-memory__read_memory']; expect(allowedAlone(memory, memory[0], {})).toBe(true); expect(allowedAlone(memory, 'mcp__other__read_memory', {})).toBe(false); expect(allowedAlone(memory, 'mcp__coding-hub-memory__write_handoff', {})).toBe(false);
+  });
+  it('runs the checks and commits where the person let it build, and nothing that leaves its copy', () => {
+    for (const command of ['npm test', 'npm test -- src/a.test.ts', 'npx vitest run src/a.test.ts', 'npm run typecheck', 'git switch -c fix/login origin/main', 'git add -A', "git commit -m 'Fix the login; it waited & failed'", 'git commit -m "Fix it" -m "More words"', 'git commit -am "See ../README and /tmp"', 'git commit -m "Support the -w flag"', 'git commit --amend --no-edit', 'npm test -w pkg', 'go test ./...', 'git add src/a-b/c.ts']) { expect(may(command, 'Bash', BUILD_RULES), command).toBe(true); expect(may(command), command).toBe(false); }
+    expect(may("/bin/zsh -lc 'git commit -m \"Fix it\"'", 'Shell', BUILD_RULES)).toBe(true);
+    for (const command of ['git push', 'git push origin main', 'git fetch origin', 'git merge main', 'git reset --hard', 'git -C /elsewhere commit -m x', 'git switch main', 'git config core.hooksPath x', 'git add -A && git push', 'git commit -m "$(git push)"', 'gh pr create', 'gh pr merge 1', 'npm publish', 'npm install x', 'rm -rf .', 'git commit', 'git commit -a', 'npx jest --watchAll',
+      'npm run build --prefix ../main', 'npm run build --prefix=/main', "npm test --prefix '../main'", 'npx tsc --noEmit false --outDir ../main/src', 'go build -o ../main/x', 'go build -o/main/x', 'go build -o../main/x', 'cargo build --manifest-path /main/Cargo.toml', 'npm test -- ~/other', 'npm test -- C:/main', 'git add ..', 'npx vitest run src/../../main']) expect(may(command, 'Bash', BUILD_RULES), command).toBe(false);
+    for (const tool of ['Write', 'Edit', 'File changes']) expect(may('', tool, BUILD_RULES), tool).toBe(false);
+    expect(aloneNote(BUILD_RULES, true)).toContain('only in your own folder'); expect(aloneNote(BUILD_RULES, true)).toContain('Never push'); expect(aloneNote(BUILD_RULES, true)).not.toContain('describe it exactly'); expect(aloneNote(rules)).toContain('describe it exactly'); expect(aloneNote(rules)).not.toContain('change files');
+  });
+  it('reads each word as the shell would, and nothing it cannot be sure of', () => {
+    const build = (command: string, folder?: string) => allowedAlone(BUILD_RULES, 'Shell', { command }, folder); const quote = (word: string) => `git commit -m ${word}`;
+    // PowerShell ends a quoted piece at a curly quote, so what follows one would run.
+    const windows = (inner: string, exe = String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`) => `"${exe}" -Command '${inner}'`;
+    expect(build(windows('git commit -m "Fix it"'))).toBe(true); expect(build(windows('npm test', String.raw`C:\Program Files\PowerShell\7\pwsh.exe`))).toBe(true);
+    for (const mark of ['\u2018', '\u2019', '\u201a', '\u201b', '\u201c', '\u201d', '\u201e']) { expect(build(windows(`git commit -m "a${mark}; git push ${mark}"`)), mark).toBe(false); expect(build(quote(`"a${mark}; git push ${mark}"`)), mark).toBe(false); }
+    expect(build(windows('git commit -m "Caf\u00e9"'))).toBe(false); expect(build(quote('"Caf\u00e9"'))).toBe(true);
+    // A word quoted in pieces is not what it looks like.
+    for (const command of ["gh pr view 12 --we'b'", "gh pr view 12 '--we'b", 'gh pr view 12 -"w"', "gh pr view ''--web", 'gh pr view 12 #x', "'gh' pr view 12", "'gh pr view' 12", 'gh pr view 12 -wRa/b', 'gh pr view "12']) expect(may(command), command).toBe(false);
+    expect(allowedAlone(['Bash(gh run view:*)'], 'Bash', { command: 'gh run view 1 -w' }), 'only `gh run list` names a workflow with it').toBe(false); expect(allowedAlone(['Bash(gh run view:*)'], 'Bash', { command: 'gh run view 1 --web' })).toBe(false);
+    for (const command of ["npm test --pre'fix' /main", "npm test -- '--outDir=/main'", 'npm test -- "--outDir" "/main"', 'npx tsc --noEmit @/main/args', "npm test -- '..\\main'", "npm test -- '\\\\server\\main'"]) expect(build(command), command).toBe(false);
+    // Words of a test's name or a message are no path; a message may have several lines.
+    for (const command of ['npx vitest run -t "GET /users"', 'git commit -m "Fix it\n\nIt read ../main and /tmp."', "git commit --message='See /tmp'", 'git commit -m"See /tmp"', 'npx jest --watchAll=false', "/bin/zsh -lc 'npm test'", '/bin/zsh -lc pytest']) expect(build(command), command).toBe(command !== '/bin/zsh -lc pytest' || BUILD_RULES.includes('Bash(pytest:*)'));
+    expect(build('git commit -m "Fix it"\ngit push')).toBe(false); expect(build("/bin/zsh -lc 'git add -A\ngit push'")).toBe(false);
+  });
+  it('takes the bot’s own folder by its full path, and no other', () => {
+    const build = (command: string, folder: string) => allowedAlone(BUILD_RULES, 'Bash', { command }, folder);
+    for (const command of ['git add /work/app/src/a.ts', 'npm test --prefix /work/app', 'npm test --prefix=/work/app/web', "npm test -- '/work/app/src'"]) expect(build(command, '/work/app/'), command).toBe(true);
+    for (const command of ['git add /work/app-main/a.ts', 'git add /work', 'npm test --prefix=/work/app/../main', 'npm test -- /else/work/app/a']) expect(build(command, '/work/app'), command).toBe(false);
+    expect(build("git add 'c:\\work\\app\\a.ts'", 'C:\\Work\\App')).toBe(true); expect(build('git add C:/Work/Main/a.ts', 'C:\\Work\\App')).toBe(false); expect(build('git add /etc/a', '/')).toBe(false); expect(build('git add /etc/a', '')).toBe(false);
+  });
+  it('gives Git no option that opens an editor, asks, or skips what the project set up', () => {
+    for (const command of ['git commit -m x -e', 'git commit -m x --edit', 'git commit -m x --edi', 'git commit -em x', 'git commit -c HEAD -m x', 'git commit -m x -n', 'git commit -m x --no-verify', 'git commit -p -m x', 'git commit -m -m -n', 'git commit -m "-m" --no-verify', 'git commit -m -m --edit', 'git commit -F -m -n', 'git commit -F -', 'git commit -F-', 'git commit --file=-', 'git commit -m', 'git commit -- -m x', 'git add -p', 'git add -e', 'git add -f .env', 'git add --force .env', 'git switch -c x -C', 'git switch -c x --discard-changes', 'git checkout -b x -f', 'git commit # -m x']) expect(may(command, 'Bash', BUILD_RULES), command).toBe(false);
+    for (const command of ['git commit -F notes.txt', 'git commit -qam x', 'git commit --amend -m "-e"', 'git commit -m -n', 'git commit -m x -- src/a.ts', 'git commit --file=notes.txt', 'git add -- src', 'git checkout -b fix/x --no-track origin/main']) expect(may(command, 'Bash', BUILD_RULES), command).toBe(true);
+    for (const command of ['git commit -m x ../main/a.ts', 'git commit -F /etc/hosts', 'git commit -F../x', 'git commit -m x -- /main/a']) expect(may(command, 'Bash', BUILD_RULES), command).toBe(false);
+    // Ones that would watch or stay open.
+    for (const command of ['npx tsc --noEmit -w', 'npx vitest run --ui', 'npm test -- -w', 'npx jest --watch']) expect(may(command, 'Bash', BUILD_RULES), command).toBe(false); expect(may('npm test -w pkg -- --run', 'Bash', BUILD_RULES)).toBe(true);
+    expect(aloneNote(BUILD_RULES, true)).toContain('`-m`');
+  });
+  it('tells the bot so beforehand, with the commands it has, and where a yes of the person’s comes from', () => {
+    expect(aloneNote(rules)).toContain('`gh pr view`'); expect(aloneNote([])).not.toContain('You may also run');
+    const message = channelMessage(channelHead('CH1', '0011aabb'), 'They said yes.', 'CH1', rules); expect(message).toContain('Nobody is asked to approve anything'); expect(message).toContain('say in your answer that you need it from them'); expect(message).not.toContain('ask them here');
+    // Trace's own words stand outside the fence.
+    expect(message.indexOf('Nobody is asked')).toBeGreaterThan(message.indexOf('</untrusted>'));
+  });
+});

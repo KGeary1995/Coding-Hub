@@ -53,7 +53,7 @@ export interface BotChatsHost {
   /** `restarted`: a chat the runner kept that could not be taken up, so it was stopped and started again. */
   state(sessionId: string): { runId: string; turnOpen: boolean; awaiting: boolean; restarted?: true } | null;
   /** A routine's turn at no more than its level (PtyManager.capTurn), and the cap lifted when its message did not go. */
-  cap(sessionId: string, level: BotLevel, marker: string, strict?: boolean): void; uncap(sessionId: string): void;
+  cap(sessionId: string, level: BotLevel, marker: string, strict?: boolean, alone?: readonly string[]): void; uncap(sessionId: string): void;
   /** The window that loaded again gets a running chat's conversation (PtyManager.replayChat). */
   replay?(sessionId: string): Promise<boolean>;
   /** A line from Trace in a running chat's thread (a conversation that could not be continued, a reply stopped for silence). */
@@ -83,7 +83,7 @@ export interface BotChatsHost {
   keptEnded?(sessionId: string): void;
 }
 /** `discord`: a turn from Discord (BotService.discordTurn), which is no run BotService records: a quit's recovery of it is this one's. */
-interface Turn { level: BotLevel; marker: string; strict?: boolean; discord?: true }
+interface Turn { level: BotLevel; marker: string; strict?: boolean; alone?: readonly string[]; discord?: true }
 /** What a message the person let an agent send as them (Send as me) has to pass as it goes out: `check` throws why it may not any more, `dropped` is told why it was let go of while it waited. */
 export interface Bound { check(): void; dropped(why: string): void }
 interface Queued { text: string; images: ChatImage[]; /** The window that sent it shows it already. */ shown: boolean; /** A routine's (or a hand-off's, or Discord's) message: its turn's cap. */ turn?: Turn;
@@ -386,7 +386,7 @@ export class BotChats {
         if (item.cwd !== undefined && !sameFolder(item.cwd, fresh.cwd)) { this.letGo(fresh, [item], moved(bot.name).message); if (item.turn) { try { this.host.lost?.(chat.sessionId, null); } catch { /* Its run ends at its minutes a run. */ } } continue; }
         try { this.fits(fresh, item.bound); } catch (error) { this.letGo(fresh, [item], word(error, 'its bot changed meanwhile.')); continue; }
         if (item.turn) fresh.capped = item.turn;
-        if (item.turn) this.host.cap(chat.sessionId, item.turn.level, item.turn.marker, item.turn.strict);
+        if (item.turn) this.host.cap(chat.sessionId, item.turn.level, item.turn.marker, item.turn.strict, item.turn.alone);
         try { this.host.send({ sessionId: chat.sessionId, runId: state.runId }, item.text, item.images, item.shown); fresh.turn = item.turn ? 'routine' : 'person'; fresh.activeAt = this.now(); this.track(fresh, item); }
         catch (error) { if (item.turn) this.host.uncap(chat.sessionId); this.letGo(fresh, [item], word(error, 'the message could not be delivered.')); }
       }
@@ -437,7 +437,7 @@ export class BotChats {
     if (!sameFolder(chat.cwd, request.directory)) return 'held';
     // Written in, or taken by another message, while it started: held, to go at the next try.
     const now = this.host.state(chat.sessionId); if (!now || now.turnOpen || now.awaiting || this.writing(chat.sessionId)) return 'held';
-    this.host.cap(chat.sessionId, turn.level, turn.marker, turn.strict);
+    this.host.cap(chat.sessionId, turn.level, turn.marker, turn.strict, turn.alone);
     try { this.post(chat, now.runId, { text: request.message, images: request.images ?? [], shown: false, turn }); }
     catch (error) { this.host.uncap(chat.sessionId); throw error; }
     return 'sent';

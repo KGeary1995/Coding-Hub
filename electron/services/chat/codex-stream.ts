@@ -1,6 +1,8 @@
 import { codexFile, fileApproval, type FileRequest } from './file-request';
 import { asyncQuestions, codexQuestions, QuestionRequests } from './questions';
 import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { sep } from 'node:path';
 import { STOPPED, TOOL_RESULT_LIMIT, type ChatEvent, type ChatImage, type ModelChange, type StopBy } from '../../../shared/chat';
 import type { ChatStream, StreamState } from './claude-stream';
 import type { BasicLevel, PermissionLevel } from '../../../shared/types';
@@ -12,9 +14,17 @@ import { Lines, readLines } from './lines';
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 // Windows Codex displays PowerShell with single or doubled path separators.
 // Recognize only the complete wrapper. Keep the original command visible alongside each reviewer.
+const WINDOWS_SHELL = /^"C:\\{1,2}Windows\\{1,2}System32\\{1,2}WindowsPowerShell\\{1,2}v1\.0\\{1,2}powershell\.exe" (?:-NoProfile )?-Command '([^']+)'$/;
+/** What of a request to run a command says only which command, where and why; anything else asks for more. */
+const COMMAND_KEYS = ['threadId', 'turnId', 'itemId', 'command', 'cwd', 'reason', 'commandActions', 'approvalId', 'kind', 'startedAtMs', 'environmentId', 'availableDecisions', 'proposedExecpolicyAmendment'];
+/** Whether a folder Codex names is the chat's own, however it writes the path (Windows: either slash, any case), or really one in it: a link may lead out. */
+function withinFolder(given: string, folder: string) {
+  const windows = /^(?:[A-Za-z]:|\\\\)/.test(folder); const plain = (value: string) => (windows ? value.replace(/\\/g, '/').toLowerCase() : value).replace(/\/+$/, '');
+  if (plain(given) === plain(folder)) return true;
+  try { return realpathSync.native(given).startsWith(`${realpathSync.native(folder)}${sep}`); } catch { return false; }
+}
 function panelRead(command: string) {
-  const wrapped = /^"C:\\{1,2}Windows\\{1,2}System32\\{1,2}WindowsPowerShell\\{1,2}v1\.0\\{1,2}powershell\.exe" (?:-NoProfile )?-Command '([^']+)'$/.exec(command);
-  const git = wrapped?.[1] ?? command;
+  const git = WINDOWS_SHELL.exec(command)?.[1] ?? command;
   return /^git (?:show HEAD(?::[a-zA-Z0-9_./-]+)?|status(?: --short)?|rev-parse HEAD)$/.test(git) && !git.includes('..') ? git : undefined;
 }
 
@@ -304,9 +314,9 @@ export class CodexStream implements ChatStream {
           typeof params.command === 'string' && (!params.cwd || params.cwd === this.options.cwd) &&
           (params.kind == null || params.kind === 'command') && (params.environmentId == null || params.environmentId === 'local') &&
           (params.availableDecisions == null || (Array.isArray(params.availableDecisions) && params.availableDecisions.includes('accept'))) &&
-          Object.entries(params).every(([key, value]) => value == null || ['threadId', 'turnId', 'itemId', 'command', 'cwd', 'reason', 'commandActions', 'approvalId',
-            'kind', 'startedAtMs', 'environmentId', 'availableDecisions', 'proposedExecpolicyAmendment'].includes(key)) && panelRead(command);
-        if (!auto) this.emit({ type: 'permission', requestId, toolName: 'Shell', description: text(params.reason) || command, input: { command, ...(groupable ? { panelReadDirectory: this.options.cwd, panelGitRead: groupable } : {}) }, canAllowEdits: true });
+          Object.entries(params).every(([key, value]) => value == null || COMMAND_KEYS.includes(key)) && panelRead(command);
+        const beyond = Boolean(params.cwd && !withinFolder(text(params.cwd), this.options.cwd)) || (params.kind != null && params.kind !== 'command') || (params.environmentId != null && params.environmentId !== 'local') || Object.entries(params).some(([key, value]) => value != null && !COMMAND_KEYS.includes(key));
+        if (!auto) this.emit({ type: 'permission', requestId, toolName: 'Shell', description: text(params.reason) || command, input: { command, ...(groupable ? { panelReadDirectory: this.options.cwd, panelGitRead: groupable } : {}) }, canAllowEdits: true, ...(beyond ? { beyond: true as const } : {}) });
       } else if (method === 'item/fileChange/requestApproval' || method === 'applyPatchApproval') {
         const exact = method === 'item/fileChange/requestApproval' && this.options.approvalScope && fileApproval.safeParse(params).success &&
           params.threadId === this.threadId && params.turnId === this.turnId;

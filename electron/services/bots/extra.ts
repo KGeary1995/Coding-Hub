@@ -42,7 +42,7 @@ const extraSchema = z.object({
   routines: z.record(z.uuid(), z.object({ notify: notifyPolicySchema }).strict()).refine((value) => Object.keys(value).length <= MAX_ENTRIES, 'Too many routines.'),
   quiet: quietHoursSchema.nullable(),
   // An entry's keys this Trace does not know (a later Trace's) are dropped, not a reason to refuse the file.
-  bots: z.record(z.uuid(), z.object({ outside: z.boolean().optional(), profile: z.uuid().optional(), handoff: handoffSchema.optional(), channels: z.boolean().optional(), discord: discordSchema.optional() }).strip()).refine((value) => Object.keys(value).length <= MAX_BOTS, 'Too many bots.').default({}),
+  bots: z.record(z.uuid(), z.object({ outside: z.boolean().optional(), profile: z.uuid().optional(), handoff: handoffSchema.optional(), channels: z.boolean().optional(), channelEdits: z.boolean().optional(), discord: discordSchema.optional() }).strip()).refine((value) => Object.keys(value).length <= MAX_BOTS, 'Too many bots.').default({}),
   webhooks: z.object({ routines: z.record(z.uuid(), destinationSchema).refine((value) => Object.keys(value).length <= MAX_ENTRIES, 'Too many web addresses.'), bots: z.record(z.uuid(), destinationSchema).refine((value) => Object.keys(value).length <= MAX_BOTS, 'Too many web addresses.') }).strip().default({ routines: {}, bots: {} }),
 }).strip();
 type Extra = z.infer<typeof extraSchema>;
@@ -76,6 +76,8 @@ export class BotExtra {
   handoff(botId: string): HandoffSettings | null { try { return this.data().bots[botId]?.handoff ?? null; } catch { return null; } }
   /** Whether agents in its project's channels may message it (docs/bots.md, section 26): off when it has no entry, or the file cannot be read. */
   channels(botId: string): boolean { try { return this.data().bots[botId]?.channels === true; } catch { return false; } }
+  /** Whether it may change files for them, in its own copy of the project: off when it has no entry, or the file cannot be read. */
+  channelEdits(botId: string): boolean { try { const entry = this.data().bots[botId]; return entry?.channels === true && entry.channelEdits === true; } catch { return false; } }
   /** A bot's Post to Discord choices, or null: off (also while the file cannot be read). */
   discord(botId: string): DiscordBotSettings | null { try { return this.data().bots[botId]?.discord ?? null; } catch { return null; } }
   /**
@@ -83,13 +85,13 @@ export class BotExtra {
    * the default is kept (switch on, a named profile, a hand-off that names a bot or says something, Discord on): a bot with
    * none has no entry.
    */
-  setBot(botId: string, change: { outside?: boolean; profile?: string | null; handoff?: HandoffSettings | null; channels?: boolean; discord?: DiscordBotSettings | null }) {
+  setBot(botId: string, change: { outside?: boolean; profile?: string | null; handoff?: HandoffSettings | null; channels?: boolean; channelEdits?: boolean; discord?: DiscordBotSettings | null }) {
     const data = this.data(); const bots = { ...data.bots }; const was = bots[botId] ?? {}; delete bots[botId];
     const outside = change.outside ?? was.outside === true; const profile = change.profile === undefined ? was.profile : change.profile ?? undefined;
     const given = change.handoff === undefined ? was.handoff : change.handoff ?? undefined; const handoff = given && (given.acceptsFrom.length || given.instruction.trim() || given.paused) ? given : undefined;
     const discord = change.discord === undefined ? was.discord : change.discord ?? undefined;
-    const channels = change.channels ?? was.channels === true;
-    const entry = { ...(outside ? { outside: true as const } : {}), ...(profile ? { profile } : {}), ...(handoff ? { handoff } : {}), ...(channels ? { channels: true as const } : {}), ...(discord ? { discord: discordEntry(discord) } : {}) };
+    const channels = change.channels ?? was.channels === true; const channelEdits = channels && (change.channelEdits ?? was.channelEdits === true);
+    const entry = { ...(outside ? { outside: true as const } : {}), ...(profile ? { profile } : {}), ...(handoff ? { handoff } : {}), ...(channels ? { channels: true as const } : {}), ...(channelEdits ? { channelEdits: true as const } : {}), ...(discord ? { discord: discordEntry(discord) } : {}) };
     this.write({ ...data, bots: Object.keys(entry).length ? { ...bots, [botId]: entry } : bots });
   }
   /** A deleted bot's entry goes with it, and so does its place in other bots' hand-off lists. */

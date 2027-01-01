@@ -2066,7 +2066,7 @@ else app.whenReady().then(() => {
     deliver: async (request, turn) => {
       // A bot's chat that is no channel is the host's own (docs/bots.md, section 22): delivered here, with no window needed.
       if (botChats && !botChats.tiled(request.sessionId)) return botChats.deliver(request, turn);
-      manager.capTurn(request.sessionId, turn.level, turn.marker, undefined, turn.strict);
+      manager.capTurn(request.sessionId, turn.level, turn.marker, undefined, turn.strict, turn.alone);
       let answer: 'held' | void; try { answer = await askWindowFor(request, IPC_CHANNELS.botRun); } catch (error) { manager.uncapTurn(request.sessionId, true); throw error; }
       if (answer === 'held') { manager.uncapTurn(request.sessionId); return 'held'; } return 'sent';
     },
@@ -2163,7 +2163,7 @@ else app.whenReady().then(() => {
     // The person's own message from the page is the window's (it shows it at once); every other is marked for the window to add.
     send: (reference, text, images, shown) => { if (shown) manager.chat(HOST_OWNER, { action: 'send', ...reference, text, images }); else manager.chatRemote({ action: 'send', ...reference, text, images }); },
     state: (sessionId) => manager.chatState(sessionId),
-    cap: (sessionId, level, marker, strict) => manager.capTurn(sessionId, level, marker, undefined, strict), uncap: (sessionId) => manager.uncapTurn(sessionId),
+    cap: (sessionId, level, marker, strict, alone) => manager.capTurn(sessionId, level, marker, undefined, strict, alone), uncap: (sessionId) => manager.uncapTurn(sessionId),
     replay: (sessionId) => manager.replayChat(sessionId),
     notice: (sessionId, text) => { const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) return; const envelope = { sessionId, runId: run.runId, event: { type: 'notice' as const, text: text.slice(0, 4500) } }; sendToRenderer(IPC_CHANNELS.chatEvent, envelope); try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); } },
     interrupt: (sessionId) => { manager.interruptTurn(sessionId, 'trace'); },

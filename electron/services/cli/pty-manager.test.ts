@@ -650,6 +650,73 @@ describe('Chat channels', () => {
     await until(() => chats.some((chat) => chat.event.type === 'done'));
     await manager.stop(1, { sessionId: session.sessionId, runId: session.runId });
   });
+  it('asks nobody while a bot works on a channel’s message: its own read-only commands go through, the rest is declined with a line, until the person writes in the chat (Claude Code and Codex)', async () => {
+    for (const engine of ['claude', 'codex'] as const) {
+      const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const chats: ChatEnvelope[] = []; const events: SessionEvent[] = [];
+      const manager = new PtyManager((_owner, event) => events.push(event), { discover: async (name) => { const found = engines(name as 'claude' | 'codex'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), spawnChat: () => pty as unknown as IPty });
+      managers.push(manager); const base = chatRequest(`chat-alone-${engine}`);
+      const { sessionId, runId } = await manager.start(1, engine === 'claude' ? { ...base, config: { ...base.config, permissions: 'edits' as const } } : { ...base, config: { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null, permissions: 'edits' as const } });
+      const lines = () => pty.write.mock.calls.flatMap(([data]) => String(data).split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { id?: number | string; result?: { decision?: string }; response?: { request_id?: string; response?: { behavior?: string; message?: string } } });
+      if (engine === 'codex') { pty.data(JSON.stringify({ id: 1, result: {} }) + '\n'); pty.data(JSON.stringify({ id: 2, result: { thread: { id: '01a24cce-b49a-7a41-8dd7-67d166eb3e4f' }, model: 'm' } }) + '\n'); }
+      const ask = (id: string, command: string | null) => pty.data(JSON.stringify(engine === 'claude'
+        ? { type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: command === null ? 'Write' : 'Bash', input: command === null ? { file_path: 'a.txt', content: 'x' } : { command } } }
+        : command === null ? { id, method: 'item/fileChange/requestApproval', params: { fileChanges: { 'a.txt': {} } } } : { id, method: 'item/commandExecution/requestApproval', params: { command: `/bin/zsh -lc '${command}'` } }) + '\n');
+      const answer = (id: string) => { const line = lines().find((item) => engine === 'claude' ? item.response?.request_id === id : item.id === id && item.result); return engine === 'claude' ? line?.response?.response?.behavior : { accept: 'allow', decline: 'deny' }[line?.result?.decision ?? '']; };
+      const shown = (type: string) => chats.filter((chat) => chat.event.type === type).length; const alerts = () => events.filter((event) => event.type === 'attention').length;
+      const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn(sessionId, 'ask', head, undefined, false, ['Bash(gh pr view:*)']);
+      manager.chat(1, { action: 'send', sessionId, runId, text: `${head}\n\nCheck it.`, images: [] }); chats.length = 0;
+      ask('r1', 'gh pr view 12'); expect(answer('r1'), engine).toBe('allow'); expect(shown('notice'), 'one allowed says nothing').toBe(0);
+      ask('r2', 'git push'); ask('r3', null); expect([answer('r2'), answer('r3')], engine).toEqual(['deny', 'deny']); expect([shown('permission'), shown('notice'), alerts()], engine).toEqual([0, 2, 0]);
+      expect(chats.filter((chat) => chat.event.type === 'notice').map((chat) => (chat.event as { text: string }).text)).toEqual([expect.stringMatching(/^Declined .*nobody is asked while the bot works on a channel’s message/), expect.stringMatching(/^Declined /)]);
+      // Claude is told who declined it: not the person.
+      if (engine === 'claude') { const why = lines().find((item) => item.response?.request_id === 'r2')!.response!.response!.message; expect(why).toMatch(/^Trace declined this\. Nobody is asked/); expect(why).not.toContain('person declined'); }
+      // Codex in another folder, though the command is one it may run.
+      if (engine === 'codex') { pty.data(JSON.stringify({ id: 'r5', method: 'item/commandExecution/requestApproval', params: { command: "/bin/zsh -lc 'gh pr view 12'", cwd: '/elsewhere' } }) + '\n'); expect(answer('r5')).toBe('deny'); }
+      // The person writes into that reply: they are there, so it asks them.
+      manager.chat(1, { action: 'send', sessionId, runId, text: 'You may write it.', images: [] }); ask('r4', null); expect(answer('r4'), engine).toBeUndefined(); expect([shown('permission'), alerts()], engine).toEqual([1, 1]);
+    }
+  });
+  it('still asks nobody in a turn Claude begins by itself after such a message’s, at its level, until the next message: then the chat is at the person’s level again', async () => {
+    const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const chats: ChatEnvelope[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('claude'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), spawnChat: () => pty as unknown as IPty });
+    managers.push(manager); const base = chatRequest('chat-alone-after'); const { sessionId, runId } = await manager.start(1, { ...base, config: { ...base.config, permissions: 'full' as const } }); const head = '[Message from CH1 (Fix) · 0011aabb]'; const check = '[Routine "Check" · webhook]';
+    const modes = () => pty.write.mock.calls.flatMap(([data]) => String(data).split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { request?: { subtype?: string; mode?: string } }).flatMap((line) => line.request?.subtype === 'set_permission_mode' ? [line.request.mode] : []);
+    const ask = (id: string) => { pty.data(JSON.stringify({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: 'Write', input: { file_path: 'a.txt' } } }) + '\n'); return chats.some((chat) => chat.event.type === 'permission' && chat.event.requestId === id); };
+    const end = () => pty.data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }) + '\n'); const send = (text: string) => manager.chat(1, { action: 'send', sessionId, runId, text, images: [] });
+    const message = () => { manager.capTurn(sessionId, 'ask', head, undefined, false, []); send(`${head}\n\nCheck it.`); end(); };
+    message(); expect(modes().at(-1)).toBe('default'); expect(ask('own-1')).toBe(false); end(); expect(modes().at(-1), 'not back at Full access by itself').toBe('default'); expect(ask('own-2')).toBe(false);
+    // A routine held back meanwhile changes nothing of it, and one that goes runs at its own level.
+    manager.capTurn(sessionId, 'edits', check); expect(ask('own-3')).toBe(false); manager.uncapTurn(sessionId); expect(ask('own-4')).toBe(false); expect(modes().at(-1)).toBe('default');
+    end(); manager.capTurn(sessionId, 'edits', check); send(`${check}\n\nCheck.`); expect(modes().at(-1)).toBe('acceptEdits'); expect(ask('routine')).toBe(true); manager.chat(1, { action: 'answer', sessionId, runId, requestId: 'routine', allow: true }); end(); expect(modes().at(-1)).toBe('bypassPermissions');
+    message(); expect(modes().at(-1)).toBe('default'); send('Mine.'); expect(modes().at(-1)).toBe('bypassPermissions'); expect(ask('mine')).toBe(true); manager.chat(1, { action: 'answer', sessionId, runId, requestId: 'mine', allow: true }); end();
+    // Written while such a turn runs: the person is asked from then on, and the level is theirs again only once that turn ends.
+    message(); expect(ask('own-5')).toBe(false); send('And this.'); expect(modes().at(-1)).toBe('default'); expect(ask('joined')).toBe(true); manager.chat(1, { action: 'answer', sessionId, runId, requestId: 'joined', allow: false }); end(); expect(modes().at(-1)).toBe('bypassPermissions');
+    // Claude says itself that such a turn was its own: over, the next message is at the person's level at once.
+    message(); expect(ask('own-7')).toBe(false); pty.data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok', origin: { kind: 'task-notification' } }) + '\n'); expect(chats.at(-1)?.event.type).toBe('settled'); expect(modes().at(-1)).toBe('default'); send('Right away.'); expect(modes().at(-1)).toBe('bypassPermissions'); end();
+    // Two routines waiting above it: what it is asked meanwhile is declined still, and one going ends it.
+    message(); manager.capTurn(sessionId, 'edits', check); manager.capTurn(sessionId, 'edits', '[Routine "Later" · webhook]'); expect(ask('own-6')).toBe(false); end(); send('Mine again.'); expect(modes().at(-1)).toBe('acceptEdits'); expect(ask('mine-2')).toBe(true);
+  });
+  it('a higher level chosen while a channel’s message holds a chat at Ask waits for the person’s next message', async () => {
+    const pty = Object.assign(new FakePty(), { onStderr: () => {} });
+    const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('claude'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: () => {}, spawnChat: () => pty as unknown as IPty });
+    managers.push(manager); const base = chatRequest('chat-alone-raise'); const { sessionId, runId } = await manager.start(1, { ...base, config: { ...base.config, permissions: 'ask' as const } }); const head = '[Message from CH1 (Fix) · 0011aabb]';
+    const modes = () => pty.write.mock.calls.flatMap(([data]) => String(data).split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { request?: { subtype?: string; mode?: string } }).flatMap((line) => line.request?.subtype === 'set_permission_mode' ? [line.request.mode] : []);
+    const end = () => pty.data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }) + '\n'); const send = (text: string) => manager.chat(1, { action: 'send', sessionId, runId, text, images: [] });
+    manager.capTurn(sessionId, 'ask', head, undefined, false, []); send(`${head}\n\nCheck it.`); manager.chat(1, { action: 'permissions', sessionId, runId, level: 'edits' }); expect(modes()).not.toContain('acceptEdits');
+    end(); manager.chat(1, { action: 'permissions', sessionId, runId, level: 'full' }); expect(modes()).not.toContain('bypassPermissions'); send('Mine.'); expect(modes().at(-1)).toBe('bypassPermissions');
+  });
+  it('asks nobody for a channel’s message that arrives after its delivery was given up, and asks again in the next turn', async () => {
+    const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const chats: ChatEnvelope[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('claude'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), spawnChat: () => pty as unknown as IPty });
+    managers.push(manager); const { sessionId, runId } = await manager.start(1, chatRequest('chat-alone-late')); const head = '[Message from CH1 (Fix) · 0011aabb]';
+    const ask = (id: string) => { pty.data(JSON.stringify({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: 'Write', input: { file_path: 'a.txt' } } }) + '\n'); return chats.some((chat) => chat.event.type === 'permission' && chat.event.requestId === id); };
+    manager.capTurn(sessionId, 'ask', head, undefined, false, []); manager.uncapTurn(sessionId, true); manager.chat(1, { action: 'send', sessionId, runId, text: `${head}\n\nCheck it.`, images: [] }); expect(ask('late')).toBe(false);
+    pty.data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }) + '\n');
+    manager.chat(1, { action: 'send', sessionId, runId, text: 'Now write it.', images: [] }); expect(ask('mine')).toBe(true);
+    // A routine's own turn asks as before: only a channel's message is worked on alone.
+    pty.data(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: 'x' } }) + '\n'); manager.chat(1, { action: 'answer', sessionId, runId, requestId: 'mine', allow: true }); pty.data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }) + '\n');
+    manager.capTurn(sessionId, 'ask', '[Routine "Check" · webhook]'); manager.chat(1, { action: 'send', sessionId, runId, text: '[Routine "Check" · webhook]\n\nCheck.', images: [] }); expect(ask('routine')).toBe(true);
+  });
   it('runs a routine’s message that arrives after its delivery was given up, or its cap lapsed, at the routine level still', async () => {
     const chats: ChatEnvelope[] = []; const written: string[] = [];
     const manager = new PtyManager(() => {}, { discover: async () => { const engine = chatEngine(); engine.info.supportsPermissions = true; return engine; }, environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope),
@@ -1649,6 +1716,20 @@ describe('chats kept in the background runner', () => {
       const strict = decodeJournal(holder.journal.encode()).entries.filter((entry) => entry.dir === 'note').map((entry) => JSON.parse(entry.data.subarray(6).toString()) as { do: string; value?: boolean }).filter((note) => note.do === 'strict').map((note) => note.value);
       expect(strict).toEqual([true, false]);
       expect(second.manager.stampOf('strict-kept')).toBeNull(); expect(second.manager.stampOf('nothing-here')).toBeUndefined(); expect(second.manager.seatedAtTable('strict-kept')).toBe(false);
+    } finally { holder.child?.kill(); }
+  });
+
+  it('a chat held at a channel’s message’s level is not kept over a quit, so it starts again at its own level; after the person’s next message it is', async () => {
+    const holder = new Holder();
+    try {
+      const first = trace(holder); const session = await first.manager.start(1, chatRequest('alone-kept')); const head = '[Message from CH1 (Fix) · 0011aabb]';
+      const send = async (text: string) => { const ended = first.said('done').length; first.manager.chat(1, { action: 'send', sessionId: 'alone-kept', runId: session.runId, text, images: [] }); await until(() => first.said('done').length > ended); };
+      expect(first.manager.heldCount).toBe(1); first.manager.capTurn('alone-kept', 'ask', head, undefined, false, []); expect(first.manager.heldCount, 'not sent yet').toBe(1);
+      await send(`${head}\n\nhello`); expect(first.manager.heldCount).toBe(0); expect(first.manager.updateImpact(true, true)[0].update).toBe('Stops and resumes conversation'); expect(first.manager.blocksUpdate(true, true)).toBe(false);
+      // Joined by the person mid-turn, it is at the lower level still.
+      first.manager.capTurn('alone-kept', 'ask', head, undefined, false, []); first.manager.chat(1, { action: 'send', sessionId: 'alone-kept', runId: session.runId, text: `${head}\nslow-fixture-reply`, images: [] }); first.manager.chat(1, { action: 'send', sessionId: 'alone-kept', runId: session.runId, text: 'mine too', images: [] }); expect(first.manager.heldCount).toBe(0); await until(() => !first.manager.midTurn('alone-kept')); await new Promise((resolve) => setTimeout(resolve, 200));
+      await send('mine'); expect(first.manager.heldCount).toBe(1);
+      first.manager.capTurn('alone-kept', 'ask', head, undefined, false, []); await send(`${head}\n\nhello again`); await first.manager.dispose(false); await until(() => holder.exited);
     } finally { holder.child?.kill(); }
   });
 

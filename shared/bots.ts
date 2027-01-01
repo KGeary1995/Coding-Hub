@@ -122,7 +122,7 @@ export interface BotView extends Bot { memoryKey: string; /** The folder its cha
   /** Which bots may hand it work and how it takes it (bots-extra.json; docs/bots.md, section 16), with the id its jobs' runs are recorded under. */
   handoff?: import('./bot-handoff').HandoffSettings & { routineId: string };
   /** Whether agents in its project's channels may message it (bots-extra.json; docs/bots.md, section 26): off unless set; and the id those runs are recorded under. */
-  channels?: true; channelRoutine?: string;
+  channels?: true; channelRoutine?: string; /** Whether it may change files for them, in its own copy of the project only. */ channelEdits?: true;
   /** The id its Team room requests run under (a routine that is never saved: docs/bots.md, section 23), so a run of one is named as that, not as a deleted routine. */
   roomRoutine?: string;
   /** The web address its routines' results also go to, and each routine's own (bots-extra.json; docs/bots.md, section 17); never a secret. */
@@ -162,7 +162,7 @@ export type BotRequest =
   | { action: 'bot-save'; bot: BotInput; /** "Use my Claude.ai connectors and plugins too" (bots-extra.json); left as it was when absent. */ outside?: boolean;
     /** A Claude Code bot's account profile, null for the default login (bots-extra.json); left as it was when absent. */ profile?: string | null;
     /** Which bots may hand it work (bots-extra.json), null for none; left as it was when absent. */ handoff?: import('./bot-handoff').HandoffSettings | null;
-    /** Whether agents in its project's channels may message it (bots-extra.json); left as it was when absent. */ channels?: boolean;
+    /** Whether agents in its project's channels may message it (bots-extra.json); left as it was when absent. */ channels?: boolean; /** Whether it may change files for them, in its own copy of the project; off with `channels`. */ channelEdits?: boolean;
     /** The web address its routines' results also go to, null for none; left as it was when absent. */ webhook?: import('./bot-webhook').WebhookInput | null;
     /** Post to Discord and its choices (bots-extra.json), null for off; left as it was when absent. */ discord?: import('./bot-discord').DiscordBotSettings | null }
   | { action: 'bot-delete'; id: string }

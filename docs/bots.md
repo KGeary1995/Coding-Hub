@@ -4121,8 +4121,41 @@ on Trace, whose project such assistants control, could not message Trace's bots 
 - **What cannot be seen is left out**, for this and Send as me alike (`electron/services/cli/shown-text.ts`, shared with the
   connector): hidden Unicode characters and terminal codes. A message that names a file with `@` is refused, as an agent
   would open that file without asking, and an `@` in the channel's title is left out.
-- **Always at Ask** (`capTurn`), whatever the bot's own level: what it may not do by itself waits for the person in its
-  chat and under Needs you. The run counts as outside text (sections 12.1, 14.6 and 16).
+- **Always at Ask, and nobody is asked** (`capTurn`, whatever the bot's own level; from 1.129.0). What Ask would put to the
+  person, Trace answers itself at once (`alone`, in `PtyManager`): the read-only commands the bot's own routines from a
+  template may run (`routineAllowance`, section 13) are allowed, and everything else is declined, a question to the person
+  too, with a line in the chat and no Needs you or alert. Trace reads the command itself (`allowedAlone`,
+  `shared/bot-channel.ts`), so it is strict: one plain command, each word plain or quoted whole, with nothing outside quotes
+  that a shell would act on and no curly quote (PowerShell takes those for quotes too), not left running in the background,
+  and for Codex only in the chat's folder or one in it, with no extra access asked (`beyond`).
+  The message tells the bot so beforehand, with its commands (`aloneNote`), and Claude Code is told of each one that Trace
+  declined it, not the person; Codex and added agents have no place for a reason. What the agent runs at Ask without
+  asking (reading and searching files, Git's reading commands, and what the person's own Claude Code or Codex rules allow)
+  it still does. So such a message gets an answer, a review or
+  a plan, not a change: for a change the person tells the bot, themselves or with **Send as me** (26.4), unless they let it
+  build for agents (next). Once the person
+  writes in that chat while the reply runs, the rest of it asks them as usual. Claude Code can begin a turn by itself
+  after it (a command it left running ended): so the chat stays at that level, asking nobody, until its next message
+  (`ended`). One sent while such a turn runs has the rest of it ask the person, and the level comes back when it ends. A
+  higher level the person chooses meanwhile counts from that next message too. Quitting Trace stops such a chat, even
+  with chats kept running in the background: it starts again at its own level. After a crash the background runner may
+  still have it at Ask, where it asks the person as usual, until it stops when idle. Until 1.129.0 it waited for the person in
+  its chat; the owner asked on 2026-12-31 for messages that never need their approval. The run counts as outside text
+  (sections 12.1, 14.6 and 16). A job the bot hands on is a hand-off as any other (section 16), and may still ask.
+- **Let it change files for them, in its own copy of the project** (`channelEdits` in `bots-extra.json`, from 1.129.0; off
+  unless set, and off again with the messages): such a message then runs at Allow edits instead of Ask, never higher
+  (`channelBuilds`), and the bot may also run `BUILD_RULES`: the project's checks (`SAFE_COMMANDS`), a new branch,
+  `git add` and `git commit`. Only for a Claude Code or Codex bot at Allow edits or more whose folder Git's files confirm
+  as a worktree of the project, looked at for each message, not in the main checkout. Trace allows none of these
+  commands with a path outside the folder, nor Git's options that open an editor, skip the project's hooks or add ignored
+  files (`GIT_OPTIONS`, `commitFiles`), nor a check that watches for changes, and an edit outside it, a push, a fetch, a merge and GitHub are asked for, and
+  so declined. Not for an added agent: Trace itself
+  answers its file changes at Allow edits, wherever they are. What this does not stop: what the
+  CLI never asks about, so what the person's own rules allow, and the checks a Claude Code chat at Allow edits runs unasked
+  (`SAFE_COMMANDS`, whatever their options); and what the checks do, as they run the code the bot wrote with the access any
+  program of the person's has (Codex runs them in its own sandbox unless it asks to leave it). So its work is looked at
+  before it is used. `list_bots` says which bots do it. The owner chose it for their builder bot on
+  2026-12-31; until then it edited only for what they wrote.
 - **Limits:** each counts as one of the bot's runs a day; at most 5 from channels wait for one bot; the same text from the
   same channel does not wait twice; and hand-offs' guard holds (section 16.4: 20 in 5 minutes from one channel, then 10
   minutes off; of a wait only its first refusal is logged, so an agent that keeps trying pushes nothing out of the log).

@@ -52,7 +52,7 @@ export async function runBotTool(host: BotToolsHost, caller: { runId: string; se
   };
   if (action === 'bot-list') {
     listSchema.parse(body);
-    return { bots: host.bots(folder).filter((item) => reaches(item.bot)).map(({ bot: item, name, takes }) => ({ name, ...(item.title ? { title: item.title } : {}), agent: item.engine.engine === 'custom' ? 'An added agent' : ENGINE_TITLE[item.engine.engine], ...(host.doing(item) ? { doing: host.doing(item) } : {}), ...(host.waiting(item) ? { waitingForThePerson: true } : {}), takesMessages: takes === true, ...(takes === true ? {} : { why: takes }) })) };
+    return { bots: host.bots(folder).filter((item) => reaches(item.bot)).map(({ bot: item, name, takes, builds }) => ({ name, ...(item.title ? { title: item.title } : {}), agent: item.engine.engine === 'custom' ? 'An added agent' : ENGINE_TITLE[item.engine.engine], ...(host.doing(item) ? { doing: host.doing(item) } : {}), ...(host.waiting(item) ? { waitingForThePerson: true } : {}), takesMessages: takes === true, ...(builds ? { changesFilesForYou: 'in its own copy of the project' } : {}), ...(takes === true ? {} : { why: takes }) })) };
   }
   if (action === 'bot-message') {
     const request = messageSchema.parse(body);
@@ -62,7 +62,7 @@ export async function runBotTool(host: BotToolsHost, caller: { runId: string; se
     if (text.length > MAX_CHANNEL_MESSAGE) throw new HubError('BOT_TOOLS_TEXT', `A message holds ${MAX_CHANNEL_MESSAGE.toLocaleString('en')} characters, a tab counting as four.`);
     if (AT_FILE.test(text)) throw new HubError('BOT_TOOLS_AT_SIGN', AT_FILE_REFUSED);
     const target = find(request.bot);
-    if (!request.as_person) { const { name, ahead } = host.message(folder, request.bot, { sessionId: caller.sessionId, channel: caller.channel, title: caller.name, ...(caller.apart ? { apart: true } : {}) }, text); return { sent: true, bot: name, message: `${ahead ? `${ahead} ahead of it. ` : ''}It works at Ask: anything it may not do by itself waits for the person in its chat. wait_for_bot gives its answer.` }; }
+    if (!request.as_person) { const { name, ahead } = host.message(folder, request.bot, { sessionId: caller.sessionId, channel: caller.channel, title: caller.name, ...(caller.apart ? { apart: true } : {}) }, text); return { sent: true, bot: name, message: `${ahead ? `${ahead} ahead of it. ` : ''}${target.builds ? 'It can read the project, and change files, run the checks and commit in its own copy; it never pushes' : 'It can read the project, but changes nothing'}: what would need an approval is declined, and nobody is asked. wait_for_bot gives its answer.` }; }
     const asked = host.askAsPerson({ sessionId: caller.sessionId, label: channelLabel(caller.channel, caller.name) }, target, folder, text);
     if (asked === 'open') throw new HubError('BOT_TOOLS_ASKED', 'The person has not answered your last one yet. Wait for that.');
     if (asked === 'declined') throw new HubError('BOT_TOOLS_DECLINED', 'The person said no to sending that. Do not ask again unless they tell you to.');

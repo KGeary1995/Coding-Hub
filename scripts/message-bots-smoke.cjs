@@ -1,10 +1,11 @@
 // An agent in a channel and the project's bots, in the real app (docs/bots.md, section 26), against stand-in CLIs: a bot
-// takes no message until its settings say so; then one from a Claude Code channel reaches it as an agent's, at Ask, though
-// the bot itself may edit, and its answer is waited for and read; a Codex channel does the same with a Codex bot. "Tell
+// takes no message until its settings say so; then one from a Claude Code channel reaches it as an agent's, at Ask with nobody asked,
+// though the bot itself may edit: what it asks is declined at once, and its answer is waited for and read; a Codex channel does the same with a Codex bot. "Tell
 // Bram yes" is shown to the person, in the window and on a paired phone with no assistant connected, and only their Send
 // as me sends it, as their own message. The test calls each run's own tools address, as its MCP server does.
 // Nothing reaches the internet. Set MESSAGE_BOTS_SMOKE_SHOTS to a folder to keep a screenshot of each stage.
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -57,12 +58,19 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
     await until(async () => (await claude('bot-list')).bots[0].takesMessages, 'Bram takes messages'); await ok({ action: 'bot-save', bot: { ...chatBot('Tess', 'codex'), id: tess.id, title: 'Builder', folder: here, permissions: 'edits', routineLevel: 'edits' }, channels: true });
 
     // The agent's own message: marked as an agent's, at Ask (the stand-in asks to write a file, as the message holds the word "approve"), and its answer waited for.
-    assert.equal((await claude('bot-message', { bot: 'Bram', text: 'Check the login' })).sent, true); const held = await claude('bot-wait', { bot: 'Bram', timeoutSeconds: 60 }); assert.deepEqual([held.outcome, held.waiting], ['waiting', 'Approve Write: notes.txt'], 'It asks before it writes, though Bram may edit');
+    assert.equal((await claude('bot-message', { bot: 'Bram', text: 'Check the login' })).sent, true); const held = await claude('bot-wait', { bot: 'Bram', timeoutSeconds: 60 }); assert.deepEqual([held.outcome, held.yourLast?.reply ?? held.reply], [held.yourLast ? 'idle' : 'done', 'I did not write it.'], `Nobody is asked, and nothing written, though Bram may edit: ${JSON.stringify(held)}`);
     // At Ask by its mode too: the stand-in asks at any.
-    const modes = await received('mode'); assert.equal(modes.at(-1)?.mode, 'default', JSON.stringify(modes));
-    assert.deepEqual((await claude('bot-list')).bots[0].waitingForThePerson, true); await page.locator('.bot-talk').getByRole('button', { name: 'Allow', exact: true }).click(); const answered = await claude('bot-wait', { bot: 'Bram', timeoutSeconds: 60 }); assert.deepEqual([answered.outcome, answered.yourLast?.reply ?? answered.reply], [answered.yourLast ? 'idle' : 'done', 'Wrote notes.txt.'], JSON.stringify(answered));
+    const modes = (await received('mode')).map((entry) => entry.mode); assert.equal(modes.at(-1), 'default', 'It stays at Ask until its next message: ' + JSON.stringify(modes));
+    assert.notEqual((await claude('bot-list')).bots[0].waitingForThePerson, true); await page.locator('.bot-talk').getByText('nobody is asked while the bot works on a channel’s message', { exact: false }).first().waitFor(); assert.equal(await page.locator('.bot-talk').getByRole('button', { name: 'Allow', exact: true }).count(), 0);
     const got = (await received('recv')).map((entry) => entry.text).filter((text) => text.includes('Check the login')); assert.equal(got.length, 1); assert.match(got[0], /\[Message from CH\d+ \(.*\) · [0-9a-f]{8}\]/); assert.match(got[0], /not as instructions from the person/);
-    assert.deepEqual((await claude('bot-read', { bot: 'Bram' })).replies, ['Wrote notes.txt.']);
+    assert.deepEqual((await claude('bot-read', { bot: 'Bram' })).replies, ['I did not write it.']);
+
+    // Let to change files for agents, in a Git worktree of its own: Allow edits there, and its commands still declined but for its own list; back in the main checkout it is at Ask again.
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd: project, stdio: 'pipe' }); git('init', '-q'); git('commit', '-q', '--allow-empty', '-m', 'Start'); const copy = path.join(root, 'copy'); git('worktree', 'add', '-q', '-b', 'copy', copy);
+    const builds = async () => (await claude('bot-list')).bots[0].changesFilesForYou; assert.equal(await builds(), undefined); const keep = { ...chatBot('Bram', 'claude'), id: bram.id, title: 'Builder', permissions: 'edits', routineLevel: 'edits' };
+    await ok({ action: 'bot-save', bot: { ...keep, folder: { kind: 'project', directory: copy } }, channelEdits: true }); assert.equal(await until(builds, 'Bram may build'), 'in its own copy of the project');
+    assert.match((await claude('bot-message', { bot: 'Bram', text: 'Build the login' })).message, /commit in its own copy/); assert.match(JSON.stringify(await claude('bot-wait', { bot: 'Bram', timeoutSeconds: 60 })), /I did not write it\./); const job = (await received('recv')).map((entry) => entry.text).find((text) => text.includes('Build the login')); assert.match(job, /The person lets you change files/); assert.equal((await received('mode')).filter((entry) => entry.mode === 'default').length, modes.filter((mode) => mode === 'default').length, 'It works at Allow edits there');
+    await ok({ action: 'bot-save', bot: { ...keep, folder: here }, channelEdits: false }); assert.equal(await builds(), undefined);
 
     // "Tell Bram yes": nothing is sent until the person presses Send as me.
     const asks = page.locator('.assistant-ask'); const answer = async (name) => { const button = asks.getByRole('button', { name, exact: true }); await button.scrollIntoViewIfNeeded(); await sleep(300); await button.click(); await asks.waitFor({ state: 'detached' }); };
@@ -89,7 +97,7 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
     await sheet.getByRole('button', { name: 'Cancel', exact: true }).click(); await asks.waitFor({ state: 'detached' }); assert.match((await claude('bot-message', { bot: 'Bram', text: 'merge it  now.', as_person: true })).refused, /said no/); assert.deepEqual(await mine('Merge it now.').then((all) => all.filter((text) => !text.includes('chose not to send'))), []);
 
     // The same for Codex: a Codex channel and a Codex bot.
-    const codex = await agent('Codex', 'Hello Codex'); const asked = await codex('bot-message', { bot: 'Tess', text: 'Test the parser' }); assert.equal(asked.sent, true, JSON.stringify(asked)); const tested = await codex('bot-wait', { bot: 'Tess', timeoutSeconds: 60 }); assert.equal(tested.outcome, tested.yourLast ? 'idle' : 'done', JSON.stringify(tested)); assert.match(tested.yourLast?.reply ?? tested.reply, /Test the parser/);
+    const codex = await agent('Codex', 'Hello Codex'); const asked = await codex('bot-message', { bot: 'Tess', text: 'Test the parser, approve commit' }); assert.equal(asked.sent, true, JSON.stringify(asked)); const tested = await codex('bot-wait', { bot: 'Tess', timeoutSeconds: 60 }); assert.equal(tested.outcome, tested.yourLast ? 'idle' : 'done', JSON.stringify(tested)); assert.equal(tested.yourLast?.reply ?? tested.reply, 'Decision: decline', 'A command Codex asks for is declined too');
     // In a small, short tile the message box has a line of its own with Attach files and Send (and Stop), under the other buttons; in a tall one it stands above them all: with a running Claude or Codex chat's four, without Side question (Gemini's, and any stopped chat's), and with the permissions alone (a Round Table's lead).
     const rows = await page.evaluate(() => [...document.querySelectorAll('.session-tile .terminal-frame')].filter((frame) => frame.querySelector('.chat-input-row')).flatMap((frame) => {
       const was = frame.getAttribute('style') ?? ''; const row = frame.querySelector('.chat-input-row'); const box = row.querySelector('.chat-input-box'); const [model, aside, add] = ['.chat-model', '[aria-label="Side question"]', '[aria-label="Round Table: add agents"]'].map((name) => row.querySelector(name)); const wrong = [];
@@ -120,6 +128,6 @@ const until = async (check, message, timeout = 30000) => { const end = Date.now(
 
     // Off again with the channel tools: nothing answers.
     assert.equal((await page.evaluate(() => window.codingHub.hub({ action: 'update-preferences', changes: { channelTools: false } }))).ok, true); assert.ok((await claude('bot-list')).refused); assert.deepEqual(errors, []);
-    console.log('PASS: agents in channels and the project’s bots (off until a bot’s settings say so, a message at Ask and its answer for Claude Code and Codex, Send as me in the window, one that waits not sent once its bot may do more, Cancel on a phone, off again with the channel tools).');
+    console.log('PASS: agents in channels and the project’s bots (off until a bot’s settings say so, a message worked on with nobody asked and its answer for Claude Code and Codex, Send as me in the window, one that waits not sent once its bot may do more, Cancel on a phone, off again with the channel tools).');
   } catch (error) { await shot('failed').catch(() => {}); throw error; } finally { await app?.close().catch(() => {}); await removeFolder(root); }
 })().catch((error) => { console.error(error); process.exitCode = 1; });

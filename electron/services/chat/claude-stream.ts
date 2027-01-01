@@ -51,8 +51,8 @@ export interface ChatStream {
   pendingFile?(requestId: string): FileRequest | undefined;
   start(): void; send(message: string, images: ChatImage[]): void;
   /** `answers`: an AskUserQuestion's answers (askedQuestions), including typed answers. */
-  /** `reason`: what the person wrote instead of answering (Claude chats): the request is declined and Claude is told it. */
-  answer(requestId: string, allow: boolean, allowEdits?: boolean, answers?: Record<string, string>, reason?: string): boolean; close(): void; push(data: string): void;
+  /** `reason`: what the person wrote instead of answering (Claude chats): the request is declined and Claude is told it. `by`: Trace declined it itself, for that reason. */
+  answer(requestId: string, allow: boolean, allowEdits?: boolean, answers?: Record<string, string>, reason?: string, by?: 'trace'): boolean; close(): void; push(data: string): void;
   /** Stops the reply under way. `by`: who stopped it (the person when not said), which its `done` carries as `stopped`. */
   interrupt(by?: StopBy): void;
   /** A Round Table's reviewer reads but does not edit: Claude's plan mode, Codex's read-only sandbox. */
@@ -278,13 +278,13 @@ export class ClaudeStream implements ChatStream {
     const content = [...images.map((image) => ({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.data } })), ...(message ? [{ type: 'text', text: message }] : [])];
     this.line({ type: 'user', uuid, message: { role: 'user', content } });
   }
-  answer(requestId: string, allow: boolean, allowEdits = false, answers?: Record<string, string>, reason?: string) {
+  answer(requestId: string, allow: boolean, allowEdits = false, answers?: Record<string, string>, reason?: string, by?: 'trace') {
     const request = this.pending.get(requestId); if (!request) return false;
     this.pending.delete(requestId);
     // Questions are answered in the input Claude gets back (askedQuestions); allowed without them, Claude is told nobody answered.
     const response = allow
       ? { behavior: 'allow', updatedInput: answers ? { ...request.input, answers } : request.input, ...(allowEdits && request.suggestions.some(acceptsEdits) ? { updatedPermissions: request.suggestions.filter(allowsEdits) } : {}) }
-      : { behavior: 'deny', message: reason ? `The person declined this in Trace and wrote instead: ${reason}` : 'The person declined this in Trace.' };
+      : { behavior: 'deny', message: reason && by ? `Trace declined this. ${reason}` : reason ? `The person declined this in Trace and wrote instead: ${reason}` : 'The person declined this in Trace.' };
     this.line({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
     // The answers go with it, so a window that did not answer (the phone, another computer) shows what was chosen.
     const chosen = allow ? answersOf(answers) : undefined; this.emit({ type: 'permission-done', requestId, ...(chosen ? { answers: chosen } : {}) });

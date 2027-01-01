@@ -30,7 +30,7 @@ import type { ChatStream, StreamState } from './claude-stream';
 /** What Trace did to a chat's stream, as a note says it. `timer`: a timer the stream set went off (its number, from 1). `table`: the chat sat at a Round Table, whose state a replay cannot rebuild. */
 export type ChatAction =
   | { do: 'start' } | { do: 'send'; text: string; images: ChatImage[] } | { do: 'compact' } | { do: 'interrupt'; by?: StopBy }
-  | { do: 'answer'; requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string>; reason?: string }
+  | { do: 'answer'; requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string>; reason?: string; by?: 'trace' }
   | { do: 'checkpoint'; state: ChatCheckpoint }
   | { do: 'permissions'; level: PermissionLevel } | { do: 'read-only'; value: boolean } | { do: 'strict'; value: boolean } | { do: 'asks'; value: boolean } | { do: 'title'; id: string; context: string } | ({ do: 'model' } & ModelChange) | { do: 'timer'; n: number } | { do: 'table' };
 
@@ -130,7 +130,7 @@ export class ChatTape {
     const wrapped: ChatStream = {
       start: () => { this.record({ do: 'start' }); stream.start(); },
       send: (text, images) => { this.record({ do: 'send', text, images }); stream.send(text, images); },
-      answer: (requestId, allow, allowEdits, answers, reason) => { this.record({ do: 'answer', requestId, allow, ...(allowEdits !== undefined ? { allowEdits } : {}), ...(answers ? { answers } : {}), ...(reason !== undefined ? { reason } : {}) }); return stream.answer(requestId, allow, allowEdits, answers, reason); },
+      answer: (requestId, allow, allowEdits, answers, reason, by) => { this.record({ do: 'answer', requestId, allow, ...(allowEdits !== undefined ? { allowEdits } : {}), ...(answers ? { answers } : {}), ...(reason !== undefined ? { reason } : {}), ...(by ? { by } : {}) }); return stream.answer(requestId, allow, allowEdits, answers, reason, by); },
       interrupt: (by) => { this.record({ do: 'interrupt', ...(by && by !== 'you' ? { by } : {}) }); stream.interrupt(by); },
       setPermissions: (level) => { this.record({ do: 'permissions', level }); stream.setPermissions(level); },
       setReadOnly: (value) => { this.record({ do: 'read-only', value }); stream.setReadOnly(value); },

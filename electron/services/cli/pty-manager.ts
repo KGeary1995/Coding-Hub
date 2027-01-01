@@ -42,6 +42,7 @@ import { repositoryState } from '../workbench/repository-state';
 import { ChatTape, SEED, seededIds, type ChatAction, type ReplayFailure } from '../chat/chat-tape';
 import { JOURNAL_BYTES, type JournalEntry } from '../runner/journal';
 import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
+import { allowedAlone, DECLINED_ALONE } from '../../../shared/bot-channel';
 
 /** The runs of a table's seats other than its lead, which have no tile of their own. */
 const hiddenRuns = (table: RoundTableState) => (table.seats ?? []).slice(1).map((seat) => seat.runId);
@@ -208,6 +209,8 @@ interface ManagedRun {
   chat?: ChatStream;
   /** A chat run was sent a message and has not ended that turn yet (its `done` has not come). */
   turnOpen?: boolean;
+  /** Claude is in a turn it began by itself (a command it left running ended): the chat said something with no turn open, until the next `done` or `settled`. */
+  selfTurn?: boolean;
   /** The level a terminal was started at: what its CLI runs at until it is started again. */
   launchLevel?: PermissionLevel;
   /** The level the person set, while a bot routine's turn runs this chat at less (capTurn): it goes back to it when the turn ends. */
@@ -265,9 +268,14 @@ const LEVEL_WORDS: Record<PermissionLevel, string> = { ask: 'Ask', edits: 'Allow
 export const TURN_CAP_MS = 5 * 60_000;
 /** A routine's cap on a chat (PtyManager.caps). `prior`: the cap a later routine's capTurn replaced, put back if that routine's message is not sent. */
 interface TurnCap { level: PermissionLevel; marker: string; until: number; sent: boolean; runId?: string; table?: string; prior?: TurnCap;
-  /** A turn from Discord: Ask is Claude's default mode, whatever the person's own (strictAsk); a chat that cannot is refused. */ strict?: boolean }
+  /** A turn from Discord: Ask is Claude's default mode, whatever the person's own (strictAsk); a chat that cannot is refused. */ strict?: boolean;
+  /** A channel's message to a bot (docs/bots.md, section 26): nobody is asked. What it holds is allowed (allowedAlone), the rest declined, until the person writes in the chat themselves. */ alone?: readonly string[];
+  /** The person wrote into such a turn: it asks them again, at its level still. */ joined?: true;
+  /** Such a turn is over, but its cap holds until the next message: Claude can start a turn by itself (a command it left running ended), still on the agent's request. */ ended?: true }
 /** How many ended caps a chat remembers (PtyManager.lateCaps); the oldest goes first. */
 const LATE_CAPS = 20;
+/** What a chat says only while it works: with no turn open, in one it began by itself. */
+const SELF_TURN: ReadonlySet<ChatEvent['type']> = new Set<ChatEvent['type']>(['delta', 'assistant', 'tool-result', 'permission']);
 /**
  * Whether a Round Table is at rest, so a routine's hold on it ends (settleTable): closed, or done with the task: idle with
  * no message waiting and no task from Tasks still to start, and a hierarchy idle or done. A hierarchy stopped, needing the
@@ -295,7 +303,7 @@ export class PtyManager {
    */
   private caps = new Map<string, TurnCap>();
   /** Per chat, by marker: the caps that ended before their message was seen to go (rememberCap). */
-  private lateCaps = new Map<string, Map<string, Pick<TurnCap, 'level' | 'strict'>>>();
+  private lateCaps = new Map<string, Map<string, Pick<TurnCap, 'level' | 'strict' | 'alone'>>>();
   /**
    * Chats' output held while thumbnails are drawn (said, a resumed history), which yields between images: what the agents
    * say meanwhile goes out after the message or history it answers, in the order it came.
@@ -546,11 +554,12 @@ export class PtyManager {
   get hasSessions(): boolean { return this.active().length > 0 || this.pending.size > 0; }
   /**
    * Whether quitting leaves a run going in the background runner: a held run, except a chat at a Round Table, which stops
-   * as a chat Trace runs itself does (its table's state between seats is not kept, so it opens again from its saved table).
+   * as a chat Trace runs itself does (its table's state between seats is not kept, so it opens again from its saved table),
+   * and one held at a channel's message's level, as no cap outlives a restart: it starts again at its own.
    */
   /** Whether a chat takes another model or effort while it runs, for the phone's and a linked computer's settings. */
   takesModel(sessionId: string): boolean { const run = this.runs.get(sessionId); return Boolean(run?.chat?.setModel && !run.finished && run.session.engine !== 'custom' && !this.leadsTableOrSeat(run.session.runId)); }
-  private keeps(run: ManagedRun) { return run.held === true && !(run.chat && this.leadsTableOrSeat(run.session.runId)); }
+  private keeps(run: ManagedRun) { const cap = run.chat && this.caps.get(run.session.sessionId); return run.held === true && !(run.chat && (this.leadsTableOrSeat(run.session.runId) || (cap?.sent && (cap.alone || cap.joined)))); }
   /** Channels in the background runner, which keep running when Trace quits (unless stopped); a start still on its way may become one. */
   /**
    * Chat channels cut off in the middle of a reply if Trace quit now (T3 Code's restart continuation, 2026-12-03): the
@@ -885,6 +894,7 @@ export class PtyManager {
         return;
       }
       if (run.finished && event.type !== 'permission-done') return;
+      if (event.type === 'done' || event.type === 'settled') run.selfTurn = false; else if (!run.turnOpen && SELF_TURN.has(event.type)) run.selfTurn = true;
       if (event.type === 'done' && event.isError && event.error) event = { ...event, error: this.namedAccount(run, event.error) };
       // A suggested reply is shown in a chat of its own (not at a Round Table, not a side chat), with the setting on, and only until a new turn starts.
       if (event.type === 'suggestion' && (run.side || run.turnOpen || this.leadsTableOrSeat(runId) || !this.suggestionsOn(run))) return;
@@ -903,6 +913,13 @@ export class PtyManager {
       // request is: its read-only sandbox runs what Codex counts as safe without asking, and asks about the rest (a command
       // it does not know, file changes, an MCP tool), which, allowed, might run outside that sandbox.
       if (event.type === 'permission' && run.side && (isEdit(event) || run.session.engine !== 'claude')) { run.chat?.answer(event.requestId, false); emit({ type: 'notice', text: sideDeclined(run.session.engine, run.agentName, event.toolName, isEdit(event)) }); return; }
+      // A channel's message to a bot: nobody is asked (docs/bots.md, section 26). Its own read-only commands go through, anything else is declined, with a line in the thread.
+      // One whose message has not gone yet says nothing of the turn under way: the one before it does.
+      let now = event.type === 'permission' ? this.caps.get(sessionId) : undefined; while (now && !now.sent && !now.table) now = now.prior;
+      if (event.type === 'permission' && now?.alone && now.sent && !now.table) {
+        const allow = !event.beyond && allowedAlone(now.alone, event.tool ?? event.toolName, event.input, run.session.cwd); run.chat?.answer(event.requestId, allow, false, undefined, allow ? undefined : DECLINED_ALONE, 'trace');
+        if (!allow) emit({ type: 'notice', text: `Declined ${askMessage(event).replace(/^(Approve|Question:) /, '')}: nobody is asked while the bot works on a channel’s message. Write here to be asked.` }); return;
+      }
       if (event.type === 'permission') { const handled = this.tables.observe({ sessionId, runId, event }) ?? this.chains.observe({ sessionId, runId, event }); if (handled !== null) { if (handled) emit({ type: 'notice', text: handled }); return; } }
       // Cut where it is made, as for a terminal's prompt: a whole shell command can be kilobytes.
       // Claude's question (AskUserQuestion) is said as one, not as a tool to approve.
@@ -944,11 +961,12 @@ export class PtyManager {
    * A bot routine's message is about to be sent to this chat (docs/bots.md, section 7): until the turn of the message
    * holding `marker` ends, whatever is sent there runs at no more than `level`. Lapses unsent after `ms`.
    */
-  capTurn(sessionId: string, level: PermissionLevel, marker: string, ms = TURN_CAP_MS, strict = false) {
+  capTurn(sessionId: string, level: PermissionLevel, marker: string, ms = TURN_CAP_MS, strict = false, alone?: readonly string[]) {
     // A cap still holding (an earlier routine's turn, or its table's hold) is kept under this one: the lower level of the
     // two, the table's hold and its run, and put back if this routine's message is not sent (uncapTurn).
-    const prior = this.caps.get(sessionId);
-    this.caps.set(sessionId, { level: prior && LEVEL_RANK[prior.level] < LEVEL_RANK[level] ? prior.level : level, marker, until: Date.now() + ms, sent: false, ...(prior?.table ? { table: prior.table, runId: prior.runId } : {}), ...(prior ? { prior } : {}), ...(strict || prior?.strict ? { strict: true } : {}) });
+    // One that only lasts on after its turn (ended) lowers nothing, and is put back the same way.
+    const prior = this.caps.get(sessionId); const under = prior?.ended ? undefined : prior;
+    this.caps.set(sessionId, { level: under && LEVEL_RANK[under.level] < LEVEL_RANK[level] ? under.level : level, marker, until: Date.now() + ms, sent: false, ...(prior?.table ? { table: prior.table, runId: prior.runId } : {}), ...(prior ? { prior } : {}), ...(strict || under?.strict ? { strict: true } : {}), ...(alone ? { alone } : {}) });
   }
   /**
    * The routine's message was not sent (the chat was held, or could not open): the cap before it comes back, or with none,
@@ -968,8 +986,8 @@ export class PtyManager {
   private rememberCap(sessionId: string, cap: TurnCap | undefined) {
     for (let item = cap; item; item = item.prior) {
       if (item.sent || item.table) continue;
-      const late = this.lateCaps.get(sessionId) ?? new Map<string, Pick<TurnCap, 'level' | 'strict'>>(); this.lateCaps.set(sessionId, late);
-      late.delete(item.marker); late.set(item.marker, { level: item.level, ...(item.strict ? { strict: true } : {}) });
+      const late = this.lateCaps.get(sessionId) ?? new Map<string, Pick<TurnCap, 'level' | 'strict' | 'alone'>>(); this.lateCaps.set(sessionId, late);
+      late.delete(item.marker); late.set(item.marker, { level: item.level, ...(item.strict ? { strict: true } : {}), ...(item.alone ? { alone: item.alone } : {}) });
       if (late.size > LATE_CAPS) late.delete(late.keys().next().value!);
     }
   }
@@ -977,15 +995,20 @@ export class PtyManager {
   private capSend(run: ManagedRun, text: string) {
     const id = run.session.sessionId; const cap = this.caps.get(id);
     if (cap && !cap.sent && !cap.table && Date.now() > cap.until) { this.rememberCap(id, { ...cap, prior: undefined }); if (cap.prior) this.caps.set(id, cap.prior); else this.caps.delete(id); }
-    if (!this.caps.has(id) || !text.includes(this.caps.get(id)!.marker)) { const late = [...this.lateCaps.get(id) ?? []].find(([marker]) => text.includes(marker)); if (late) this.capTurn(id, late[1].level, late[0], undefined, late[1].strict); }
+    if (!this.caps.has(id) || !text.includes(this.caps.get(id)!.marker)) { const late = [...this.lateCaps.get(id) ?? []].find(([marker]) => text.includes(marker)); if (late) this.capTurn(id, late[1].level, late[0], undefined, late[1].strict, late[1].alone); }
+    // The first message after a turn nobody was asked in: that turn's hold ends, and the chat is at the person's level again before a cap of this message's own. In a turn Claude began itself, it ends with that turn.
+    const working = run.turnOpen || run.selfTurn; let above: TurnCap | undefined; let over = this.caps.get(id); while (over && !over.ended) { above = over; over = over.prior; }
+    if (over && !above && (working || text.includes(over.marker))) over.ended = undefined; else if (over) { if (above) above.prior = undefined; else this.caps.delete(id); if (!working) { this.restoreLevel(run); this.unstrict(run); } }
     const live = this.caps.get(id); if (!live || !run.chat) { if (!run.turnOpen) { if (run.restoreLevel !== undefined) this.restoreLevel(run); this.unstrict(run); } else if (this.asksAlways(run)) this.holdAsk(run, true); return; }
     // A turn from Discord asks as Claude's default mode, whatever the person's own; a chat that cannot is not sent to.
     if (live.strict) { if (!run.chat.strictAsk) throw new HubError('STRICT_ASK', 'This chat cannot be made to ask before every edit and command, so the message from Discord was not sent.'); run.chat.strictAsk(true); run.strict = true; }
     // A turn held at Ask really asks, in every chat that can (a table's Gemini seat only reads at Ask). Before the level is lowered, so the person's own mode is never sent.
     this.holdAsk(run, live.level === 'ask' || this.asksAlways(run));
-    if (text.includes(live.marker)) { live.sent = true; live.runId = run.session.runId; }
+    // The person's own words joined the channel's turn: they are there, so it asks them again.
+    if (text.includes(live.marker)) { live.sent = true; live.runId = run.session.runId; } else if (live.sent && live.alone) { live.alone = undefined; live.joined = true; }
     const current = run.chat.permissions(); if (LEVEL_RANK[current] <= LEVEL_RANK[live.level]) return;
     run.restoreLevel ??= current; run.chat.setPermissions(live.level);
+    if (live.alone) { this.tell(run, `This turn is an agent's message: it runs at ${LEVEL_WORDS[live.level]} and asks nobody. The chat is back at ${LEVEL_WORDS[run.restoreLevel]} with your next message.`); return; }
     this.tell(run, `This turn is a bot routine's: it runs at ${LEVEL_WORDS[live.level]}, the level the bot's routines may use. The chat goes back to ${LEVEL_WORDS[run.restoreLevel]} when it ends.`);
   }
   /**
@@ -1020,7 +1043,7 @@ export class PtyManager {
   }
   /** A chat's turn ended: the routine's own turn ends its cap (not a table's: settleTable), and with no cap left the chat goes back to the person's level. */
   private turnCapEnded(run: ManagedRun) {
-    const id = run.session.sessionId; const cap = this.caps.get(id); if (cap?.sent && !cap.table) { this.rememberCap(id, cap.prior); this.caps.delete(id); }
+    const id = run.session.sessionId; const cap = this.caps.get(id); if (cap?.sent && !cap.table) { this.rememberCap(id, cap.prior); if (cap.alone) { cap.ended = true; cap.prior = undefined; return; } this.caps.delete(id); }
     if (!this.caps.has(id)) { if (run.restoreLevel !== undefined) this.restoreLevel(run); this.unstrict(run); }
   }
   /** A cap is over: Ask is the person's own mode again, except in a bot's own chat or task, where it always asks. */
@@ -1037,7 +1060,7 @@ export class PtyManager {
     if (action.do === 'start') chat.start();
     else if (action.do === 'send') { run.turnOpen = true; run.stopped = false; chat.send(action.text, action.images); }
     else if (action.do === 'compact') { run.turnOpen = true; if (chat.compact?.() === false) run.turnOpen = false; }
-    else if (action.do === 'answer') chat.answer(action.requestId, action.allow, action.allowEdits, action.answers, action.reason);
+    else if (action.do === 'answer') chat.answer(action.requestId, action.allow, action.allowEdits, action.answers, action.reason, action.by);
     else if (action.do === 'interrupt') { run.stopped = true; chat.interrupt(action.by); }
     else if (action.do === 'permissions') chat.setPermissions(action.level);
     else if (action.do === 'read-only') chat.setReadOnly(action.value);
@@ -1298,7 +1321,8 @@ export class PtyManager {
       const level = levelFor(run.session.engine, request.level);
       // During a routine's turn the person's choice is what the chat goes back to; only a lower one applies at once.
       if (run.restoreLevel !== undefined) { run.restoreLevel = level; if (LEVEL_RANK[level] < LEVEL_RANK[run.chat.permissions()]) run.chat.setPermissions(level); }
-      else run.chat.setPermissions(level);
+      // So too while a channel's message holds a chat that was no higher: a higher level waits for the person's next message.
+      else { const cap = this.caps.get(request.sessionId); if (cap?.sent && cap.alone && LEVEL_RANK[level] > LEVEL_RANK[cap.level]) run.restoreLevel = level; else run.chat.setPermissions(level); }
     }
     else if (request.action === 'model') {
       // As permissions: a phone or linked computer changes it through the channel's settings, for which it needs that permission.

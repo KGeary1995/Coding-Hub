@@ -1,6 +1,10 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { ChatEvent } from '../../../shared/chat';
 import { CodexStream } from './codex-stream';
+import { canSymlink } from '../hub/symlink.fixture';
 
 /** Codex's app server as seen in a probe of codex-cli 0.164: JSON-RPC lines, responses by id, server requests for approvals. */
 function codex(options: import('./codex-stream').CodexThreadOptions = { cwd: '/p', model: '', reasoningEffort: null }) {
@@ -274,6 +278,15 @@ describe('Codex chat protocol', () => {
       { type: 'tool-result', toolUseId: 'f1', text: 'add /p/notes.txt\n+ok', isError: false, image: false },
       { type: 'done', isError: false, error: null },
     ]);
+  });
+  it('says when a command asks for more than to run in the chat’s folder, so nothing allows it unseen', () => {
+    const beyond = (extra: object, cwd = '/p') => { const { stream, events } = codex({ cwd, model: '', reasoningEffort: null }); stream.push(JSON.stringify({ id: 0, method: 'item/commandExecution/requestApproval', params: { threadId: 't', turnId: 'u', itemId: 'c', command: 'git commit -m x', ...extra } }) + '\n'); const event = events[0]; if (event.type !== 'permission') throw new Error('Expected a permission card'); return event.beyond; };
+    for (const extra of [{}, { cwd: '/p' }, { cwd: '/p', kind: 'command', environmentId: 'local', reason: null, commandActions: [], proposedExecpolicyAmendment: ['git'] }]) expect(beyond(extra)).toBeUndefined();
+    expect(beyond({ cwd: '/p/' }), 'the same folder').toBeUndefined();
+    // One in it counts by where it really is: a link may lead out.
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'codex-folder-'))); try { mkdirSync(join(root, 'copy/src'), { recursive: true }); mkdirSync(join(root, 'main')); const copy = join(root, 'copy'); expect(beyond({ cwd: join(copy, 'src') }, copy)).toBeUndefined(); expect(beyond({ cwd: join(root, 'main') }, copy)).toBe(true); expect(beyond({ cwd: join(copy, 'gone') }, copy)).toBe(true); if (canSymlink) { symlinkSync(join(root, 'main'), join(copy, 'link')); expect(beyond({ cwd: join(copy, 'link') }, copy)).toBe(true); } } finally { rmSync(root, { recursive: true, force: true }); }
+    expect(beyond({ cwd: 'c:/work/app' }, 'C:\\Work\\App')).toBeUndefined(); expect(beyond({ cwd: 'C:\\Work\\App2' }, 'C:\\Work\\App')).toBe(true);
+    for (const extra of [{ cwd: '/main' }, { cwd: '/p2' }, { cwd: '/P' }, { cwd: '/p/../main' }, { cwd: 7 }, { cwd: '/p/..' }, { networkApprovalContext: { host: 'example.com' } }, { environmentId: 'remote' }, { additionalPermissions: { network: true } }]) expect(beyond(extra), JSON.stringify(extra)).toBe(true);
   });
   it('marks only plain scoped Git reads for a shared panel decision', () => {
     const read = (command: unknown, extra = {}, strict = true) => {

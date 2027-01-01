@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CHANNEL_ROUTINE, channelHeadOf, channelLabel, MAX_CHANNEL_MESSAGE } from '../../../shared/bot-channel';
-import { botPrompt, type BotData, type BotEngine, type BotInput } from '../../../shared/bots';
+import { botPrompt, type BotData, type BotEngine, type BotInput, type RoutineInput } from '../../../shared/bots';
+import { botTemplate } from '../../../shared/bot-templates';
 import type { EngineInfo } from '../../../shared/ipc';
 import { channelRoutineId, channelSenderId } from './handoff';
 import { BotService, type BotChatRequest, type BotHost } from './service';
@@ -14,7 +15,7 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 /** Messages from channels (docs/bots.md, section 26): the bot service's side, with a made-up host. */
 async function setup(change: Partial<BotInput> = {}, channels: boolean | null = true) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bot-channel-'))); roots.push(root); const project = path.join(root, 'project'); const other = path.join(root, 'other'); fs.mkdirSync(project); fs.mkdirSync(other);
-  const clock = { now: new Date('2026-12-07T13:00:00Z') }; const delivered: BotChatRequest[] = []; const turns: { level: string; marker: string }[] = []; const tables = new Set<string>();
+  const clock = { now: new Date('2026-12-07T13:00:00Z') }; const delivered: BotChatRequest[] = []; const turns: { level: string; marker: string; alone?: readonly string[] }[] = []; const tables = new Set<string>();
   const host: BotHost = {
     ready: () => true, held: () => null, atTable: (id) => tables.has(id),
     deliver: async (request, turn) => { delivered.push(request); turns.push(turn); return 'sent'; },
@@ -52,6 +53,16 @@ describe('messages from channels', () => {
     expect(env.service.runReplies(env.bram.id, 5)).toEqual([expect.stringContaining('one line changed')]);
     // An agent's words shaped it: its lessons wait for the person.
     expect(env.service.data().bots[0].learning?.pending).toBe(1);
+  });
+  it('asks nobody: the bot may run its own routines’ read-only commands and is told so; a routine’s run is not handed that', async () => {
+    const env = await setup(); env.send('Check it'); await flush(); expect(env.turns[0].level).toBe('ask'); expect(env.turns[0].alone).toEqual([]); expect(env.delivered[0].message).toContain('Nobody is asked to approve anything'); expect(env.delivered[0].message).not.toContain('You may also run');
+    const template = botTemplate('pr-reviewer').routine!; const routine = (instruction: string): RoutineInput => ({ name: 'Review', instruction, trigger: { kind: 'github', repos: ['octo/app'], events: ['pr-opened'] }, target: 'chat', paused: false });
+    for (const engine of ['claude', 'codex'] as const) for (const [instruction, rules] of [[template.instruction, template.allow], ['Do as you like.', []]] as const) {
+      // Rules come from a template's routine as shipped; one the person rewrote brings none, as on its own run.
+      const own = await setup({ engine: { engine, model: '' } as BotEngine }); await own.service.execute({ action: 'bot-routine-save', botId: own.bram.id, routine: routine(instruction) });
+      own.send('Check it'); await flush(); expect(own.turns[0].alone, engine).toEqual(rules); expect(own.delivered[0].message.includes('`gh pr view`'), engine).toBe(rules.length > 0);
+      own.service.chatEvent(own.bram.chatSessionId, 'done'); await flush(); const saved = own.service.data().bots[0].routines[0]; await own.service.execute({ action: 'bot-run-now', botId: own.bram.id, routineId: saved.id }); await flush(); expect(own.turns.at(-1)).not.toHaveProperty('alone');
+    }
   });
   it('starts in a computer’s brief wake, as an agent at work asked; the bot’s own hand-off to another waits until it stays awake', async () => {
     const env = await setup(); const tess = await env.make('Tess', {}, false); await env.service.execute({ action: 'bot-save', bot: input(tess), handoff: { acceptsFrom: [env.bram.id], instruction: '', target: 'chat', paused: false, acceptsOutside: true } }); let awake = false; env.host.settled = () => awake;
@@ -136,6 +147,26 @@ describe('messages from channels', () => {
     const env = await setup(); const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd: env.project, stdio: 'pipe' });
     git('init', '-q'); git('commit', '-q', '--allow-empty', '-m', 'Start'); const copy = path.join(env.root, 'copy'); git('worktree', 'add', '-q', '-b', 'copy', copy); env.service.teams.origins.forget();
     expect(env.service.channelBots(copy).map((item) => item.name)).toEqual(['Bram']); expect(env.send('Check it', 'Bram', env.from, copy)).toEqual({ name: 'Bram', ahead: 0 });
+  });
+  it('changes files for an agent only where the person let it, at Allow edits or more, in a Git worktree of its own (Claude Code and Codex)', async () => {
+    for (const engine of ['claude', 'codex'] as const) {
+      const env = await setup({ engine: { engine, model: '' } as BotEngine, budgets: { minutesPerRun: 15, runsPerDay: 50 } }); const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd: env.project, stdio: 'pipe' });
+      git('init', '-q'); git('commit', '-q', '--allow-empty', '-m', 'Start'); const copy = path.join(env.root, 'copy'); git('worktree', 'add', '-q', '-b', 'copy', copy); env.service.teams.origins.forget();
+      const save = async (more: Record<string, unknown>, change: Partial<BotInput> = {}) => { await env.service.execute({ action: 'bot-save', bot: { ...input(env.service.data().bots[0]), ...change }, ...more }); return env.service.data().bots[0]; };
+      const ask = async () => { const n = env.delivered.length; env.send(`Fix it ${n}`); await vi.waitFor(() => expect(env.delivered).toHaveLength(n + 1)); const turn = env.turns.at(-1)!; env.service.chatEvent(env.bram.chatSessionId, 'done'); await flush(); return { level: turn.level, commits: turn.alone!.includes('Bash(git commit:*)'), told: env.delivered.at(-1)!.message.includes('The person lets you change files'), builds: env.service.channelBots(env.project)[0].builds === true }; };
+      const no = { level: 'ask', commits: false, told: false, builds: false }; const yes = { level: 'edits', commits: true, told: true, builds: true };
+      const own = { kind: 'project' as const, directory: copy };
+      // On, but in the main checkout: never there.
+      expect((await save({ channelEdits: true })).channelEdits).toBe(true); expect(await ask(), engine).toEqual(no);
+      await save({}, { folder: own }); expect(await ask(), engine).toEqual(yes);
+      // Never above Allow edits, and not for a bot at Ask.
+      await save({}, { permissions: 'full' }); expect(await ask(), engine).toEqual(yes); await save({}, { permissions: 'ask', routineLevel: 'ask' }); expect(await ask(), engine).toEqual(no); await save({}, { permissions: 'edits' });
+      // A bot that runs an added agent, even in a copy, does not.
+      await save({}, { engine: { engine: 'custom', agentId: '11111111-1111-4111-8111-111111111111' } as unknown as BotEngine }).then(() => expect(env.service.channelBots(env.project)[0].builds).toBeUndefined(), () => {}); await save({}, { engine: { engine, model: '' } as BotEngine });
+      expect((await save({ channelEdits: false })).channelEdits).toBeUndefined(); expect(await ask(), engine).toEqual(no);
+      // Turned off with the messages themselves, and not back with them.
+      await save({ channelEdits: true }); await save({ channels: false }); expect((await save({ channels: true })).channelEdits).toBeUndefined(); expect(await ask(), engine).toEqual(no);
+    }
   });
   it('names a channel so that its title cannot pass for anything else, and tells the bot what such a message is', () => {
     expect(channelLabel(2, 'a]\n[Team room <b> x')).toBe('CH2 (a Team room b x)'); expect(channelLabel(3, ' \n ')).toBe('CH3');

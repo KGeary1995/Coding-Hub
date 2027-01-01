@@ -47,7 +47,7 @@ import { maskedUrl, type WebhookDestination, type WebhookInput, type WebhookPayl
 import { BotNotifier, fullBody, OUTSIDE_LABEL } from './notify';
 import { redactSecrets } from './threats';
 import { HANDOFF_ROUTINE, handoffHead, handoffInstruction, handoffMessage, leadHandoffInstruction, leadReviewInstruction, MAX_CHAIN_STEPS, MAX_JOB_CHARS, MAX_LEAD_HANDOFFS, MAX_ROOM_JOBS, MAX_ROOM_STEPS, parseHandoff, parseLeadHandoffs, type HandoffSettings } from '../../../shared/bot-handoff';
-import { CHANNEL_ROUTINE, channelHead, channelLabel, channelMessage, channelTrigger, MAX_CHANNEL_MESSAGE, MAX_CHANNEL_WAITING } from '../../../shared/bot-channel';
+import { CHANNEL_ROUTINE, channelHead, channelLabel, channelMessage, channelTrigger, BUILD_RULES, MAX_CHANNEL_MESSAGE, MAX_CHANNEL_WAITING } from '../../../shared/bot-channel';
 import { chainOf, channelRoutineId, channelSenderId, handoffRoutineId, HandoffLog, jobHash, roomRoutineId, type HandoffEntry, type HandoffRefusal } from './handoff';
 import { panelEvidence, panelRevision } from './panel-revision';
 import { citationOf, isPanel, panelKey, panelState, panelInstructions, synthesis, PANEL_LIMIT, type Panel } from './panel';
@@ -76,7 +76,7 @@ export interface BotHost {
    * `turn`: that message's turn runs at no more than `level` (the routine level), whatever the chat's own; `marker` is the
    * message's first line (docs/bots.md, section 7).
    */
-  deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string; /** A turn from Discord: Ask is Claude's default mode (pty-manager strictAsk). */ strict?: boolean; /** A turn from Discord, which is no run of a routine's (a quit's recovery of it is BotChats'). */ discord?: true }): Promise<'sent' | 'held' | 'full'>;
+  deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string; /** A turn from Discord: Ask is Claude's default mode (pty-manager strictAsk). */ strict?: boolean; /** A channel's message: nobody is asked, and these are what it may do all the same (PtyManager.capTurn). */ alone?: readonly string[]; /** A turn from Discord, which is no run of a routine's (a quit's recovery of it is BotChats'). */ discord?: true }): Promise<'sent' | 'held' | 'full'>;
   /** Whether a CLI's conversation is in an account's folder (null: the default login's), so a chat on it can resume it. */
   hasConversation?(engine: 'claude' | 'codex', conversation: string, profile: string | null): boolean;
   /** Stops a bot's chat when it runs (its switch or account changed: it starts again on the new ones). */
@@ -186,7 +186,7 @@ export const botRequestSchema = z.discriminatedUnion('action', [
   // `handoff`: which bots may hand it work (docs/bots.md, section 16), kept there too (null: none); left as it was when absent.
   // `webhook`: the web address its routines' results also go to (docs/bots.md, section 17; null: none); left as it was when absent.
   // `discord`: Post to Discord and its choices (docs/bots.md, section 18), kept there too (null: off); left as it was when absent.
-  z.object({ action: z.literal('bot-save'), bot: botInputSchema, outside: z.boolean().optional(), profile: z.uuid().nullable().optional(), handoff: handoffSchema.nullable().optional(), channels: z.boolean().optional(), webhook: webhookInputSchema.nullable().optional(), discord: discordSchema.nullable().optional() }).strict(),
+  z.object({ action: z.literal('bot-save'), bot: botInputSchema, outside: z.boolean().optional(), profile: z.uuid().nullable().optional(), handoff: handoffSchema.nullable().optional(), channels: z.boolean().optional(), channelEdits: z.boolean().optional(), webhook: webhookInputSchema.nullable().optional(), discord: discordSchema.nullable().optional() }).strict(),
   z.object({ action: z.literal('bot-delete'), id: z.uuid() }).strict(),
   z.object({ action: z.literal('bot-pause'), id: z.uuid(), paused: z.boolean() }).strict(),
   // Stop on the Bots page (docs/bots.md, section 22): what the bot is doing now, and what waits for it, is stopped; nothing is paused.
@@ -256,7 +256,7 @@ interface HandoffContext { chain: string; step: number; from: string; fromName: 
 /** Who a message from a channel is from (docs/bots.md, section 26): the channel's session, its number and title then, and the chain its run starts. */
 interface ChannelContext { from: string; label: string; chain: string; /** An assistant outside Trace may control that channel. */ apart?: true }
 /** A bot as an agent in a channel of its project sees it. `takes`: whether it may be messaged from there now, or why not. */
-export interface ChannelBot { bot: Bot; name: string; takes: true | string }
+export interface ChannelBot { bot: Bot; name: string; takes: true | string; /** It may change files for them, in its own copy of the project. */ builds?: true }
 /** What became of a channel's last message to a bot: still going, or how its run ended. */
 export interface ChannelRun { going: boolean; result: BotRun['result']; note: string; reply: string | null }
 /**
@@ -565,7 +565,7 @@ export class BotService {
       ...(paused && this.runnerGoing(bot.id) ? this.runnerCannotStop ? { finishing: true as const } : { stopping: true as const } : {}),
       notify: Object.fromEntries(bot.routines.map((routine) => [routine.id, extra.routines[routine.id]?.notify ?? DEFAULT_NOTIFY])), outside: extra.bots[bot.id]?.outside === true, ...(bot.routines.some((routine) => this.runnerProblems.has(routine.id)) ? { runnerProblem: Object.fromEntries(bot.routines.filter((routine) => this.runnerProblems.has(routine.id)).map((routine) => [routine.id, this.runnerProblems.get(routine.id)!])) } : {}), ...(extra.bots[bot.id]?.profile ? { profile: extra.bots[bot.id]!.profile } : {}),
       ...(extra.bots[bot.id]?.handoff ? { handoff: { ...extra.bots[bot.id]!.handoff!, routineId: handoffRoutineId(bot.id) } } : {}),
-      ...(extra.bots[bot.id]?.channels ? { channels: true as const } : {}), channelRoutine: channelRoutineId(bot.id),
+      ...(extra.bots[bot.id]?.channels ? { channels: true as const } : {}), ...(extra.bots[bot.id]?.channels && extra.bots[bot.id]?.channelEdits ? { channelEdits: true as const } : {}), channelRoutine: channelRoutineId(bot.id),
       // The id its Team room requests run under, so the window names those runs as what they are (section 23).
       roomRoutine: roomRoutineId(bot.id),
       // Web addresses as the window sets them: never a secret, nor whether one is kept.
@@ -765,7 +765,7 @@ export class BotService {
   /** The bots of the project a channel works in (a Git worktree of it included), by the names they answer to there. */
   channelBots(folder: string): ChannelBot[] {
     const team = this.teamBots(this.teams.home(folder)); const names = this.namesOf(team);
-    return team.map((bot) => ({ bot, name: names.get(bot.id) ?? bot.name, takes: this.channelTakes(bot) }));
+    return team.map((bot) => ({ bot, name: names.get(bot.id) ?? bot.name, takes: this.channelTakes(bot), ...(this.channelBuilds(bot) ? { builds: true as const } : {}) }));
   }
   /** The project's bot of that name, one that takes messages (or, `reading`, may be read); refused in words the agent can act on. */
   channelBot(folder: string, name: string, reading = false): ChannelBot {
@@ -804,6 +804,14 @@ export class BotService {
     try { this.handoffs.queued(ref, item.id); } catch { /* Only for a catch-up, which these have none of. */ }
     void this.pump().catch(() => {}); return { name: called, ahead };
   }
+  /** What a bot may run without asking on a channel's message, where nobody is asked: the read-only commands of its own routines, and where it may build, the project's checks and its own commits. */
+  private channelRules(bot: Bot, builds: boolean): readonly string[] { return [...new Set([...bot.routines.flatMap((routine) => routineAllowance(routine)), ...(builds ? BUILD_RULES : [])])]; }
+  /**
+   * Whether a bot may change files for an agent that messages it: the person let it, it may edit at all, and it works in a
+   * copy of the project that Git's files confirm, not the main checkout. Looked at for each message. Not an added agent:
+   * at Allow edits Trace answers its file changes wherever they are, where Claude Code and Codex ask outside their folder.
+   */
+  private channelBuilds(bot: Bot): boolean { return (bot.engine.engine === 'claude' || bot.engine.engine === 'codex') && bot.permissions !== 'ask' && this.extra.channelEdits(bot.id) && this.teams.inCopy(bot); }
   /** What became of the last message a channel sent this bot (since Trace started), or null for none. */
   channelRun(botId: string, sessionId: string): ChannelRun | null {
     const last = [...this.channelRuns].filter(([, item]) => item.from === sessionId && item.botId === botId).at(-1); if (!last) return null;
@@ -887,7 +895,7 @@ export class BotService {
       const saved = this.store.saveBot(request.bot as never); let warning: string | undefined;
       let sendSecret: string | undefined; try { sendSecret = this.setWebhook({ kind: 'bot', id: saved.id }, request.webhook); } catch (error) { warning = `The bot was saved, but not its web address: ${error instanceof HubError ? error.message : 'it could not be written.'}`; }
       // Its runs' arguments and environment change with them: resealed below. A chat takes them when it next starts.
-      if (request.outside !== undefined || request.profile !== undefined || handoff !== undefined || request.channels !== undefined || request.discord !== undefined) { try { this.extra.setBot(saved.id, { ...(request.outside !== undefined ? { outside: request.outside } : {}), ...(request.profile !== undefined ? { profile: request.profile } : {}), ...(handoff !== undefined ? { handoff } : {}), ...(request.channels !== undefined ? { channels: request.channels } : {}), ...(request.discord !== undefined ? { discord: request.discord } : {}) }); } catch (error) { warning = `The bot was saved, but not its account, its Claude.ai connectors and plugins switch, its jobs from other bots, its messages from channels or Post to Discord: ${error instanceof HubError ? error.message : 'they could not be written.'}`; } }
+      if (request.outside !== undefined || request.profile !== undefined || handoff !== undefined || request.channels !== undefined || request.channelEdits !== undefined || request.discord !== undefined) { try { this.extra.setBot(saved.id, { ...(request.outside !== undefined ? { outside: request.outside } : {}), ...(request.profile !== undefined ? { profile: request.profile } : {}), ...(handoff !== undefined ? { handoff } : {}), ...(request.channels !== undefined ? { channels: request.channels } : {}), ...(request.channelEdits !== undefined ? { channelEdits: request.channelEdits } : {}), ...(request.discord !== undefined ? { discord: request.discord } : {}) }); } catch (error) { warning = `The bot was saved, but not its account, its Claude.ai connectors and plugins switch, its jobs from other bots, its messages from channels or Post to Discord: ${error instanceof HubError ? error.message : 'they could not be written.'}`; } }
       // Other bots' routine messages name the bots they may hand work to: a receiver's change (or a new name) seals theirs again.
       // So does a new, renamed or moved bot: a teammate of its name may answer to another from here (teamNames).
       if (handoff !== undefined || this.extra.handoff(saved.id) || prior?.name !== saved.name || JSON.stringify(prior.folder) !== JSON.stringify(saved.folder)) this.staleAll();
@@ -2350,13 +2358,14 @@ export class BotService {
     const preamble = bot.engine.engine === 'custom' ? `Your instructions as ${bot.name}:\n${this.promptFor(bot)}` : undefined; const chain = chainOfItem(item);
     // A job another bot handed it: its own head, the receiver's instruction for jobs, then the job (docs/bots.md, section 16).
     // A Team room request (section 23): its own head, with no user text in it.
+    const builds = item.channel ? this.channelBuilds(bot) : false; const rules = item.channel ? this.channelRules(bot, builds) : [];
     const head = item.room ? roomHead(item.id) : item.handoff ? handoffHead(item.handoff.fromName, item.handoff.chain, item.handoff.step) : item.channel ? channelHead(item.channel.label, item.channel.chain) : routineHead(routine.name, item.fired);
     // Offered only where reviewContext takes the request: elsewhere its words would be kept as the bot's answer.
     const reviewLead = item.room?.from && !item.room.inbox && !item.room.panel ? this.store.bots().find((one) => one.id === item.room!.from!.botId) : undefined;
     const reviewTeam = reviewLead && this.teams.data().teams.find(team => team.id === item.room!.teamId && team.lead === reviewLead.id && team.fileReviewer === team.lead && this.reviewsFor(reviewLead, bot, team.directory));
     const message = item.room ? this.roomMessage(bot, item.room, head, preamble, chain) + (reviewTeam?.projectChecks ? '\n\n' + checkInstruction : '')
       : item.handoff ? handoffMessage(head, routine.instruction, item.details ?? '', item.handoff.fromName, Boolean(item.untrusted), preamble, this.closing(bot, routine, chain.step))
-      : item.channel ? channelMessage(head, item.details ?? '', item.channel.label, preamble, this.closing(bot, routine, chain.apart ? MAX_CHAIN_STEPS : chain.step))
+      : item.channel ? channelMessage(head, item.details ?? '', item.channel.label, rules, builds, preamble, this.closing(bot, routine, chain.apart ? MAX_CHAIN_STEPS : chain.step))
       : routineMessage(asked(routine, item.extra), item.fired, item.details, preamble, this.closing(bot, routine), this.boardFor(bot, routine));
     const untrusted = Boolean(item.untrusted || item.room?.panel);
     if (item.room?.panel) {
@@ -2371,9 +2380,9 @@ export class BotService {
       // The chat opens at its own level; the routine's turn runs at the routine level at most (an event must not drive a turn at Full access).
       // A room request the person sent this bot is theirs, as if typed in the chat: at the bot's own level, and never above it (the cap holds it there whatever the chat was set to).
       // One a lead handed on runs lower (roomLevel): a bot chose it and wrote its note.
-      // What a channel's agent sent always runs at Ask, whatever the bot may do itself (section 26).
+      // What a channel's agent sent runs at Ask, whatever the bot may do itself (Allow edits in its own copy, where the person let it: channelBuilds), and nobody is asked: what would be asked is declined (section 26).
       // Refused or timed out after its bot was paused or removed (the chat itself refuses a paused bot's message): the pause already recorded it, and it is no failure to tell.
-      try { answer = await this.host.deliver(this.chatRequest(bot, message, item.folder), { level: item.room ? this.roomLevel(bot, item.room) : item.channel ? 'ask' : bot.routineLevel, marker: head, ...(item.room?.panel ? { strict: true } : {}) }); }
+      try { answer = await this.host.deliver(this.chatRequest(bot, message, item.folder), { level: item.room ? this.roomLevel(bot, item.room) : item.channel ? builds ? 'edits' : 'ask' : bot.routineLevel, marker: head, ...(item.channel ? { alone: rules } : {}), ...(item.room?.panel ? { strict: true } : {}) }); }
       catch (error) { if (!this.queue.includes(item)) return; throw error; }
       finally { this.delivering--; }
       // Dropped while its message was on its way (its bot was paused or removed meanwhile): it is no run of this bot's, and nothing else in the queue is touched.

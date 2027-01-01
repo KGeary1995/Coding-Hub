@@ -29,7 +29,7 @@ function setup(count = 1, options: { stopWaitMs?: number } = {}) {
   /** Lets the oldest held start or stop go on. */
   const release = (kind: 'start' | 'stop') => { gates[kind].shift()?.(); };
   const notices: { sessionId: string; text: string }[] = []; const interrupted: string[] = []; const levels: { sessionId: string; level: string }[] = [];
-  const started: { sessionId: string; config: ChannelConfig }[] = []; const stopped: string[] = []; const sent: { sessionId: string; text: string; shown?: true }[] = []; const caps: string[] = []; const uncaps: string[] = []; const capped: { level: string; marker: string; strict: boolean }[] = []; const pictures: number[] = []; const lists: BotChatView[][] = [];
+  const started: { sessionId: string; config: ChannelConfig }[] = []; const stopped: string[] = []; const sent: { sessionId: string; text: string; shown?: true }[] = []; const caps: string[] = []; const uncaps: string[] = []; const capped: { level: string; marker: string; strict: boolean; alone?: readonly string[] }[] = []; const pictures: number[] = []; const lists: BotChatView[][] = [];
   const state = { conversations: new Set<string>(), workspace: new Set<string>(), paused: new Map<string, string>(), kept: [] as string[], continueOn: true, failSend: false, tiles: [] as { sessionId: string; engine: string; conversation: string; profile: string | null }[], folder: '/work/app', failStart: null as HubError | null };
   let chats!: BotChats; let target!: BotChats;
   /** The BotChats the stand-in's runs tell their events to (another one built on the same host, as after a restart). */
@@ -47,7 +47,7 @@ function setup(count = 1, options: { stopWaitMs?: number } = {}) {
     send: (reference, text, _images, shown) => { if (state.failSend) throw new HubError('STALE_SESSION', 'This process has ended or the channel reference is stale.'); sent.push({ sessionId: reference.sessionId, text, ...(shown ? { shown: true } : {}) }); pictures.push(_images.length); runs.get(reference.sessionId)!.turnOpen = true; },
     tiles: () => state.tiles,
     state: (id) => { const run = runs.get(id); return run && !run.stopping ? run : null; },
-    cap: (id, level, marker, strict) => { caps.push(id); capped.push({ level, marker, strict: Boolean(strict) }); }, uncap: (id) => { uncaps.push(id); },
+    cap: (id, level, marker, strict, alone) => { caps.push(id); capped.push({ level, marker, strict: Boolean(strict), ...(alone ? { alone } : {}) }); }, uncap: (id) => { uncaps.push(id); },
     changed: (list) => { lists.push(list); }, kept: async () => state.kept, continueOn: () => state.continueOn,
   };
   chats = new BotChats(root, host, { now: () => clock.now, idleMs: 5 * 60_000, ...options }); target = chats;
@@ -63,6 +63,11 @@ const turn = { level: 'ask' as const, marker: '[Routine "Check" · schedule]' };
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('BotChats: a bot’s chat the host runs (docs/bots.md, section 22)', () => {
+  it('holds a channel’s message as one nobody is asked about, whether its chat runs already or starts for it', async () => {
+    const { bots: [scout], chats, capped, replied } = setup(); const head = '[Message from CH1 (Fix) · 0011aabb]'; const alone = ['Bash(gh pr view:*)'];
+    for (let n = 0; n < 2; n++) { expect(await chats.deliver(request(scout, `${head}\n\nCheck it.`), { level: 'ask', marker: head, alone })).toBe('sent'); replied(scout); }
+    expect(capped).toEqual([{ level: 'ask', marker: head, strict: false, alone }, { level: 'ask', marker: head, strict: false, alone }]);
+  });
   it('starts a bot’s chat when the person writes to it, on the bot’s settings, with no window, and sends the message', async () => {
     const { bots: [scout], chats, started, sent, view } = setup();
     expect(chats.list()).toEqual([]);

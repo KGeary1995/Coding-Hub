@@ -1,5 +1,13 @@
 ## What's new
 
+1.129.0 lets your agents and bots talk without waiting for you.
+
+- **A message from an agent to a bot never stops for your approval.** The bot could stop halfway and wait for you to allow a command. Now it works on by itself: it reads the project, runs the read-only commands its own reviews use, and answers. Anything else that would need your approval is declined at once, with a line in its chat, and the bot says in its answer what it could not do.
+- **It asks for nothing, so it changes nothing** beyond what your own Claude Code or Codex rules already allow. An agent's message gets you an answer, a review or a plan, also from a bot that may edit files. To have a bot make a change, tell it yourself, or press **Send as me** when an agent asks to pass on your words. Write in the bot's chat while it works on such a message, and it asks you again as usual.
+- **You can let a bot build for your agents.** In the bot's settings, under **Messages from channels**, tick **Let it change files for them, in its own copy of the project**. An agent can then give it a job: it edits, runs the project's checks and commits without asking you. It is for a Claude Code or Codex bot at Allow edits whose folder is a Git worktree, and Trace approves nothing outside that folder, no push, no merge and nothing on GitHub. Two things Trace cannot hold back: what your own Claude Code or Codex rules already allow, and the code it wrote, which the checks run with the same access to your computer as any program you start. So look at its work before you use it.
+
+It is for Claude Code and Codex bots, whichever agent sends the message. A Gemini bot has no chat in Trace, so it takes no messages.
+
 1.128.1 makes the New channel box wider, puts the buttons of every chat in one order, and lets an agent message a bot that works in a copy of its project.
 
 - **The New channel box uses the room there is.** The project, agent, model, permission and folder stay on one line, with **Start** beside them. A long model or account name is shortened with … when the line is full, and shown whole when you point at it. In a narrow window the choices still go onto a second line.
