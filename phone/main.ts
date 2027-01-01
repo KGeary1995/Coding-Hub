@@ -454,11 +454,11 @@ async function showSettings(channel: RemoteChannel) {
     // A custom agent (docs/custom-agents.md) has the levels and a model only when its definition maps them.
     const levels = !now.agent || now.agent.permissions; const takesModel = !now.agent || now.agent.models;
     if (agent) {
-      fields.push(levels ? h('label', { className: 'field' }, 'Permissions', permissions, note) : h('p', { className: 'dim' }, 'This agent has no permission levels in Trace. It asks, or not, as its own settings say.'));
       // No list (the CLI did not answer in time, or is signed out): the model stays as it is, and the computer can change it.
       if (!takesModel) fields.push(h('p', { className: 'dim' }, `${cli} takes no model setting in Trace.`));
       else fields.push(now.models.length ? h('label', { className: 'field' }, 'Model', model) : h('p', { className: 'dim' }, now.agent ? `${cli}’s definition lists no models, so the model stays ${now.model || 'its default'}. Choose another on the computer.` : `${cli} did not list its models, so the model stays ${now.model ? modelLabel(now.model) : 'its default'}. Try again in a moment, or change it on the computer.`));
       if (canSetEffort) { fillEfforts(); fields.push(h('label', { className: 'field' }, 'Reasoning effort', effort)); }
+      fields.push(levels ? h('label', { className: 'field' }, 'Permissions', permissions, note) : h('p', { className: 'dim' }, 'This agent has no permission levels in Trace. It asks, or not, as its own settings say.'));
       if (now.running && (levels || takesModel)) fields.push(h('p', { className: 'dim' }, `${takesNow ? LIVE_NOTE[now.engine] : `The model${canSetEffort ? ' and reasoning effort change' : ' changes'} only while the channel is stopped.`}${now.chat ? ' Permissions change at once.' : ' Permissions apply when it next starts.'}`));
     }
     // The folder it works in, changed only while it is stopped and only to a project the computer lists (a Trace that lists none shows it, unchanged).

@@ -64,15 +64,15 @@ export function LinkedSettings({ computer, channel, onDone }: { computer: Linked
   return <form className="session-config linked-settings" aria-label={`Settings of channel ${channel.channel} on ${computer.name}`} onSubmit={(event) => void save(event)}>
     <fieldset disabled={saving} className="linked-settings-fields">
       <label className="ui-field">Name<input value={title} maxLength={100} autoComplete="off" spellCheck={false} onChange={(event) => setTitle(event.target.value)} /></label>
-      {agent && (levels
-        ? <label className="ui-field">Permissions<select value={permissions} onChange={(event) => setPermissions(event.target.value as PermissionLevel)}>{PERMISSIONS.filter(([value]) => value !== 'auto' || now.engine === 'claude').map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>{permissions && <small className="muted">{PERMISSION_NOTE[permissions]}</small>}</label>
-        : <p className="control-note">This agent has no permission levels in Trace. It asks, or not, as its own settings say.</p>)}
       {agent && (!takesModel ? <p className="control-note">{cli} takes no model setting in Trace.</p>
         : now.models.length ? <label className="ui-field">Model<select value={model} disabled={!takesNow} onChange={(event) => { setModel(event.target.value); if (!effortChoices(now.engine, now.models, event.target.value, now.defaults).includes(effort)) setEffort(now.live ? effortFor(now.engine, now.models, event.target.value, effort) ?? '' : ''); }}>
           {(!now.live || !now.model) && <option value="">{cli}’s default</option>}{now.models.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           {now.model && !listed && <option value={now.model}>{modelLabel(now.model)} · saved</option>}</select></label>
         : <p className="control-note">{now.agent ? `${cli}’s definition lists no models, so the model stays ${now.model || 'its default'}. Choose another on ${computer.name}.` : `${cli} on ${computer.name} did not list its models, so the model stays ${now.model ? modelLabel(now.model) : 'its default'}. Try again in a moment, or change it there.`}</p>)}
       {canSetEffort && <EffortField engine={now.engine === 'claude' ? 'claude' : 'codex'} models={now.models} model={model} defaults={now.defaults} value={effort} disabled={!takesNow} change={setEffort} />}
+      {agent && (levels
+        ? <label className="ui-field">Permissions<select value={permissions} onChange={(event) => setPermissions(event.target.value as PermissionLevel)}>{PERMISSIONS.filter(([value]) => value !== 'auto' || now.engine === 'claude').map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>{permissions && <small className="muted">{PERMISSION_NOTE[permissions]}</small>}</label>
+        : <p className="control-note">This agent has no permission levels in Trace. It asks, or not, as its own settings say.</p>)}
       {agent && now.running && (levels || takesModel) && <p className="control-note">{takesNow ? LIVE_NOTE[now.engine] : <>The model{canSetEffort ? ' and reasoning effort change' : ' changes'} only while the channel is stopped.</>}{now.chat ? ' Permissions change at once.' : ' Permissions apply when it next starts.'}</p>}
       {now.directory && (projects.length
         ? <label className="ui-field">Folder<select value={folder} disabled={now.running} onChange={(event) => setFolder(event.target.value)}>

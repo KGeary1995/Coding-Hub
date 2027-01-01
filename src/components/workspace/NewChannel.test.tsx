@@ -50,6 +50,11 @@ describe('starting in the cloud from the start screen', () => {
 });
 
 describe('the model and effort of a chat before it starts', () => {
+  it.each(['claude', 'codex', 'gemini'] as const)('comes after the agent and before what it may do (%s), here and in the cloud', async (engine) => {
+    const order = () => [...page.querySelectorAll<HTMLElement>('.tr-new-picks [aria-label]')].map((item) => item.getAttribute('aria-label')!.split(':')[0]);
+    await show(engine, false); expect(order()).toEqual(['Project', 'Agent and account', 'Model', 'What it may do', 'Where it works']);
+    await show(engine); expect(order()).toEqual(engine === 'codex' ? ['Project', 'Agent and account', 'Codex environment', 'Where it works'] : ['Project', 'Agent and account', 'Model', 'What it may do', 'Where it works']);
+  });
   const checked = () => items().filter((item) => item.getAttribute('aria-checked') === 'true').map((item) => item.textContent);
   it.each(['claude', 'codex', 'gemini'] as const)('is chosen on the start screen for %s, kept for it alone, and can go back to its default', async (engine) => {
     await show(engine, false); expect(button().textContent).toContain('Default model'); await chooseModel('Model One'); expect(useNewChannel.getState().choice.models).toMatchObject({ [modelKey({ engine })]: { model: 'one' } }); expect(button().getAttribute('aria-label')).toMatch(/^Model: /); expect(button().textContent).not.toContain('Default model');

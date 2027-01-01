@@ -93,15 +93,16 @@ function BuiltInControls({ config, directory, onChange }: { config: CLIEngineCon
   const permissions = permissionLevel(config);
   return (
     <div className="engine-controls">
+      <ProfileControl key={config.engine} config={config} onChange={onChange} />
+      {config.engine === 'gemini' ? <GeminiModelPicker config={config} onChange={onChange} /> : <MemoryProjectControl config={config} directory={directory} onChange={onChange} />}
+      {config.engine === 'claude' && <ClaudeModelControl key={config.accountProfileId} config={config} onChange={onChange} />}
+      {config.engine === 'codex' && <CodexModelPicker config={config} directory={directory} onChange={onChange} />}
       <label className="model-control ui-field">Permissions
         <select aria-label={`${config.engine} permissions`} value={permissions} onChange={(event) => onChange(withPermissions(config, event.target.value as PermissionLevel))}>
           {levelsFor(config.engine).map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
         </select>
         <small className="ui-hint">{permissionHelp(config.engine, permissions, config.chat === true)} {config.chat ? 'A running chat can also change this from its message box.' : 'Applies when the channel starts.'}</small>
       </label>
-      <ProfileControl key={config.engine} config={config} onChange={onChange} />
-      {config.engine === 'gemini' ? <GeminiModelPicker config={config} onChange={onChange} /> : <MemoryProjectControl config={config} directory={directory} onChange={onChange} />}
-      {config.engine === 'claude' && <ClaudeModelControl key={config.accountProfileId} config={config} onChange={onChange} />}
       {config.engine === 'claude' ? <>
         <div className="model-control ui-field">
           <label className="update-checkbox"><input type="checkbox" aria-label="Claude in Chrome" checked={config.chrome === true} onChange={(event) => { const { chrome: _old, ...rest } = config; onChange(event.target.checked ? { ...rest, chrome: true } : rest); }} />Claude in Chrome</label>
@@ -110,7 +111,7 @@ function BuiltInControls({ config, directory, onChange }: { config: CLIEngineCon
         <label className="ui-field">thinking.budget_tokens<input type="number" min="0" max={MAX_TOKEN_SETTING} step="1" placeholder="CLI default" value={config.thinking.budget_tokens ?? ''} onChange={(event) => onChange({ ...config, thinking: { budget_tokens: tokenValue(event.target.value) } })} /></label>
         <label className="ui-field">Max output tokens<input type="number" min="0" max={MAX_TOKEN_SETTING} step="1" placeholder="CLI default" value={config.tokenLimits.maxOutputTokens ?? ''} onChange={(event) => onChange({ ...config, tokenLimits: { ...config.tokenLimits, maxOutputTokens: limitValue(event.target.value) } })} /></label>
         <label className="ui-field">Session token limit<input type="number" min="0" max={MAX_TOKEN_SETTING} step="1" placeholder="Unset" value={config.tokenLimits.maxSessionTokens ?? ''} onChange={(event) => onChange({ ...config, tokenLimits: { ...config.tokenLimits, maxSessionTokens: limitValue(event.target.value) } })} /></label>
-      </> : config.engine === 'codex' ? <CodexModelPicker config={config} directory={directory} onChange={onChange} /> : null}
+      </> : null}
       <p className="control-note">{config.engine === 'gemini' ? 'Gemini channels can take tasks (Trace reads TASK COMPLETE from their screen), share this folder’s project memory with Claude Code and Codex, and get the channel and task tools (through Trace’s plugin for Gemini), the automatic checks, Undo last turn and safe actions. Their tokens count in today’s total, on the Usage screen and, from the conversation each channel writes to, on its tile, and Gemini can sit at a Round Table as a seat that reviews or plans.' : <>Blank values inherit local CLI settings. {config.engine === 'claude' ? 'Thinking budgets require an explicit manual-thinking model. Session limits stop the CLI after reported usage reaches the threshold; a response can exceed it. Usage must be available for enforcement.' : 'Reasoning overrides use model_reasoning_effort. The selected model determines which effort levels it accepts.'}</>}</p>
     </div>
   );

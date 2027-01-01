@@ -35,13 +35,6 @@ export function CustomAgentControls({ config, directory = null, onChange }: { co
   const chat = config.chat === true;
   return <div className="engine-controls">
     {!agent.active && <p className="control-note" role="status">{agent.look.name} is off on this computer. Open Settings → Agents and turn it on before starting.</p>}
-    {(definition?.permissions || chat) && <label className="model-control ui-field">Permissions
-      <select aria-label={`${agent.look.name} permissions`} value={permissionLevel(config)} onChange={(event) => onChange({ ...config, permissions: event.target.value as PermissionLevel })}>
-        {levelsFor('custom').map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
-      </select>
-      <small className="ui-hint">{chat ? permissionHelp('custom', permissionLevel(config), true, agent.look.name) : `Starts ${agent.look.name} with the arguments its definition gives this level. Applies when the channel starts.`}{isHermesConfig(config) ? ` ${chat ? HERMES_COMMANDS_NOTE : hermesTerminalNote(permissionLevel(config)) ?? ''}` : ''}</small>
-    </label>}
-    {definition && !definition.permissions && !chat && <p className="control-note">This agent has no permission levels in Trace. It asks, or not, as its own settings say.</p>}
     {definition && (chat ? definition.models && definition.acp : terminalModelArg(definition)) && <label className="model-control ui-field">Model
       <select aria-label={`${agent.look.name} model`} value={known && !other ? config.model : 'other'} onChange={(event) => { const value = event.target.value; setOther(value === 'other'); if (value !== 'other') onChange({ ...config, model: value }); }}>
         <option value="">{agent.look.name}’s default</option>
@@ -51,6 +44,13 @@ export function CustomAgentControls({ config, directory = null, onChange }: { co
       {(other || !known) && <input aria-label={`${agent.look.name} model name`} placeholder="Model name" maxLength={120} value={typed} spellCheck={false} onChange={(event) => { const value = event.target.value.trim(); setTyped(value); if (value === '' || validModel(value)) onChange({ ...config, model: value }); }} />}
       <small className="ui-hint">{chat ? 'Trace asks the chat for it when it starts. ' : ''}Applies when the channel starts.</small>
     </label>}
+    {(definition?.permissions || chat) && <label className="model-control ui-field">Permissions
+      <select aria-label={`${agent.look.name} permissions`} value={permissionLevel(config)} onChange={(event) => onChange({ ...config, permissions: event.target.value as PermissionLevel })}>
+        {levelsFor('custom').map((level) => <option key={level} value={level}>{PERMISSION_LABEL[level]}</option>)}
+      </select>
+      <small className="ui-hint">{chat ? permissionHelp('custom', permissionLevel(config), true, agent.look.name) : `Starts ${agent.look.name} with the arguments its definition gives this level. Applies when the channel starts.`}{isHermesConfig(config) ? ` ${chat ? HERMES_COMMANDS_NOTE : hermesTerminalNote(permissionLevel(config)) ?? ''}` : ''}</small>
+    </label>}
+    {definition && !definition.permissions && !chat && <p className="control-note">This agent has no permission levels in Trace. It asks, or not, as its own settings say.</p>}
     {chat && <label className="model-control ui-field">Conversation to continue
       <input aria-label={`${agent.look.name} conversation`} placeholder="Leave empty for a new conversation" maxLength={200} value={conversation} spellCheck={false} onChange={(event) => { const value = event.target.value.trim(); setConversation(value); if (value === '') { const { resumeId: _old, ...rest } = config; onChange(rest); } else if (validResumeId(value)) onChange({ ...config, resumeId: value }); }} />
       <small className="ui-hint">The session {agent.look.name} runs this chat in, kept by Trace so a restart continues it. Empty starts a new one.</small>

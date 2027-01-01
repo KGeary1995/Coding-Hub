@@ -305,7 +305,6 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
       {reading && resting && runId && <IdleCompact sessionId={draftKey} runId={runId} usage={{ context: { used: reading.used, limit: 0 }, lastReply: reading.lastReply }} onCompact={() => act({ action: 'compact', sessionId, runId })} />}
       {command.list}
       <div className="chat-input-row">
-        {!compact && attachButton}
         {!compact && tableButton}
         {!compact && asideable && !side && <button type="button" className="chat-icon" aria-label="Side question" title={`Side question: ask ${agent} something about this conversation without adding it (or type /btw and the question)`} onClick={() => void openSide()}><MessageCircleQuestion size={16} /></button>}
         {compact && <span className="chat-extras"><button ref={extrasButton} type="button" className="chat-icon" aria-label="Attach or add an agent" aria-expanded={extras} aria-haspopup="menu" disabled={!writable} onClick={() => setExtras((open) => !open)}><Plus size={18} /></button>
@@ -315,6 +314,7 @@ export function RemoteChat({ sessionId, runId, engine, running, agentName, agent
         <input ref={file} type="file" multiple hidden onChange={(event) => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         {dictation && <button type="button" className={`chat-icon mic${listening ? ' listening' : ''}`} aria-label="Speak a message" aria-pressed={listening} title={listening ? 'Listening… tap to stop' : 'Speak a message'} disabled={!live} onClick={listen}><Mic size={18} /></button>}
         <SuggestionBox suggestion={suggestion} onUse={takeSuggestion}><textarea ref={input} rows={1} value={text} disabled={!writable} placeholder={listening ? 'Listening… tap the microphone to stop' : suggestion ? '' : placeholder} aria-label={table ? 'Message to the Round Table' : `Message to ${agent}`} {...command.combo} onChange={(event) => { setText(event.target.value); if (event.target.value) chatSuggestionUsed(keyOf(sessionId)); }} onKeyDown={onKey} /></SuggestionBox>
+        {!compact && attachButton}
         {/* While agents work, Stop stays beside the box, and Send joins it once something is written or attached (before 1.31.2
             Send took Stop's place as soon as anything was typed, so a reply could not be stopped while writing the next message). */}
         {/* At a table the bar's Stop is the one, as on the desktop (1.72). */}
