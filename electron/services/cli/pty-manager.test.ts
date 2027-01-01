@@ -729,7 +729,8 @@ describe('Chat channels', () => {
         : command === null ? { id, method: 'item/fileChange/requestApproval', params: { grantRoot: '/elsewhere' } } : { id, method: 'item/commandExecution/requestApproval', params: { command: `/bin/zsh -lc '${command}'`, cwd } }) + '\n');
         const line = lines().find((item) => engine === 'claude' ? item.response?.request_id === id : item.id === id && item.result); return engine === 'claude' ? line?.response?.response?.behavior : { accept: 'allow', decline: 'deny' }[line?.result?.decision ?? '']; };
       const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn(sessionId, 'edits', head, undefined, false, BUILD_RULES); manager.chat(1, { action: 'send', sessionId, runId, text: `${head}\n\nFix it.`, images: [] });
-      for (const command of [`git add ${cwd}/a.ts`, 'git commit -m x', 'npm test']) expect(ask(command), `${engine}: ${command}`).toBe('allow');
+      // With slashes, as a shell reads them: a plain backslash is none of a path's there.
+      for (const command of [`git add ${cwd.replace(/\\/g, '/')}/a.ts`, 'git commit -m x', 'npm test']) expect(ask(command), `${engine}: ${command}`).toBe('allow');
       for (const command of ['git add ../main/a.ts', 'git push', 'git commit -m x --no-verify', null]) expect(ask(command), `${engine}: ${command}`).toBe('deny');
       expect(chats.some((chat) => chat.event.type === 'permission')).toBe(false);
     }
