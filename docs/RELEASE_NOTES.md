@@ -1,10 +1,11 @@
 ## What's new
 
-1.128.1 lets an agent message a bot that works in a copy of its project too.
+1.128.1 makes the New channel box wider, and lets an agent message a bot that works in a copy of its project.
 
+- **The New channel box uses the room there is.** The project, agent, permission, model and folder stay on one line, with **Start** beside them. A long model or account name is shortened with … when the line is full, and shown whole when you point at it. In a narrow window the choices still go onto a second line.
 - **A bot in a copy of the project is within reach.** In a project that Claude or ChatGPT controls, an agent did not see a bot whose folder is a Git worktree made outside Trace, though the Bots page shows it in that project's team. It can now message, read and wait for that bot as for the others.
 
-This is for agents in Claude Code, Codex and Gemini channels.
+Both are for Claude Code, Codex and Gemini.
 
 1.128.0 lets an agent message your bots also in a project that Claude or ChatGPT controls through the Trace connector.
 

@@ -16,7 +16,7 @@
 /* On the start screen the model is one of the choices, drawn as they are. */
 .tr-new-picks .chat-model { height: 32px; padding: 0 10px; border-color: transparent; background: none; color: var(--tr-fg-muted); }
 .tr-new-picks .chat-model:hover:not(:disabled) { background: var(--tr-hover); color: var(--tr-fg-strong); }
-.tr-pick input, .tr-pick input:is(:hover, :focus) { width: 168px; height: 32px; min-height: 0; padding: 0 10px 0 0; border: 0; outline: 0; box-shadow: none; background: none; color: var(--tr-fg-strong); font: var(--tr-t-control); }
+.tr-pick input, .tr-pick input:is(:hover, :focus) { width: 168px; min-width: 0; height: 32px; min-height: 0; padding: 0 10px 0 0; border: 0; outline: 0; box-shadow: none; background: none; color: var(--tr-fg-strong); font: var(--tr-t-control); }
 .tr-pick input::placeholder { color: var(--tr-fg-faint); opacity: 1; }
 .cloud-note { display: flex; gap: 8px; margin: 12px 0 0; color: var(--tr-fg-muted); font: 400 13px/20px var(--tr-font-ui); }
 .cloud-note > svg { flex: none; margin-top: 2px; color: var(--tr-fg-dim); }

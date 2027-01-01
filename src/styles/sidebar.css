@@ -150,7 +150,8 @@
 /* ---------- The start of a channel ---------- */
 /* From a fixed height, not centred: the choice of kind stays under the pointer while what is below it changes. */
 .tr-new { flex: 1; min-width: 0; min-height: 0; display: grid; align-content: start; padding: clamp(24px, 20vh, 200px) 24px 24px; overflow-y: auto; }
-.tr-new-in { width: 100%; max-width: 760px; margin-inline: auto; }
+/* Wide enough for every choice under the text on one line, with room for a long name. */
+.tr-new-in { width: 100%; max-width: 1120px; margin-inline: auto; }
 .tr-new h1 { margin-bottom: 16px; }
 .tr-new-box { border: 1px solid var(--tr-line-control); border-radius: var(--tr-r-overlay); background: var(--tr-surface); transition: border-color var(--tr-d-fast) var(--tr-ease); }
 .tr-new-box:focus-within { border-color: var(--tr-accent); }
@@ -171,16 +172,21 @@
 /* The box around it is the frame, and shows the focus. */
 .tr-new-box textarea, .tr-new-box textarea:is(:hover, :focus) { display: block; width: 100%; min-height: 96px; max-height: 280px; padding: 14px 16px 6px; border: 0; outline: 0; box-shadow: none; background: none; color: var(--tr-fg-strong); caret-color: var(--tr-accent); font: 400 15px/22px var(--tr-font-ui); resize: none; field-sizing: content; }
 .tr-new-box textarea::placeholder { color: var(--tr-fg-faint); opacity: 1; }
-/* The choices wrap among themselves, so Start keeps its corner. */
+/* The choices wrap among themselves, so Start keeps its corner. Each starts at 130px and grows to its own words, so on a full line
+   the short ones stay whole and only a long name (a model, an account) ends in an ellipsis; they wrap once 130px each is too much. */
 .tr-new-foot { display: flex; align-items: flex-end; gap: 4px; padding: 6px 8px 8px; }
 .tr-new-picks { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.tr-new-picks > :is(.tr-pick, .chat-model) { flex: 1 1 130px; min-width: 0; max-width: max-content; }
+/* Of two long names, the model's keeps more of the line. */
+.tr-new-picks > .chat-model { flex-grow: 3; }
+.tr-new-picks .chat-model-words { max-width: 320px; }
 .tr-new-foot > .icon-button { width: 32px; height: 32px; }
 /* A choice made before: an icon, the words and a chevron, over a select that draws none of its own. */
 .tr-pick { position: relative; max-width: 100%; height: 32px; display: inline-flex; align-items: center; gap: 6px; padding-left: 10px; border-radius: var(--tr-r-control); color: var(--tr-fg-muted); }
 .tr-pick:hover { background: var(--tr-hover); color: var(--tr-fg-strong); }
 .tr-pick:focus-within { outline: var(--tr-focus); outline-offset: -2px; }
 .tr-pick > svg { flex: none; }
-.tr-pick select, .tr-pick select:is(:hover, :focus) { appearance: none; min-width: 0; max-width: 220px; height: 32px; min-height: 0; padding: 0; border: 0; outline: 0; box-shadow: none; background: none; color: inherit; font: var(--tr-t-control); text-overflow: ellipsis; cursor: pointer; field-sizing: content; }
+.tr-pick select, .tr-pick select:is(:hover, :focus) { appearance: none; min-width: 0; max-width: 320px; height: 32px; min-height: 0; padding: 0; border: 0; outline: 0; box-shadow: none; background: none; color: inherit; font: var(--tr-t-control); text-overflow: ellipsis; cursor: pointer; field-sizing: content; }
 .tr-pick :is(option, optgroup) { background: var(--tr-surface); color: var(--tr-fg); }
 .tr-pick.full { color: var(--tr-warning); }
 .tr-new :is(.chat-confirm, .chat-notice) { margin: 12px 0 0; }
