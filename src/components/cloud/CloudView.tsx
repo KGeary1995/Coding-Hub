@@ -1,14 +1,14 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { CloudOff, ExternalLink, GitBranch, Laptop, LoaderCircle, RefreshCw, Send, ShieldCheck } from 'lucide-react';
 import { CLOUD_LEVEL_LABEL, CLOUD_SITE, type CloudItem, type CloudSession } from '../../../shared/cloud-sessions';
-import { applyCloud, changeCloud, checkCloud, continueHere, earlierCloud, openCloudSite, seenCloud, sendCloud } from '../../runtime/cloud-sessions';
+import { applyCloud, changeCloud, checkCloud, continueHere, earlierCloud, openCloudSite, seenCloud, sendCloud, watchCloud } from '../../runtime/cloud-sessions';
 import { useNewChannel } from '../../runtime/new-channel';
 import { useRoom } from '../../runtime/finish-channel';
 import { cloudAgent, cloudHome, cloudStale, useCloudStore } from '../../state/cloud-store';
 import { folderName, useWorktrees } from '../../state/projects';
 import { showNew } from '../../state/sidebar';
 import { createSession } from '../../state/workspace-store';
-import { ToolCard } from '../chat/ChatParts';
+import { followsBottom, ToolCard } from '../chat/ChatParts';
 import { Markdown } from '../chat/Markdown';
 import { ModelMenu } from '../chat/ModelMenu';
 
@@ -40,39 +40,43 @@ function Changes({ session, project }: { session: CloudSession; project: string 
 
 /**
  * One session in the cloud (docs/cloud-sessions.md): what was said as far as Trace has read it, and for Claude Code a
- * box to go on in. It is not live: it is read when it is opened, a few times after something was asked of it, and on
- * Check now.
+ * box to go on in. It is not quite live: while it works and this is shown, it is read again 15 seconds after each read
+ * (`watchCloud`), and on Check now.
  */
 export function CloudView({ id }: { id: string }) {
   const session = useCloudStore((state) => state.sessions.find((item) => item.id === id)); const loaded = useCloudStore((state) => state.loaded);
   const busy = useCloudStore((state) => state.busy[id]); const error = useCloudStore((state) => state.errors[id]) ?? ''; const said = useCloudStore((state) => state.said[id]); const draft = useCloudStore((state) => state.drafts[id]) ?? '';
   const step = useNewChannel((state) => state.step); const worktrees = useWorktrees((state) => state.list); const room = useRoom();
-  const thread = useRef<HTMLDivElement>(null); const box = useRef<HTMLTextAreaElement>(null); const keep = useRef<number | null>(null);
+  const thread = useRef<HTMLDivElement>(null); const box = useRef<HTMLTextAreaElement>(null); const keep = useRef<number | null>(null); const pinned = useRef(true); const lastTop = useRef(0); const [told, setTold] = useState('');
   useEffect(() => { const now = useCloudStore.getState().sessions.find((item) => item.id === id); if (now && cloudStale(now)) void checkCloud(id, true); }, [id, loaded]);
+  useEffect(() => loaded ? watchCloud(id) : undefined, [id, loaded]);
   useEffect(() => { if (session?.unread) seenCloud(id); }, [id, session?.unread]);
   const count = (session?.items.length ?? 0) + (said?.length ?? 0);
-  // New words at the end are shown; earlier ones, put in above, leave what is being read where it is.
-  useLayoutEffect(() => { const list = thread.current; if (!list) return; list.scrollTop = keep.current !== null ? list.scrollHeight - keep.current : list.scrollHeight; keep.current = null; }, [count]);
+  // Earlier words, put in above, leave what is being read where it is. New ones at the end are shown to who is at the end:
+  // by what was read and not by its count, which stays the same once the oldest give way (400 entries).
+  useLayoutEffect(() => { const list = thread.current; if (!list || keep.current === null) return; list.scrollTop = list.scrollHeight - keep.current; keep.current = null; pinned.current = false; }, [count]);
+  useLayoutEffect(() => { const list = thread.current; if (list && pinned.current && keep.current === null) list.scrollTop = list.scrollHeight; }, [session, said]);
   useLayoutEffect(() => { const field = box.current; if (!field) return; field.style.height = 'auto'; field.style.height = `${Math.min(field.scrollHeight + 2, 200)}px`; }, [draft]);
   const config = useMemo(() => { const base = createSession('claude').config; return base.engine === 'claude' ? { ...base, model: session?.model ?? '', ...(session?.effort ? { effort: session.effort } : {}), ...(session?.profileId ? { accountProfileId: session.profileId } : {}) } : null; }, [session?.model, session?.effort, session?.profileId]);
   if (!session) return loaded ? <div className="chat-view"><div className="chat-thread"><div className="chat-empty"><CloudOff aria-hidden="true" /><strong>That session is no longer listed</strong><button type="button" className="button" onClick={() => showNew()}>New channel</button></div></div></div> : null;
   const { engine, state } = session; const claude = engine === 'claude'; const site = CLOUD_SITE[engine]; const home = cloudHome(session.directory, worktrees); const project = folderName(home); const working = state === 'working';
-  const canSend = Boolean(draft.trim()) && (!busy || busy === 'reading' || busy === 'earlier'); const send = () => { if (canSend) void sendCloud(id, draft); };
+  const canSend = Boolean(draft.trim()) && (!busy || busy === 'reading' || busy === 'earlier'); const send = () => { if (!canSend) return; pinned.current = true; void sendCloud(id, draft); };
+  const check = () => { setTold('Reading it now…'); void checkCloud(id).then((read) => setTold(read ? `Read at ${readAt(new Date().toISOString())}.` : '')); };
   const onKey = (event: KeyboardEvent) => { if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return; event.preventDefault(); send(); };
   return <section className="cloud-view" aria-labelledby="cloud-title">
-    <header className="cloud-bar"><div><h1 id="cloud-title">{session.title}</h1><p role="status">{cloudAgent[engine]} in the cloud, on {project}{session.environment ? `, environment ${session.environment}` : ''}. {busy === 'reading' ? 'Reading it now…' : session.checkedAt ? `Read at ${readAt(session.checkedAt)}.` : 'Not read yet.'}</p></div>
+    <header className="cloud-bar"><div><h1 id="cloud-title">{session.title}</h1><p>{cloudAgent[engine]} in the cloud, on {project}{session.environment ? `, environment ${session.environment}` : ''}. {busy === 'reading' ? 'Reading it now…' : session.checkedAt ? `Read at ${readAt(session.checkedAt)}.` : 'Not read yet.'}</p>{/* Only a read the person asked for is told to a screen reader, not one every 15 seconds. */}<span className="tr-sr-only" role="status">{told}</span></div>
       <div className="cloud-acts">
-        <button type="button" className="quiet-button" disabled={Boolean(busy)} title={claude ? 'Read what is new. Uses a little of your Claude plan' : 'Ask Codex how the task is going'} onClick={() => void checkCloud(id)}><RefreshCw size={16} className={busy === 'reading' ? 'spin' : undefined} aria-hidden="true" />Check now</button>
+        <button type="button" className="quiet-button" disabled={Boolean(busy)} title={claude ? 'Read what is new. Uses a little of your Claude plan' : 'Ask Codex how the task is going'} onClick={check}><RefreshCw size={16} className={busy === 'reading' ? 'spin' : undefined} aria-hidden="true" />Check now</button>
         <button type="button" className="quiet-button" title={claude ? 'Its own page, where you answer anything it asks permission for' : 'The task’s own page, where you can go on with it'} onClick={() => void openCloudSite(id)}><ExternalLink size={16} aria-hidden="true" />Open on {site}</button>
         {claude && <button type="button" className="quiet-button" disabled={Boolean(step) || !room} title={room ? `A new chat on ${HERE}, in its own copy of the project, that knows the conversation so far. The one in the cloud stays as it is` : 'All places are taken. Close or finish a channel first'} onClick={() => void continueHere(session)}><Laptop size={16} aria-hidden="true" />Continue on {HERE}</button>}</div></header>
     <div className="chat-view">
-      <div className="chat-thread" ref={thread} role="log" aria-label={`${session.title}, in the cloud`} tabIndex={0}>
+      <div className="chat-thread" ref={thread} role="log" aria-label={`${session.title}, in the cloud`} tabIndex={0} onScroll={(event) => { pinned.current = followsBottom(event.currentTarget, lastTop, pinned.current); }}>
         {session.earlier && <button type="button" className="quiet-button small chat-earlier" disabled={Boolean(busy)} onClick={() => { const list = thread.current; keep.current = list ? list.scrollHeight - list.scrollTop : null; void earlierCloud(id).then(() => { setTimeout(() => { keep.current = null; }); }); }}>{busy === 'earlier' ? 'Reading…' : 'Show earlier messages'}</button>}
         {session.items.map((item, index) => <Entry key={index} item={item} working={working} />)}
         {said?.map((text, index) => <Entry key={`said-${index}`} item={{ kind: 'user', text, at: null }} working={working} />)}
-        {!session.items.length && !said?.length && busy === 'reading' && <div className="chat-empty" role="status"><LoaderCircle className="spin" aria-hidden="true" /><strong>Reading the session…</strong></div>}
+        {!session.items.length && !said?.length && !session.checkedAt && busy === 'reading' && <div className="chat-empty" role="status"><LoaderCircle className="spin" aria-hidden="true" /><strong>Reading the session…</strong></div>}
         {!claude && <Changes session={session} project={project} />}
-        {working && <p className="chat-working">{session.checkedAt ? 'Still working when Trace last read it.' : 'It has begun.'} {claude ? 'Trace reads it again by itself a few times after you write, and whenever you press Check now.' : 'Press Check now to see whether it is done.'}</p>}
+        {working && <p className="chat-working">{session.checkedAt ? 'Still working when Trace last read it.' : 'It has begun.'} While this is open, Trace reads it again about every 15 seconds, until two reads in a row fail. Check now reads it at once.</p>}
         {state === 'failed' && <p className="chat-notice error">{claude ? 'Its last turn stopped before it was done. Write to it to go on.' : 'Codex says the task failed. Its page on chatgpt.com says why.'}</p>}
       </div>
       <div className="chat-composer">

@@ -31,26 +31,60 @@ export const loadCloud = () => ask({ action: 'cloud-list' });
 /** What is under way with each session: what the person asks for waits for a read, which Trace also starts by itself, and is never dropped. */
 const underWay = new Map<string, Promise<unknown>>();
 const reads = (busy: CloudBusy | undefined) => busy === 'reading' || busy === 'earlier';
+/** When the last thing done with each session ended, and why its last read failed: a read by itself takes away only that from the screen. */
+const endedAt = new Map<string, number>(); const readErrors = new Map<string, string>();
 /** One thing done with a session: what is under way and why it failed are the store's, by session. Whether it worked. */
 async function act(id: string, busy: CloudBusy, request: CloudRequest, quiet = false): Promise<CloudSessions | null> {
   const now = useCloudStore.getState().busy[id]; if (now && (!reads(now) || reads(busy))) return null;
-  const before = underWay.get(id);
+  const before = underWay.get(id); const mine = watched?.id === id ? watched : null; clearTimeout(mine?.timer); if (mine && busy === 'reading' && !quiet) mine.failures = 0;
   useCloudStore.setState((state) => ({ busy: { ...state.busy, [id]: busy }, ...(quiet ? {} : { errors: { ...state.errors, [id]: '' } }) }));
   const work = (async () => { await before; return ask(request); })(); underWay.set(id, work.catch(() => undefined)); const answer = await work;
   // A read that something waits for has been replaced already: neither its end nor its error is shown then.
-  if (useCloudStore.getState().busy[id] === busy) useCloudStore.setState((state) => ({ busy: { ...state.busy, [id]: undefined }, errors: { ...state.errors, [id]: 'error' in answer ? (quiet && answer.code === 'CLOUD_BUSY' ? state.errors[id] ?? '' : answer.error) : '' } }));
+  if (useCloudStore.getState().busy[id] === busy) {
+    const shown = useCloudStore.getState().errors[id] ?? ''; const kept = quiet && ('error' in answer ? answer.code === 'CLOUD_BUSY' : shown !== readErrors.get(id)); const error = kept ? shown : 'error' in answer ? answer.error : '';
+    if (busy === 'reading' && !kept) { if (error) readErrors.set(id, error); else readErrors.delete(id); }
+    if (busy === 'reading' && watched?.id === id) { if ('value' in answer) watched.failures = 0; else if (answer.code !== 'CLOUD_BUSY') watched.failures++; }
+    useCloudStore.setState((state) => ({ busy: { ...state.busy, [id]: undefined }, errors: { ...state.errors, [id]: error } }));
+  }
+  endedAt.set(id, Date.now()); if (watched?.id === id) readNext(watched);
   return 'value' in answer ? answer.value : null;
 }
+const pending = (id: string) => { const now = session(id); return Boolean(now && (now.state === 'working' || now.asked)); };
 
 /**
- * When a session is read by itself: after something was asked of it, at growing distances and only until it has answered,
- * since each read of a Claude Code session uses a little of the plan. In seconds.
+ * When a session that is not on the screen is read by itself: after something was asked of it, at growing distances and
+ * only until it has answered, since each read of a Claude Code session uses a little of the plan. In seconds.
  */
 export const FOLLOW = [8, 45, 120, 300, 600];
 const followed = new Map<string, ReturnType<typeof setTimeout>>();
+const unfollow = (id: string) => { clearTimeout(followed.get(id)); followed.delete(id); };
 export function follow(id: string, step = 0) {
-  clearTimeout(followed.get(id)); followed.delete(id); if (step >= FOLLOW.length) return;
-  followed.set(id, setTimeout(() => { void checkCloud(id, true).then(() => { const now = session(id); if (now && (now.state === 'working' || now.asked)) follow(id, step + 1); else followed.delete(id); }); }, FOLLOW[step] * 1000));
+  unfollow(id); if (watched?.id === id) { if (!step) { watched.failures = 0; readNext(watched); } return; } if (step >= FOLLOW.length) return;
+  followed.set(id, setTimeout(() => { void checkCloud(id, true).then(() => { if (pending(id)) follow(id, step + 1); else followed.delete(id); }); }, FOLLOW[step] * 1000));
+}
+
+/** The session on the screen is read this long after the last thing done with it ended, while it works and the window can be seen: 240 times an hour at most. */
+export const WATCH = 15_000;
+/** Reads that failed in a row, after which only the person starts another: each uses some of the plan, and what is wrong is seldom over by itself. */
+const GIVE_UP = 2;
+interface Watched { id: string; failures: number; shown: boolean; timer?: ReturnType<typeof setTimeout> }
+let watched: Watched | null = null;
+/** The next read of the session on the screen. What is under way with it calls this again at its end, so there are never two. */
+function readNext(mine: Watched) {
+  const { id } = mine; clearTimeout(mine.timer); if (!mine.shown || mine.failures >= GIVE_UP || !pending(id) || useCloudStore.getState().busy[id]) return;
+  const last = endedAt.get(id) ?? (Date.parse(session(id)?.checkedAt ?? '') || 0);
+  // Never longer than that, also when the clock was set back.
+  mine.timer = setTimeout(() => { if (pending(id)) void checkCloud(id, true); }, Math.min(WATCH, Math.max(0, last + WATCH - Date.now())));
+}
+/** Follows a session while its view is shown, in place of `follow`, which takes it over again when the view is left. */
+export function watchCloud(id: string): () => void {
+  unfollow(id); const mine: Watched = { id, failures: 0, shown: true }; watched = mine; readNext(mine);
+  const unhear = window.codingHub?.onWindowShown?.((shown) => { mine.shown = shown; readNext(mine); });
+  return () => {
+    unhear?.(); clearTimeout(mine.timer); if (watched === mine) watched = null;
+    // A read under way may well say that it is done.
+    void Promise.resolve(underWay.get(id)).then(() => { if (watched?.id !== id && !followed.has(id) && mine.failures < GIVE_UP && pending(id)) follow(id, 1); });
+  };
 }
 export const checkCloud = (id: string, quiet = false) => act(id, 'reading', { action: 'cloud-check', id }, quiet);
 export const earlierCloud = (id: string) => act(id, 'earlier', { action: 'cloud-earlier', id });
@@ -70,7 +104,7 @@ export async function applyCloud(id: string) {
 export const openCloudSite = (id: string) => ask({ action: 'cloud-open', id });
 export const seenCloud = (id: string) => { if (session(id)?.unread) void ask({ action: 'cloud-seen', id }); };
 export const renameCloud = (id: string, title: string) => ask({ action: 'cloud-rename', id, title });
-export async function removeCloud(id: string) { clearTimeout(followed.get(id)); followed.delete(id); underWay.delete(id); await ask({ action: 'cloud-remove', id }); if (useSidebar.getState().cloud === id) useSidebar.setState({ cloud: null }); }
+export async function removeCloud(id: string) { unfollow(id); underWay.delete(id); endedAt.delete(id); readErrors.delete(id); await ask({ action: 'cloud-remove', id }); if (useSidebar.getState().cloud === id) useSidebar.setState({ cloud: null }); }
 
 /** The list, read once for the window; a session still at work when Trace was closed is looked at again. */
 export function useCloudSessions() {

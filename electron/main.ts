@@ -998,6 +998,9 @@ function sendToRenderer(channel: string, value: unknown, owner?: number): boolea
     target.send(channel, value); return true;
   } catch { hostHealth?.record('renderer-event-delivery-failed', channel); return false; }
 }
+let locked = false;
+/** Tells the window whether it can be seen, which the page cannot know (backgroundThrottling). A check's hidden window counts as seen. */
+function tellShown() { if (window && !window.isDestroyed()) sendToRenderer(IPC_CHANNELS.windowShown, !locked && (TEST_HIDDEN || (window.isVisible() && !window.isMinimized()))); }
 function reportStorageError(message: string) { sendToRenderer(IPC_CHANNELS.storageError, message); }
 /**
  * On a Mac, installing Trace.app does not replace the copy named AI Coding Hub.app from before the rename (Windows'
@@ -1659,6 +1662,7 @@ function createWindow(hidden = false) {
   current.webContents.once('did-finish-load', () => current.webContents.setZoomLevel(0));
   // Whether a screen reader runs (Electron turns accessibility support on for one), after every load, so terminals build xterm's accessibility tree.
   current.webContents.on('did-finish-load', () => sendToRenderer(IPC_CHANNELS.screenReader, app.isAccessibilitySupportEnabled()));
+  current.webContents.on('did-finish-load', tellShown); current.on('show', tellShown); current.on('hide', tellShown); current.on('minimize', tellShown); current.on('restore', tellShown);
   // A window that loaded or reloaded is told where each of its running channels is in its turn (Working or Ready).
   current.webContents.on('did-finish-load', () => manager.resendTurns(owner));
   const owner = current.webContents.id;
@@ -1818,6 +1822,7 @@ else app.whenReady().then(() => {
   // About once a second: a main process blocked 250 ms or more is recorded with the job that ran (see timed()).
   mainStalls.start((ms, job) => hostHealth?.stall('main', 'main-stall', ms, job));
   powerMonitor.on('suspend', () => mainStalls.skip()); powerMonitor.on('resume', () => { mainStalls.skip(); linked?.resumed(); connector?.wake(); });
+  powerMonitor.on('lock-screen', () => { locked = true; tellShown(); }); powerMonitor.on('unlock-screen', () => { locked = false; tellShown(); });
   powerMonitor.on('on-ac', () => awake.apply()); powerMonitor.on('on-battery', () => awake.apply());
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu()));
   // The kept process lister starts a few seconds in, so the first Stop does not wait for PowerShell to start (windows-tree.ts).

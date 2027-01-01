@@ -115,6 +115,8 @@ export interface CodingHubHost {
   windowsBuild?: number | null;
   /** Whether the OS reports a screen reader (Electron's accessibility support), now and when it changes: terminals then build xterm's accessibility tree. Called at once with the latest value. */
   onScreenReader?(listener: (on: boolean) => void): () => void;
+  /** Whether the window can be seen, now and when it changes: not while it is hidden or minimized or the computer is locked. The page cannot tell (`backgroundThrottling: false`). Called at once with the latest value. */
+  onWindowShown?(listener: (shown: boolean) => void): () => void;
   workbench(request: WorkbenchRequest): Promise<HostResult<WorkbenchResponse>>;
   coaching(request: CoachingRequest): Promise<HostResult<CoachingResponse>>;
   /** Claude Design handoff import into a project; unused by the window until the planned Claude tab. */
@@ -262,6 +264,7 @@ export const IPC_CHANNELS = {
   updates: 'coding-hub:updates',
   updateStatus: 'coding-hub:update-status',
   screenReader: 'coding-hub:screen-reader',
+  windowShown: 'coding-hub:window-shown',
   hub: 'coding-hub:hub',
   usage: 'coding-hub:usage',
   openRepository: 'coding-hub:open-repository',

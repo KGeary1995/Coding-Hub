@@ -23,11 +23,15 @@ function windowsBuild(): number | null {
 /** The OS's screen reader as the host last said (it says so after each page load and on every change): kept here, as the page's own listeners may start after the first word. */
 let screenReader = false; const screenReaderListeners = new Set<(on: boolean) => void>();
 ipcRenderer.on('coding-hub:screen-reader', (_event, on: unknown) => { screenReader = on === true; for (const listener of screenReaderListeners) listener(screenReader); });
+/** Whether the window can be seen, kept in the same way. */
+let windowShown = true; const windowShownListeners = new Set<(shown: boolean) => void>();
+ipcRenderer.on('coding-hub:window-shown', (_event, shown: unknown) => { windowShown = shown === true; for (const listener of windowShownListeners) listener(windowShown); });
 
 // Sandbox preloads cannot require project modules; keep the allowlisted channel literal here.
 const host: CodingHubHost = {
   windowsBuild: windowsBuild(),
   onScreenReader: (listener) => { screenReaderListeners.add(listener); listener(screenReader); return () => { screenReaderListeners.delete(listener); }; },
+  onWindowShown: (listener) => { windowShownListeners.add(listener); listener(windowShown); return () => { windowShownListeners.delete(listener); }; },
   workbench: (request) => ipcRenderer.invoke('coding-hub:workbench', request),
   coaching: (request) => ipcRenderer.invoke('coding-hub:coaching', request),
   designs: (request) => ipcRenderer.invoke('coding-hub:designs', request),

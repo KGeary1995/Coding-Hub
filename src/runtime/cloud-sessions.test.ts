@@ -9,7 +9,7 @@ import { chatDrafts } from '../state/chat-store';
 import { CLOUD_DEFAULT, useCloudChoice, useCloudStore } from '../state/cloud-store';
 import { openChannel, openCloud, showGrid, showNew, stageNow, useSidebar } from '../state/sidebar';
 import { createSession, useWorkspaceStore } from '../state/workspace-store';
-import { addCloud, applyCloud, changeCloud, checkCloud, continueHere, follow, FOLLOW, removeCloud, sendCloud, startInCloud } from './cloud-sessions';
+import { addCloud, applyCloud, changeCloud, checkCloud, continueHere, follow, FOLLOW, removeCloud, sendCloud, startInCloud, WATCH, watchCloud } from './cloud-sessions';
 import { DEFAULT_CHOICE, useNewChannel, modelKey } from './new-channel';
 
 const one = (change: Partial<CloudSession> = {}): CloudSession => ({ id: 'c1', engine: 'claude', remote: 'session_0123456789', url: 'https://claude.ai/code/session_0123456789', directory: '/alpha', title: 'Failing tests', createdAt: '2026-12-28T00:00:00Z', state: 'done', checkedAt: null, unread: false, items: [], ...change });
@@ -76,6 +76,60 @@ describe('a session in the cloud', () => {
   });
   it('is asked for another model or effort, and never for the model’s own effort', async () => { await changeCloud('c1', { model: 'opus', effort: null }); expect(requests()[0]).toEqual({ action: 'cloud-model', id: 'c1', model: 'opus' }); await changeCloud('c1', { effort: null }); expect(requests()).toHaveLength(1); });
   it('does one thing at a time', async () => { let done!: (value: unknown) => void; bench.workbenchAsk.mockReturnValueOnce(new Promise((resolve) => { done = resolve; })); const first = checkCloud('c1'); expect(await checkCloud('c1')).toBeNull(); expect(requests()).toHaveLength(1); done(answers(one())); await first; });
+});
+
+describe('a session on the screen', () => {
+  const working = one({ state: 'working' }); const failure = { ok: false, error: { code: 'CLOUD_READ', message: 'Not read.' } }; const checks = () => requests().filter((request) => request.action === 'cloud-check').length;
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms); let leave: (() => void) | undefined; let shown: (on: boolean) => void; let heard: number;
+  const open = (session = working) => { useCloudStore.setState({ sessions: [{ ...session, checkedAt: session.checkedAt ?? new Date().toISOString() }] }); leave = watchCloud('c1'); };
+  beforeEach(() => {
+    heard = 0; bench.workbenchAsk.mockResolvedValue(answers(working));
+    vi.stubGlobal('window', { codingHub: { projectTools, onWindowShown: (listener: (on: boolean) => void) => { heard++; shown = listener; listener(true); return () => { heard--; }; } } });
+  });
+  afterEach(() => { leave?.(); leave = undefined; });
+
+  it('is read 15 seconds after the last read ended, never two at once', async () => {
+    open(); await pass(WATCH - 1); expect(checks()).toBe(0); let done!: (value: unknown) => void; bench.workbenchAsk.mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+    await pass(1); expect(checks()).toBe(1); await pass(60_000); expect(checks()).toBe(1); done(answers(working)); await pass(WATCH - 1); expect(checks()).toBe(1); await pass(1); expect(checks()).toBe(2);
+  });
+  it('is read for as long as it works, a Codex task too, and no longer', async () => {
+    const task = one({ engine: 'codex', state: 'working' }); bench.workbenchAsk.mockResolvedValue(answers(task)); open(task); await pass(3_600_000); expect(checks()).toBe(240);
+    bench.workbenchAsk.mockResolvedValue(answers(one({ engine: 'codex', state: 'failed' }))); await pass(WATCH); expect(checks()).toBe(241); await pass(3_600_000); leave!(); await pass(3_600_000); expect(checks()).toBe(241);
+  });
+  it('is read while a change is asked for and not yet answered, and not when it does nothing', async () => {
+    open(one()); await pass(600_000); expect(checks()).toBe(0); leave!(); bench.workbenchAsk.mockResolvedValue(answers(one({ asked: { model: 'opus' } }))); open(one({ asked: { model: 'opus' } })); await pass(WATCH); expect(checks()).toBe(1);
+    bench.workbenchAsk.mockResolvedValue(answers(one({ model: 'opus' }))); await pass(600_000); expect(checks()).toBe(2);
+  });
+  it('is not read while the window is hidden, and at once when it is back after longer than that', async () => {
+    open(); await pass(5_000); shown(false); await pass(5_000); shown(true); await pass(4_999); expect(checks()).toBe(0); await pass(1); expect(checks()).toBe(1);
+    shown(false); await pass(3_600_000); expect(checks()).toBe(1); shown(true); await pass(0); expect(checks()).toBe(2);
+  });
+  it('stops after two failed reads in a row, with why, until Check now, a message or opening it again', async () => {
+    bench.workbenchAsk.mockResolvedValueOnce(failure).mockResolvedValueOnce(answers(working)).mockResolvedValue(failure); open(); await pass(WATCH * 3); expect(checks()).toBe(3); await pass(3_600_000); expect(checks()).toBe(4); expect(useCloudStore.getState().errors.c1).toBe('Not read.');
+    shown(false); shown(true); await pass(WATCH); expect(checks()).toBe(4); await checkCloud('c1'); await pass(3_600_000); expect(checks()).toBe(6);
+    bench.workbenchAsk.mockResolvedValueOnce(answers(working)); await sendCloud('c1', 'Go on'); await pass(3_600_000); expect(checks()).toBe(8);
+    leave!(); await pass(3_600_000); expect(checks()).toBe(8); open(); await pass(3_600_000); expect(checks()).toBe(10);
+  });
+  it('takes a read the host was too busy for as none', async () => { bench.workbenchAsk.mockResolvedValue({ ok: false, error: { code: 'CLOUD_BUSY', message: 'Busy.' } }); open(); await pass(WATCH * 4); expect(checks()).toBe(4); expect(useCloudStore.getState().errors.c1 ?? '').toBe(''); });
+  it('leaves why a message did not arrive where it is, and takes away only why a read failed', async () => {
+    open(); bench.workbenchAsk.mockResolvedValueOnce({ ok: false, error: { code: 'CLOUD_SEND', message: 'It is archived.' } }); await sendCloud('c1', 'Go on'); await pass(WATCH); expect(checks()).toBe(1); expect(useCloudStore.getState().errors.c1).toBe('It is archived.');
+    bench.workbenchAsk.mockResolvedValueOnce(failure); await pass(WATCH); expect(useCloudStore.getState().errors.c1).toBe('Not read.'); await pass(WATCH); expect(useCloudStore.getState().errors.c1).toBe('');
+  });
+  it('counts from a message sent during a read, which waits for that read', async () => {
+    const waits: ((answer: unknown) => void)[] = []; open(); bench.workbenchAsk.mockImplementation(() => new Promise((resolve) => waits.push(resolve))); await pass(WATCH); const sending = sendCloud('c1', 'Go on'); await pass(30_000); expect(requests().map((request) => request.action)).toEqual(['cloud-check']);
+    waits[0](answers(working)); await pass(30_000); expect(requests().map((request) => request.action)).toEqual(['cloud-check', 'cloud-send']); waits[1](answers(working)); await sending; await pass(WATCH - 1); expect(checks()).toBe(1); await pass(1); expect(checks()).toBe(2); waits[2](answers(working)); await pass(0); bench.workbenchAsk.mockResolvedValue(answers(working));
+  });
+  it('takes over from the reads after a start, and hands them back when it is left', async () => {
+    useCloudStore.setState({ sessions: [one({ state: 'working', checkedAt: new Date().toISOString() })] }); follow('c1'); leave = watchCloud('c1'); await pass(FOLLOW[0] * 1000); expect(checks()).toBe(0); await pass(WATCH - FOLLOW[0] * 1000); expect(checks()).toBe(1); expect(heard).toBe(1);
+    leave(); expect(heard).toBe(0); await pass(FOLLOW[1] * 1000 - 1); expect(checks()).toBe(1); await pass(1); expect(checks()).toBe(2); await pass(3_600_000); expect(checks()).toBe(FOLLOW.length);
+  });
+  it('is not read twice when it is opened or left during a read', async () => {
+    let done!: (value: unknown) => void; const slow = () => bench.workbenchAsk.mockReturnValueOnce(new Promise((resolve) => { done = resolve; }));
+    useCloudStore.setState({ sessions: [working] }); follow('c1'); slow(); await pass(FOLLOW[0] * 1000); open(); await pass(1_000); done(answers(working)); await pass(WATCH - 1); expect(checks()).toBe(1); slow(); await pass(1); expect(checks()).toBe(2);
+    leave!(); done(answers(one())); await pass(3_600_000); expect(checks()).toBe(2);
+  });
+  it('is read again within that time after the clock was set back', async () => { open(one({ state: 'working', checkedAt: new Date(Date.now() + 86_400_000).toISOString() })); await pass(WATCH); expect(checks()).toBe(1); });
+  it('is not read once it is removed', async () => { open(); bench.workbenchAsk.mockResolvedValue(answers()); await removeCloud('c1'); await pass(3_600_000); leave!(); await pass(3_600_000); expect(checks()).toBe(0); });
 });
 
 describe('Continue on this computer', () => {
