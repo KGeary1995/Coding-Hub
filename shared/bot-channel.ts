@@ -70,6 +70,17 @@ function outside(word: string, folder: string): boolean {
   });
 }
 /**
+ * Whether the words after `sed -n` only print lines of files in `folder`: one script, or each after an `-e` of its own, then the
+ * files. A script is a line, a range or `$`, and `p`: any other could write or run something (`w`, `e`, `s///e`), and so could
+ * another option (`-i`, `-f`), wherever it stands. A file is a path by its name alone, so a link is followed, as the checks do. Not with a
+ * name that is standard input (`-`), which would wait, or that PowerShell reads as a variable (`@name`).
+ */
+function printsLines(words: readonly string[], folder: string): boolean {
+  if (!/[^\\/]/.test(folder)) return false; const scripts: string[] = []; let at = 0;
+  if (words[0] === '-e') for (; words[at] === '-e'; at += 2) scripts.push(words[at + 1] ?? ''); else scripts.push(words[at++] ?? '');
+  const files = words.slice(at); return scripts.every((script) => /^(?:\d+(?:,(?:\d+|\$))?|\$)p$/.test(script)) && files.length > 0 && files.every((file) => /^[^-@]/.test(file) && !outside(file, folder));
+}
+/**
  * Whether a word of a `gh` command may name another repository than the one it runs in: `-R`, `--repo`, a pull request's or an
  * issue's web address, or a search of a repository, an owner or an organization. The computer's sign-in may read private
  * ones the channel's agent, or an assistant that controls it, was never given.
@@ -100,7 +111,7 @@ const RUNS_ANOTHER: readonly [RegExp, RegExp][] = [
 ];
 /**
  * Whether a request to approve, made while nobody is asked, is one of the read-only commands or tools the bot's own routines
- * may use (`routineAllowance`), or one of `BUILD_RULES`. Trace reads the command itself, so it is strict: one plain command,
+ * may use (`routineAllowance`), printing lines (`PRINT_RULE`), or one of `BUILD_RULES`. Trace reads the command itself, so it is strict: one plain command,
  * with nothing outside quotes a shell would act on, none that opens a browser or an editor, watches for changes or is left running, and
  * one that builds names no place outside `folder`, where it runs, nor, by the options known for it, another program to run. GitHub's read the project's own repository only, and `repos`
  * (owner/name) when given: those a bot's own routine watches, never for an agent's message. What it cannot read for sure is declined.
@@ -112,8 +123,9 @@ export function allowedAlone(rules: readonly string[], tool: string, input: unkn
   const shell = windows ?? SHELL.exec(given); const words = wordsOf((shell ? shell.slice(1).find((part) => part !== undefined)! : given).trim()); if (!words?.length) return false;
   const starts = (name: string) => name.split(' ').every((part, at) => words[at]?.plain && words[at].text === part);
   const named = rules.filter((rule) => { if (!rule.startsWith('Bash(')) return false; const [name] = allowedCommands([rule]); return starts(name) && (rule.endsWith(':*)') || words.length === name.split(' ').length); });
-  if (!named.length) return false;
-  const build = !named.some((rule) => !BUILD_RULES.includes(rule)); const all = words.map((word) => word.text);
+  if (!named.length) return false; const all = words.map((word) => word.text);
+  if (starts('sed')) return starts('sed -n') && printsLines(all.slice(2), folder);
+  const build = !named.some((rule) => !BUILD_RULES.includes(rule));
   if (build && starts('git commit')) { const files = commitFiles(all.slice(2)); return files !== null && !files.some((word) => outside(word, folder)); }
   if (all.some((word) => /^--watch/.test(word) && !word.endsWith('=false'))) return false;
   // Of GitHub's commands, `-w` opens a browser too; for `gh run list` it names a workflow.
@@ -132,11 +144,13 @@ export function allowedAlone(rules: readonly string[], tool: string, input: unkn
  * in that copy, naming nothing outside it (`allowedAlone`). No push, fetch or merge, and nothing of GitHub's.
  */
 export const BUILD_RULES: readonly string[] = [...safeActionRules(), ...['git switch -c', 'git checkout -b', 'git add', 'git commit'].map((command) => `Bash(${command}:*)`)];
+/** Printing lines of files in the bot's own folder (`printsLines`), on every such message, as its own tools read those files anyway (a link that leads out of the folder aside). A rule of the list, so the bot is told of it, and what else uses `allowedAlone` (gh-check.ts) has none of it. */
+export const PRINT_RULE = 'Bash(sed -n:*)';
 /** What the bot is told of it beforehand, with the commands it may run. `builds`: it may change files in its own copy. */
 export function aloneNote(rules: readonly string[], builds = false): string {
   const commands = allowedCommands(rules.filter((rule) => rule.startsWith('Bash(')));
   return [`Nobody is asked to approve anything while you work on this: what you may not do by yourself is declined at once. ${builds ? 'The person lets you change files for such a request, only in your own folder, which is your own copy of the project: do the work there, on a branch of its own, run its checks and commit it, with the message after `-m` in straight quotes. Never push, merge, release or write on GitHub. ' : ''}You can read the project: use your own tools for reading and searching files, and Git's commands that only read.`,
-    commands.length ? `You may also run ${commands.map((command) => `\`${command}\``).join(', ')}.${commands.some((command) => command.startsWith('gh ')) ? ' GitHub’s only for this project’s own repository: name none, give no web address, and search with plain words, without quotes, brackets or OR inside.' : ''}` : '', 'Run one plain command at a time, in your folder and not in the background; a line that joins several is likely to be declined. Do not try to get something declined another way: say what you could not do.', builds ? '' : 'If the work needs a change, describe it exactly, so that the person can tell you to make it.'].filter(Boolean).join(' ');
+    commands.length ? `You may also run ${commands.map((command) => `\`${command}\``).join(', ')}.${commands.some((command) => command.startsWith('gh ')) ? ' GitHub’s only for this project’s own repository: name none, give no web address, and search with plain words, without quotes, brackets or OR inside.' : ''}${rules.includes(PRINT_RULE) ? ' `sed -n` only prints lines of files in your folder, by number: `sed -n \'1,40p\' src/a.ts`, or `sed -n -e \'1,40p\' -e \'60,80p\' src/a.ts`.' : ''}` : '', 'Run one plain command at a time, in your folder and not in the background; a line that joins several is likely to be declined. Do not try to get something declined another way: say what you could not do.', builds ? '' : 'If the work needs a change, describe it exactly, so that the person can tell you to make it.'].filter(Boolean).join(' ');
 }
 /**
  * The message itself, fenced as data as a job from another bot is: the agent may have read outside text, and what it

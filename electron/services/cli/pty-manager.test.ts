@@ -16,7 +16,7 @@ import { SEED } from '../chat/chat-tape';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BUILD_RULES } from '../../../shared/bot-channel';
+import { BUILD_RULES, PRINT_RULE } from '../../../shared/bot-channel';
 import type { DiscoveredEngine } from './discovery';
 import { AUTH_TIMED_OUT } from './auth-status';
 import { canSymlink } from '../hub/symlink.fixture';
@@ -732,7 +732,8 @@ describe('Chat channels', () => {
         ? { type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: command === null ? 'Write' : 'Bash', input: command === null ? { file_path: '/elsewhere/a.txt', content: 'x' } : { command } } }
         : command === null ? { id, method: 'item/fileChange/requestApproval', params: { grantRoot: '/elsewhere' } } : { id, method: 'item/commandExecution/requestApproval', params: { command: `/bin/zsh -lc '${command}'`, cwd } }) + '\n');
         const line = lines().find((item) => engine === 'claude' ? item.response?.request_id === id : item.id === id && item.result); return engine === 'claude' ? line?.response?.response?.behavior : { accept: 'allow', decline: 'deny' }[line?.result?.decision ?? '']; };
-      const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn(sessionId, 'edits', head, undefined, false, BUILD_RULES); manager.chat(1, { action: 'send', sessionId, runId, text: `${head}\n\nFix it.`, images: [] });
+      const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn(sessionId, 'edits', head, undefined, false, [...BUILD_RULES, PRINT_RULE]); manager.chat(1, { action: 'send', sessionId, runId, text: `${head}\n\nFix it.`, images: [] });
+      for (const [command, said] of [['sed -n -e 1,40p -e 60,80p src/a.ts', 'allow'], ['sed -n 5p ../main/a.ts', 'deny'], ['sed -n -i 5p src/a.ts', 'deny']]) expect(ask(command), `${engine}: ${command}`).toBe(said);
       // With slashes, as a shell reads them: a plain backslash is none of a path's there.
       for (const command of [`git add ${cwd.replace(/\\/g, '/')}/a.ts`, 'git commit -m x', 'npm test']) expect(ask(command), `${engine}: ${command}`).toBe('allow');
       for (const command of ['git add ../main/a.ts', 'git push', 'git commit -m x --no-verify', null]) expect(ask(command), `${engine}: ${command}`).toBe('deny');
@@ -1673,11 +1674,12 @@ describe('custom agent runs (docs/custom-agents.md)', () => {
     const host = (manager as unknown as { tableHost(): { run(runId: string): { engine: string; agentName?: string; permissions?: string } | null } }).tableHost();
     expect(host.run(session.runId)).toMatchObject({ engine: 'custom', agentName: 'Fake ACP', permissions: 'full' });
     // A channel's message: nobody is asked, as with Claude Code and Codex.
-    const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn('acp1', 'ask', head, undefined, false, ['Bash(gh pr view:*)']); manager.chat(1, { action: 'send', sessionId: 'acp1', runId: session.runId, text: `${head}\n\nCheck it.`, images: [] }); answer('session/set_mode', {});
+    const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn('acp1', 'ask', head, undefined, false, ['Bash(gh pr view:*)', PRINT_RULE]); manager.chat(1, { action: 'send', sessionId: 'acp1', runId: session.runId, text: `${head}\n\nCheck it.`, images: [] }); answer('session/set_mode', {});
     const ask = (id: number, command: string, more: Record<string, unknown> = {}, call: Record<string, unknown> = {}) => { processes[0].data(JSON.stringify({ jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 'S1', toolCall: { toolCallId: `t${id}`, kind: 'execute', title: command, rawInput: { command, ...more }, ...call }, options: [{ optionId: 'yes', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }] } }) + '\n'); return (written().find((line) => line.id === id && !line.method) as { result?: { outcome?: { optionId?: string } } } | undefined)?.result?.outcome?.optionId; };
     expect([ask(901, 'gh pr view 12'), ask(902, 'git push')]).toEqual(['yes', 'no']);
     // Only in the chat's own folder, and with nothing Trace does not know.
     expect([ask(903, 'gh pr view 12', { cwd: process.cwd(), timeout: 1000, description: 'Look' }), ask(904, 'gh pr view 12', { workdir: '.' }), ask(905, 'gh pr view 12', { cwd: os.tmpdir() }), ask(906, 'gh pr view 12', { workdir: '..' }), ask(907, 'gh pr view 12', { env: { GH_REPO: 'x/y' } }), ask(908, 'gh pr view 12', {}, { locations: [{ path: os.tmpdir() }] })]).toEqual(['yes', 'yes', 'no', 'no', 'no', 'no']);
+    expect([ask(940, "sed -n -e '1,40p' -e '60,80p' package.json"), ask(941, 'sed -n 5p ../a.ts'), ask(942, 'sed -i 5p package.json'), ask(943, 'sed -n 5p package.json', { cwd: os.tmpdir() })], 'printing lines').toEqual(['yes', 'no', 'no', 'no']);
     // Whatever kind it gives a command: Trace goes by the tool's name.
     for (const [n, title] of ['Shell', 'Bash'].entries()) expect([ask(910 + n * 3, 'gh pr view 12', {}, { kind: 'other', title }), ask(911 + n * 3, 'gh pr view 12', { cwd: os.tmpdir() }, { kind: 'other', title }), ask(912 + n * 3, 'gh pr view 12', { cwd: os.tmpdir() }, { kind: undefined, title })], title).toEqual(['yes', 'no', 'no']);
     

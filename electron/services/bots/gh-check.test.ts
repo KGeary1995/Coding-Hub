@@ -23,6 +23,7 @@ describe('a routine’s gh commands in a Claude Code run on its own', () => {
   });
   it('allows nothing when it cannot read the request or its rules, and takes no rule but gh’s', () => {
     const line = JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'gh pr view 12' } }); for (const [rules, input] of [[undefined, line], ['', line], ['%%', line], [word, ''], [word, '{"tool_name":'], [word, 'null'], [word, '{"tool_name":"Bash"}']] as const) expect(ghAnswer(rules, input)).toBe(''); for (const odd of [null, 7, [], {}, { rules: 'Bash(gh pr view:*)' }]) expect(ghAnswer(Buffer.from(JSON.stringify(odd)).toString('base64url'), line)).toBe('');
+    const printing = ghHooks({ command: 'x', args: [] }, [...RULES, 'Bash(sed -n:*)']).PreToolUse[0].hooks[0].args[0]; for (const rules of [word, printing]) expect(ghAnswer(rules, JSON.stringify({ tool_name: 'Bash', cwd: process.cwd(), tool_input: { command: 'sed -n 5p package.json' } })), 'nor what a channel’s message may run').toBe('');
     const other = ghHooks({ command: 'x', args: [] }, ['Bash(git push:*)', 'Write']).PreToolUse[0].hooks[0].args[0]; expect(ghAnswer(other, JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git push' } }))).toBe(''); expect(ghAnswer(other, JSON.stringify({ tool_name: 'Write', tool_input: {} }))).toBe('');
   });
   for (const name of ['gh check ', 'José 李 ']) it(`starts its script as plain Node with the rules and the request, from a folder such as “${name.trim()}”, on this system`, () => {

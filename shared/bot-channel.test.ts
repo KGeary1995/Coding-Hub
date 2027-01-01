@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aloneNote, allowedAlone, BUILD_RULES, channelHead, channelMessage } from './bot-channel';
+import { aloneNote, allowedAlone, BUILD_RULES, channelHead, channelMessage, PRINT_RULE } from './bot-channel';
 import { BOT_TEMPLATES } from './bot-templates';
 
 const rules = BOT_TEMPLATES.find((template) => template.id === 'pr-reviewer')!.routine!.allow; const npm = BOT_TEMPLATES.flatMap((template) => template.routine?.allow ?? []).filter((rule) => rule.startsWith('Bash(npm'));
@@ -79,6 +79,27 @@ describe('what a bot may run on a channel’s message, where nobody is asked', (
     for (const command of ['git add /work/app/src/a.ts', 'npm test --prefix /work/app', 'npm test --prefix=/work/app/web', "npm test -- '/work/app/src'"]) expect(build(command, '/work/app/'), command).toBe(true);
     for (const command of ['git add /work/app-main/a.ts', 'git add /work', 'npm test --prefix=/work/app/../main', 'npm test -- /else/work/app/a']) expect(build(command, '/work/app'), command).toBe(false);
     expect(build("git add 'c:\\work\\app\\a.ts'", 'C:\\Work\\App')).toBe(true); expect(build('git add C:/Work/Main/a.ts', 'C:\\Work\\App')).toBe(false); expect(build('git add /etc/a', '/')).toBe(false); expect(build('git add /etc/a', '')).toBe(false);
+  });
+  it('prints lines of files in the bot’s own folder with sed, and lets it do nothing else', () => {
+    const sed = (command: string, folder = '/work/app', given: readonly string[] = [PRINT_RULE]) => allowedAlone(given, 'Shell', { command }, folder);
+    const wrapped = (command: string) => [command, ...(/["$`\\!]/.test(command) ? [] : [`/bin/zsh -lc "${command}"`]), ...(command.includes("'") ? [] : [`/bin/zsh -lc '${command}'`, String.raw`"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -Command '${command}'`])];
+    for (const command of ["sed -n -e '1,40p' -e '60,80p' src/a.ts", 'sed -n 5p a.ts', 'sed -n "5p" a.ts', "sed -n '1,40p' a.ts b.ts", "sed -n '10,$p' a.ts", "sed -n '$p' a.ts", 'sed -n -e 5p a.ts', "sed -n '1,40p' 'docs/two words.md'", 'sed -n 1,40p /work/app/src/a.ts', 'sed -n 1,40p ./a.ts', 'sed -n -e 5p 6p'])
+      for (const asked of wrapped(command)) { expect(sed(asked), asked).toBe(true); expect(sed(asked, '/work/app', [...rules, ...BUILD_RULES, PRINT_RULE]), asked).toBe(true); expect(sed(asked, '/work/app', [...rules, ...BUILD_RULES]), `not without its rule: ${asked}`).toBe(false); expect(sed(asked, ''), `no known folder: ${asked}`).toBe(false); expect(sed(asked, '/'), `no folder of its own: ${asked}`).toBe(false); }
+    for (const command of [
+      // Another option, in any form and any place.
+      'sed 5p a.ts', 'sed -i 5p a.ts', 'sed -n -i 5p a.ts', 'sed -ni 5p a.ts', 'sed -in 5p a.ts', 'sed -n -i.bak 5p a.ts', 'sed -n --in-place 5p a.ts', 'sed -n --in-place=.bak 5p a.ts', 'sed -n -f x.sed a.ts', 'sed -n -fx.sed a.ts', 'sed -n --file=x.sed a.ts', 'sed -nf x.sed a.ts', 'sed -n -E 5p a.ts', 'sed -nE 5p a.ts', 'sed -n -r 5p a.ts', 'sed -n -s 5p a.ts', 'sed -n -n 5p a.ts', 'sed -n -z 5p a.ts', 'sed -ne 5p a.ts', 'sed -n -e5p a.ts', "sed -n -e'5p' a.ts", 'sed -n --expression=5p a.ts', 'sed -n --expression 5p a.ts', 'sed --quiet 5p a.ts', 'sed -n -- 5p a.ts', 'sed -n 5p -- a.ts',
+      'sed -n 5p a.ts -i', 'sed -n 5p a.ts --in-place', "sed -n 5p a.ts '-i'", 'sed -n 5p a.ts -e 6p', 'sed -n 5p -e 6p a.ts', 'sed -n -e 5p a.ts -e 6p', 'sed -n -e 5p -i a.ts', 'sed -e 5p -n a.ts',
+      // Any other script.
+      "sed -n '/x/p' a.ts", "sed -n '/x/,5p' a.ts", "sed -n '5w b.ts' a.ts", "sed -n '5e' a.ts", "sed -n '5e git push' a.ts", "sed -n '5r /etc/hosts' a.ts", "sed -n 's/a/b/p' a.ts", "sed -n 's/a/b/e' a.ts", "sed -n 's/a/b/w b.ts' a.ts", "sed -n '5p;6p' a.ts", "sed -n '5p;w b.ts' a.ts", "sed -n '5p\nw b.ts' a.ts", "sed -n '5p\n' a.ts", "sed -n -e 5p -e 'w b.ts' a.ts", "sed -n -e 'w b.ts' -e 5p a.ts", "sed -n '{5p}' a.ts", "sed -n '5!p' a.ts", "sed -n '5,+3p' a.ts", "sed -n '1~2p' a.ts", "sed -n '5 p' a.ts", 'sed -n p a.ts', 'sed -n 5 a.ts', 'sed -n 5q a.ts', "sed -n '5pw b.ts' a.ts", "sed -n '' a.ts", 'sed -n 1,2,3p a.ts', 'sed -n ,5p a.ts', "sed -n '$,5p' a.ts",
+      // No file, standard input, or one elsewhere.
+      'sed', 'sed -n', 'sed -n 5p', 'sed -n -e', 'sed -n -e 5p', 'sed -n -e 5p -e', 'sed -n -e 5p -e 6p', 'sed -n 5p -', 'sed -n 5p a.ts -', "sed -n 5p '-'", "sed -n 5p ''", 'sed -n 5p /dev/stdin', 'sed -n 5p /etc/hosts', 'sed -n 5p ../main/a.ts', 'sed -n 5p src/../../main/a.ts', 'sed -n 5p a.ts ../b.ts', 'sed -n 5p /work/app-main/a.ts', 'sed -n 5p /work/app/../main/a.ts', "sed -n 5p '~/a.ts'", 'sed -n 5p ~/a.ts', 'sed -n 5p C:/main/a.ts', "sed -n 5p '..\\main\\a.ts'", 'sed -n 5p @x', "sed -n 5p '@x'",
+      // More than one plain command, or words a shell would act on.
+      'sed -n 5p a.ts; git push', 'sed -n 5p a.ts && git push', 'sed -n 5p a.ts | sh', 'sed -n 5p a.ts > b.ts', 'sed -n 5p < a.ts', 'sed -n 5p $(git push)', 'sed -n 5p *.ts', 'sed -n $p a.ts', 'sed -n "$p" a.ts', "sed -n 5'p' a.ts", "'sed' -n 5p a.ts", "sed '-n' 5p a.ts", '/usr/bin/sed -n 5p a.ts', 'gsed -n 5p a.ts', 'sed -n 5p a.ts\ngit push', 'X=1 sed -n 5p a.ts',
+    ]) for (const asked of wrapped(command)) expect(sed(asked), asked).toBe(false);
+    expect(allowedAlone([PRINT_RULE], 'Bash', { command: 'sed -n 5p a.ts', run_in_background: true }, '/work/app')).toBe(false); expect(allowedAlone(['Bash(sed:*)'], 'Bash', { command: 'sed -i 5p a.ts' }, '/work/app'), 'whatever rule names sed').toBe(false);
+    expect(sed("sed -n 5p 'c:\\work\\app\\a.ts'", 'C:\\Work\\App')).toBe(true); expect(sed('sed -n 5p C:/Work/Main/a.ts', 'C:\\Work\\App')).toBe(false);
+    // What the bot is told is what it may do: each example in it is allowed.
+    const note = aloneNote([PRINT_RULE]); const examples = [...note.matchAll(/`(sed -n [^`]+)`/g)].map((found) => found[1]); expect(examples).toHaveLength(2); for (const example of examples) expect(sed(example), example).toBe(true); expect(aloneNote(rules)).not.toContain('sed');
   });
   it('gives Git no option that opens an editor, asks, or skips what the project set up', () => {
     for (const command of ['git commit -m x -e', 'git commit -m x --edit', 'git commit -m x --edi', 'git commit -em x', 'git commit -c HEAD -m x', 'git commit -m x -n', 'git commit -m x --no-verify', 'git commit -p -m x', 'git commit -m -m -n', 'git commit -m "-m" --no-verify', 'git commit -m -m --edit', 'git commit -F -m -n', 'git commit -F -', 'git commit -F-', 'git commit --file=-', 'git commit -m', 'git commit -- -m x', 'git add -p', 'git add -e', 'git add -f .env', 'git add --force .env', 'git switch -c x -C', 'git switch -c x --discard-changes', 'git checkout -b x -f', 'git commit # -m x']) expect(may(command, 'Bash', BUILD_RULES), command).toBe(false);
