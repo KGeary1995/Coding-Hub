@@ -3,7 +3,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { IPty, IPtyForkOptions } from 'node-pty';
 import type { AgentConfig, ChannelConfig, CLIEngineConfig, CustomChannelConfig, PermissionLevel, SeatEngine } from '../../../shared/types';
@@ -24,7 +24,7 @@ import type { AttentionKind } from '../../../shared/terminal-approval';
 import { ScreenReader } from './screen-reader';
 import { conptyOptions, nodePty, ptyProcessEnded } from './native-pty';
 import { CHAT_ARGS, ClaudeStream, type ChatStream } from '../chat/claude-stream';
-import { CodexStream, type CodexThreadOptions } from '../chat/codex-stream';
+import { CodexStream, withinFolder, type CodexThreadOptions } from '../chat/codex-stream';
 import { GeminiStream } from '../chat/gemini-stream';
 import { GEMINI_MEMORY_SERVER } from '../hub/gemini-plugin';
 import { handoffRequest, handoffTag } from '../../../shared/hub';
@@ -286,6 +286,11 @@ export function atRest(table: RoundTableState | null) {
 function askMessage(event: Extract<ChatEvent, { type: 'permission' }>) { const asked = askedQuestions(event.toolName, event.input)?.[0]; return cleanMessage(asked ? `Question: ${asked.question}` : `Approve ${event.toolName}${event.description ? `: ${event.description}` : ''}`); }
 /** What a chat's request is: a question it asks, a plan to approve, or a tool to allow. */
 const askKind = (event: Extract<ChatEvent, { type: 'permission' }>): AttentionKind => askedQuestions(event.toolName, event.input)?.length ? 'question' : event.toolName === 'ExitPlanMode' ? 'plan' : 'permission';
+/**
+ * Whether every file a command would print is an ordinary one that is really in the run's folder, links followed: one in it may lead out,
+ * as on a branch someone else wrote. Names count from `from`, the folders the request says it runs in (from each, when it says more than one), else the run's own.
+ */
+const printable = (files: readonly string[], folder: string, from: readonly string[] = [folder]) => from.every((start) => files.every((name) => { const file = path.resolve(start, name); try { return withinFolder(file, folder) && statSync(file).isFile(); } catch { return false; } }));
 
 export class PtyManager {
   private runs = new Map<string, ManagedRun>();
@@ -918,7 +923,7 @@ export class PtyManager {
       // One whose message has not gone yet says nothing of the turn under way: the one before it does.
       let now = event.type === 'permission' ? this.caps.get(sessionId) : undefined; while (now && !now.sent && !now.table) now = now.prior;
       if (event.type === 'permission' && now?.alone && now.sent && !now.table) {
-        const allow = !event.beyond && allowedAlone(now.alone, event.tool ?? event.toolName, event.input, run.session.cwd); run.chat?.answer(event.requestId, allow, false, undefined, allow ? undefined : DECLINED_ALONE, 'trace');
+        const { cwd } = run.session; const allow = !event.beyond && allowedAlone(now.alone, event.tool ?? event.toolName, event.input, cwd, [], (files) => printable(files, cwd, event.folders)); run.chat?.answer(event.requestId, allow, false, undefined, allow ? undefined : DECLINED_ALONE, 'trace');
         if (!allow) emit({ type: 'notice', text: `Declined ${askMessage(event).replace(/^(Approve|Question:) /, '')}: nobody is asked while the bot works on a channel’s message. Write here to be asked.` }); return;
       }
       if (event.type === 'permission') { const handled = this.tables.observe({ sessionId, runId, event }) ?? this.chains.observe({ sessionId, runId, event }); if (handled !== null) { if (handled) emit({ type: 'notice', text: handled }); return; } }

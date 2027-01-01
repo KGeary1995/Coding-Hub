@@ -316,7 +316,7 @@ export class CodexStream implements ChatStream {
           (params.availableDecisions == null || (Array.isArray(params.availableDecisions) && params.availableDecisions.includes('accept'))) &&
           Object.entries(params).every(([key, value]) => value == null || COMMAND_KEYS.includes(key)) && panelRead(command);
         const beyond = Boolean(params.cwd && !withinFolder(text(params.cwd), this.options.cwd)) || (params.kind != null && params.kind !== 'command') || (params.environmentId != null && params.environmentId !== 'local') || Object.entries(params).some(([key, value]) => value != null && !COMMAND_KEYS.includes(key));
-        if (!auto) this.emit({ type: 'permission', requestId, toolName: 'Shell', description: text(params.reason) || command, input: { command, ...(groupable ? { panelReadDirectory: this.options.cwd, panelGitRead: groupable } : {}) }, canAllowEdits: true, ...(beyond ? { beyond: true as const } : {}) });
+        if (!auto) this.emit({ type: 'permission', requestId, toolName: 'Shell', description: text(params.reason) || command, input: { command, ...(groupable ? { panelReadDirectory: this.options.cwd, panelGitRead: groupable } : {}) }, canAllowEdits: true, ...(beyond ? { beyond: true as const } : {}), ...(text(params.cwd) && params.cwd !== this.options.cwd ? { folders: [text(params.cwd)] } : {}) });
       } else if (method === 'item/fileChange/requestApproval' || method === 'applyPatchApproval') {
         const exact = method === 'item/fileChange/requestApproval' && this.options.approvalScope && fileApproval.safeParse(params).success &&
           params.threadId === this.threadId && params.turnId === this.turnId;

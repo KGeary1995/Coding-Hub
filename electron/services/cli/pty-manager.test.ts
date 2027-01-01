@@ -16,7 +16,7 @@ import { SEED } from '../chat/chat-tape';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BUILD_RULES } from '../../../shared/bot-channel';
+import { BUILD_RULES, PRINT_RULE } from '../../../shared/bot-channel';
 import type { DiscoveredEngine } from './discovery';
 import { AUTH_TIMED_OUT } from './auth-status';
 import { canSymlink } from '../hub/symlink.fixture';
@@ -732,12 +732,47 @@ describe('Chat channels', () => {
         ? { type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: command === null ? 'Write' : 'Bash', input: command === null ? { file_path: '/elsewhere/a.txt', content: 'x' } : { command } } }
         : command === null ? { id, method: 'item/fileChange/requestApproval', params: { grantRoot: '/elsewhere' } } : { id, method: 'item/commandExecution/requestApproval', params: { command: `/bin/zsh -lc '${command}'`, cwd } }) + '\n');
         const line = lines().find((item) => engine === 'claude' ? item.response?.request_id === id : item.id === id && item.result); return engine === 'claude' ? line?.response?.response?.behavior : { accept: 'allow', decline: 'deny' }[line?.result?.decision ?? '']; };
-      const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn(sessionId, 'edits', head, undefined, false, BUILD_RULES); manager.chat(1, { action: 'send', sessionId, runId, text: `${head}\n\nFix it.`, images: [] });
+      const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn(sessionId, 'edits', head, undefined, false, [...BUILD_RULES, PRINT_RULE]); manager.chat(1, { action: 'send', sessionId, runId, text: `${head}\n\nFix it.`, images: [] });
+      for (const [command, said] of [['sed -n -e 1,40p -e 60,80p package.json', 'allow'], ['sed -n 5p ../main/a.ts', 'deny'], ['sed -n -i 5p package.json', 'deny']]) expect(ask(command), `${engine}: ${command}`).toBe(said);
       // With slashes, as a shell reads them: a plain backslash is none of a path's there.
       for (const command of [`git add ${cwd.replace(/\\/g, '/')}/a.ts`, 'git commit -m x', 'npm test']) expect(ask(command), `${engine}: ${command}`).toBe('allow');
       for (const command of ['git add ../main/a.ts', 'git push', 'git commit -m x --no-verify', null]) expect(ask(command), `${engine}: ${command}`).toBe('deny');
       expect(chats.some((chat) => chat.event.type === 'permission')).toBe(false);
     }
+  });
+  it('prints on a channel’s message only ordinary files that are really in the run’s folder (Claude Code, Codex and an added agent)', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-print-')); const app = path.join(root, 'app'); const sub = path.join(app, 'sub'); fs.mkdirSync(sub, { recursive: true }); fs.mkdirSync(path.join(root, 'other'));
+    for (const file of ['secret.txt', 'other/c.ts', 'app/a.ts', 'app/same.ts', 'app/sub/b.ts']) fs.writeFileSync(path.join(root, file), 'x\n');
+    if (canSymlink) for (const [to, link] of [[path.join(root, 'secret.txt'), 'app/away.ts'], [path.join(root, 'secret.txt'), 'app/sub/same.ts'], [path.join(root, 'other'), 'app/others'], [path.join(app, 'a.ts'), 'app/inside.ts'], [path.join(root, 'nothing'), 'app/broken.ts'], [app, 'link']]) fs.symlinkSync(to, path.join(root, link));
+    const slashed = (folder: string) => folder.replace(/\\/g, '/');
+    try {
+      for (const engine of ['claude', 'codex', 'custom'] as const) for (const cwd of [app, ...(canSymlink ? [path.join(root, 'link')] : [])]) {
+        const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const manager = new PtyManager(() => {}, { discover: async (name) => { const found = engines(name as 'claude' | 'codex'); found.info.supportsPermissions = true; return found; }, customLaunch: async () => ({ file: '/bin/fake-acp', args: ['acp'], env: { PATH: '/bin' }, status: undefined, name: 'Fake ACP', chat: { name: 'Fake ACP', prefix: 'acp', modes: { ask: 'read-only' }, allowEdits: true, mcpServers: [] }, level: 'ask' as const }), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: () => {}, spawnChat: () => pty as unknown as IPty });
+        managers.push(manager); const base = { ...chatRequest(`chat-print-${engine}`), cwd }; const codex = { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null, permissions: 'ask' as const };
+        // A run starts in its folder's real path, and a file's full path is read by that one.
+        const { sessionId, runId, cwd: own } = await manager.start(1, engine === 'claude' ? { ...base, config: { ...base.config, permissions: 'ask' as const } } : { ...base, config: engine === 'codex' ? codex : { engine: 'custom' as const, agentId: 'fake-acp', model: '', chat: true, permissions: 'ask' as const } });
+        const lines = () => pty.write.mock.calls.flatMap(([data]) => String(data).split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { id?: number | string; method?: string; result?: { decision?: string; outcome?: { optionId?: string } }; response?: { request_id?: string; response?: { behavior?: string } } });
+        const settle = (method: string, result: object) => pty.data(JSON.stringify({ jsonrpc: '2.0', id: lines().filter((line) => line.method === method).at(-1)!.id, result }) + '\n');
+        if (engine === 'codex') { pty.data(JSON.stringify({ id: 1, result: {} }) + '\n'); pty.data(JSON.stringify({ id: 2, result: { thread: { id: '01a24cce-b49a-7a41-8dd7-67d166eb3e4f' }, model: 'm' } }) + '\n'); }
+        if (engine === 'custom') { settle('initialize', { protocolVersion: 1, agentCapabilities: {} }); settle('session/new', { sessionId: 'S1', modes: { currentModeId: 'default', availableModes: [] } }); settle('session/set_mode', {}); }
+        const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn(sessionId, 'ask', head, undefined, false, [PRINT_RULE]); manager.chat(1, { action: 'send', sessionId, runId, text: `${head}\n\nCheck it.`, images: [] }); let asked = 700;
+        const tell = (id: number, command: string, folder?: string) => pty.data(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S1', update: { sessionUpdate: 'tool_call', toolCallId: `t${id}`, kind: 'execute', title: 'Shell', rawInput: { command, ...(folder ? { cwd: folder } : {}) } } } }) + '\n');
+        const may = (files: string, folder?: string, told?: string) => { const id = ++asked; const command = `sed -n 5p ${files}`; if (told) tell(id, command, told);
+          pty.data(JSON.stringify(engine === 'claude' ? { type: 'control_request', request_id: String(id), request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command } } }
+            : engine === 'codex' ? { id, method: 'item/commandExecution/requestApproval', params: { command: `/bin/zsh -lc '${command}'`, ...(folder ? { cwd: folder } : {}) } }
+              : { jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 'S1', toolCall: { toolCallId: `t${id}`, kind: 'execute', title: command, rawInput: { command, ...(folder ? { cwd: folder } : {}) } }, options: [{ optionId: 'accept', kind: 'allow_once' }, { optionId: 'decline', kind: 'reject_once' }] } }) + '\n');
+          const line = lines().find((item) => engine === 'claude' ? item.response?.request_id === String(id) : item.id === id && item.result); const said = engine === 'claude' ? line?.response?.response?.behavior : engine === 'codex' ? line?.result?.decision : line?.result?.outcome?.optionId; expect(said, `${engine}: ${files} is answered`).toBeDefined(); return said === 'allow' || said === 'accept'; };
+        const all = (given: string[], ...folder: [string?, string?]) => given.filter((files) => may(files, ...folder)); const where = `${engine} in ${cwd}`;
+        expect(all(['a.ts', './sub/b.ts', 'a.ts sub/b.ts', `${slashed(own)}/a.ts`]), where).toHaveLength(4);
+        expect(all(['gone.ts', 'sub', '.', 'a.ts gone.ts', 'a.ts/b.ts', slashed(own)]), where).toEqual([]);
+        if (canSymlink) { expect(all(['inside.ts', 'same.ts']), where).toHaveLength(2); expect(all(['away.ts', 'a.ts away.ts', 'away.ts a.ts', 'sub/same.ts', 'others/c.ts', 'broken.ts', `${slashed(own)}/away.ts`]), where).toEqual([]); }
+        if (engine === 'claude') continue;
+        // Where its request says it runs in a folder inside, its names count from there; an added agent may say so before it asks.
+        const inner = path.join(cwd, 'sub'); for (const folder of [[inner], ...(engine === 'custom' ? [['sub'], [undefined, 'sub']] : [])] as [string?, string?][]) { expect(all(['b.ts', `${slashed(own)}/a.ts`], ...folder), `${where}, ${folder}`).toHaveLength(2); expect(all(['a.ts', 'sub/b.ts', 'same.ts'].slice(0, canSymlink ? 3 : 2), ...folder), `${where}, ${folder}`).toEqual([]); }
+        // Two places said for one command: it must be one it may print in both.
+        if (engine === 'custom') expect(all(['b.ts', 'a.ts'], cwd, 'sub'), where).toEqual([]);
+      }
+    } finally { await Promise.all(managers.splice(0).map((manager) => manager.dispose())); fs.rmSync(root, { recursive: true, force: true }); }
   });
   it('tells a channel that runs in another folder than the one meant, links followed', async () => {
     const manager = new PtyManager(() => {}, { discover: async () => engines('claude'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawnChat: () => Object.assign(new FakePty(), { onStderr: () => {} }) as unknown as IPty });
@@ -1673,11 +1708,12 @@ describe('custom agent runs (docs/custom-agents.md)', () => {
     const host = (manager as unknown as { tableHost(): { run(runId: string): { engine: string; agentName?: string; permissions?: string } | null } }).tableHost();
     expect(host.run(session.runId)).toMatchObject({ engine: 'custom', agentName: 'Fake ACP', permissions: 'full' });
     // A channel's message: nobody is asked, as with Claude Code and Codex.
-    const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn('acp1', 'ask', head, undefined, false, ['Bash(gh pr view:*)']); manager.chat(1, { action: 'send', sessionId: 'acp1', runId: session.runId, text: `${head}\n\nCheck it.`, images: [] }); answer('session/set_mode', {});
+    const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn('acp1', 'ask', head, undefined, false, ['Bash(gh pr view:*)', PRINT_RULE]); manager.chat(1, { action: 'send', sessionId: 'acp1', runId: session.runId, text: `${head}\n\nCheck it.`, images: [] }); answer('session/set_mode', {});
     const ask = (id: number, command: string, more: Record<string, unknown> = {}, call: Record<string, unknown> = {}) => { processes[0].data(JSON.stringify({ jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 'S1', toolCall: { toolCallId: `t${id}`, kind: 'execute', title: command, rawInput: { command, ...more }, ...call }, options: [{ optionId: 'yes', kind: 'allow_once' }, { optionId: 'no', kind: 'reject_once' }] } }) + '\n'); return (written().find((line) => line.id === id && !line.method) as { result?: { outcome?: { optionId?: string } } } | undefined)?.result?.outcome?.optionId; };
     expect([ask(901, 'gh pr view 12'), ask(902, 'git push')]).toEqual(['yes', 'no']);
     // Only in the chat's own folder, and with nothing Trace does not know.
     expect([ask(903, 'gh pr view 12', { cwd: process.cwd(), timeout: 1000, description: 'Look' }), ask(904, 'gh pr view 12', { workdir: '.' }), ask(905, 'gh pr view 12', { cwd: os.tmpdir() }), ask(906, 'gh pr view 12', { workdir: '..' }), ask(907, 'gh pr view 12', { env: { GH_REPO: 'x/y' } }), ask(908, 'gh pr view 12', {}, { locations: [{ path: os.tmpdir() }] })]).toEqual(['yes', 'yes', 'no', 'no', 'no', 'no']);
+    expect([ask(940, "sed -n -e '1,40p' -e '60,80p' package.json"), ask(941, 'sed -n 5p ../a.ts'), ask(942, 'sed -i 5p package.json'), ask(943, 'sed -n 5p package.json', { cwd: os.tmpdir() })], 'printing lines').toEqual(['yes', 'no', 'no', 'no']);
     // Whatever kind it gives a command: Trace goes by the tool's name.
     for (const [n, title] of ['Shell', 'Bash'].entries()) expect([ask(910 + n * 3, 'gh pr view 12', {}, { kind: 'other', title }), ask(911 + n * 3, 'gh pr view 12', { cwd: os.tmpdir() }, { kind: 'other', title }), ask(912 + n * 3, 'gh pr view 12', { cwd: os.tmpdir() }, { kind: undefined, title })], title).toEqual(['yes', 'no', 'no']);
     

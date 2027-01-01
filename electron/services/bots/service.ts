@@ -48,7 +48,7 @@ import { maskedUrl, type WebhookDestination, type WebhookInput, type WebhookPayl
 import { BotNotifier, fullBody, OUTSIDE_LABEL } from './notify';
 import { redactSecrets } from './threats';
 import { HANDOFF_ROUTINE, handoffHead, handoffInstruction, handoffMessage, leadHandoffInstruction, leadReviewInstruction, MAX_CHAIN_STEPS, MAX_JOB_CHARS, MAX_LEAD_HANDOFFS, MAX_ROOM_JOBS, MAX_ROOM_STEPS, parseHandoff, parseLeadHandoffs, type HandoffSettings } from '../../../shared/bot-handoff';
-import { CHANNEL_ROUTINE, channelHead, channelLabel, channelMessage, channelTrigger, BUILD_RULES, MAX_CHANNEL_MESSAGE, MAX_CHANNEL_WAITING } from '../../../shared/bot-channel';
+import { CHANNEL_ROUTINE, channelHead, channelLabel, channelMessage, channelTrigger, BUILD_RULES, MAX_CHANNEL_MESSAGE, MAX_CHANNEL_WAITING, PRINT_RULE } from '../../../shared/bot-channel';
 import { chainOf, channelRoutineId, channelSenderId, handoffRoutineId, HandoffLog, jobHash, roomRoutineId, type HandoffEntry, type HandoffRefusal } from './handoff';
 import { panelEvidence, panelRevision } from './panel-revision';
 import { citationOf, isPanel, panelKey, panelState, panelInstructions, synthesis, PANEL_LIMIT, type Panel } from './panel';
@@ -811,8 +811,8 @@ export class BotService {
     try { this.handoffs.queued(ref, item.id); } catch { /* Only for a catch-up, which these have none of. */ }
     void this.pump().catch(() => {}); return { name: called, ahead };
   }
-  /** What a bot may run without asking on a channel's message, where nobody is asked: the read-only commands of its own routines, and where it may build, the project's checks and its own commits. */
-  private channelRules(bot: Bot, builds: boolean): readonly string[] { return [...new Set([...bot.routines.flatMap((routine) => routineAllowance(routine)), ...(builds ? BUILD_RULES : [])])]; }
+  /** What a bot may run without asking on a channel's message, where nobody is asked: the read-only commands of its own routines, printing lines of its folder's files, and where it may build, the project's checks and its own commits. */
+  private channelRules(bot: Bot, builds: boolean): readonly string[] { return [...new Set([...bot.routines.flatMap((routine) => routineAllowance(routine)), PRINT_RULE, ...(builds ? BUILD_RULES : [])])]; }
   /**
    * Whether a bot may change files for an agent that messages it: the person let it, it may edit at all, and it works in a
    * copy of the project that Git's files confirm, not the main checkout. Looked at for each message. Not an added agent:
