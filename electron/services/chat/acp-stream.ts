@@ -1,6 +1,7 @@
 import { ModelUse } from './model-use';
 import { formQuestions, QuestionRequests } from './questions';
 import { randomUUID } from 'node:crypto';
+import { statSync } from 'node:fs';
 import path from 'node:path';
 import { STOPPED, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, shortenText, type ChatEvent, type ChatHistoryMessage, type ChatImage, type ModelChange, type StopBy, type SubagentStep } from '../../../shared/chat';
 import { STALE_GATEWAY } from './hermes-gateway';
@@ -97,10 +98,11 @@ export function hermesSubagentStep(type: string, payload: Record<string, unknown
 }
 /** What a command's request may hold besides the command, and where it may say it runs. */
 const COMMAND_KEYS = ['command', 'CommandLine', 'description', 'timeout', 'timeout_ms', 'run_in_background']; const FOLDER_KEYS = ['cwd', 'Cwd', 'workdir', 'working_dir', 'working_directory', 'workingDirectory', 'directory'];
-/** Whether a command asks for more than to run in the chat's folder (`beyond`, as for Codex): it names another folder, or something Trace does not know, which could be one or the command's environment. */
+const isFolder = (place: string) => { try { return statSync(place).isDirectory(); } catch { return false; } };
+/** Whether a command asks for more than to run in the chat's folder (`beyond`, as for Codex): it names another folder, two commands, or something Trace does not know, which could be a folder or the command's environment. */
 function beyondCommand(input: Record<string, unknown>, places: readonly string[], folder: string) {
   const here = (given: unknown) => typeof given === 'string' && !climbs(given) && withinFolder(path.resolve(folder, given), folder);
-  return !places.every(here) || Object.entries(input).some(([key, value]) => value != null && value !== '' && (FOLDER_KEYS.includes(key) ? !here(value) : !COMMAND_KEYS.includes(key)));
+  return !places.every(here) || (input.command != null && input.CommandLine != null && input.command !== input.CommandLine) || Object.entries(input).some(([key, value]) => value != null && value !== '' && (FOLDER_KEYS.includes(key) ? !here(value) : !COMMAND_KEYS.includes(key)));
 }
 /** `safeCommands`: the person's "Let agents run safe commands without asking" (on unless false). */
 export interface AcpOptions { cwd: string; model?: string; resumeId?: string; /** A side question's copy: the session to fork (ACP `session/fork`, unstable in the spec; Hermes Agent offers it). */ forkOf?: string; permissions?: PermissionLevel; confirmMs?: number; safeCommands?: boolean; /** Where its run tag comes from (random); a replay gives the same one (runner step 2). */ ids?: () => string; /** A turn went out in this session (`running`), or its answer came (Hermes runs turns in its gateway, which outlive the program: hermes-gateway.ts). */ onTurn?: (sessionId: string, running: boolean) => void }
@@ -616,7 +618,8 @@ export class AcpStream implements ChatStream {
     // Everything it said of this command counts, as what it then runs is not known: a folder named only once, or another command than the one asked for.
     const said = [...this.told.get(text(call.toolCallId)) ?? [], { input, paths }, { input: record(call.rawInput), paths: this.paths(call) }]; const command = (given: Record<string, unknown>) => given.command ?? given.CommandLine;
     const beyond = ['Shell', 'Bash'].includes(toolName) && said.some((one) => beyondCommand(one.input, one.paths, this.options.cwd) || (command(one.input) !== undefined && command(one.input) !== command(input)));
-    const folders = [...new Set(said.flatMap((one) => FOLDER_KEYS.map((key) => text(one.input[key])).filter(Boolean).map((folder) => path.resolve(this.options.cwd, folder))))];
+    // Where it may run: the folders it names, as its place too (a file there is only what it works on).
+    const places = (given: string[]) => given.map((place) => path.resolve(this.options.cwd, place)); const folders = [...new Set(said.flatMap((one) => [...places(FOLDER_KEYS.map((key) => text(one.input[key])).filter(Boolean)), ...places(one.paths).filter(isFolder)]))];
     this.emit({ type: 'permission', requestId, toolName, description: paths.length ? paths.join(', ') : title, input, canAllowEdits: false, ...(beyond ? { beyond: true as const } : {}), ...(folders.some((folder) => folder !== path.resolve(this.options.cwd)) ? { folders } : {}), ...(text(call.toolCallId) ? { toolUseId: text(call.toolCallId) } : {}) });
   }
 }

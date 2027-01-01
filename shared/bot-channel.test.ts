@@ -111,7 +111,7 @@ describe('what a bot may run on a channel’s message, where nobody is asked', (
     for (const command of ['gh pr view 12,-R,other/private', 'gh pr view 12, -R', 'sed -n 1,40p a.ts', 'sed -n 5p a.ts,away.ts', 'git add a.ts,b.ts', 'npm test a,b']) {
       for (const shell of shells) expect(may(shell(command)), shell(command)).toBe(false);
       // An added agent names no shell: on Windows it may be PowerShell.
-      expect(may(command), `an added agent on Windows: ${command}`).toBe(false);
+      for (const folder of ['C:\\work\\app', '\\\\server\\share\\app']) expect(may(command, folder), `an added agent in ${folder}: ${command}`).toBe(false);
     }
     for (const command of ['gh pr view 12', 'sed -n "1,40p" a.ts', 'sed -n -e "1,40p" -e "60,80p" "a,b.ts"', 'git add "a,b.ts"', 'git commit -m "Fix a, b"']) { for (const shell of shells) expect(may(shell(command)), shell(command)).toBe(true); expect(may(command), command).toBe(true); }
     // A tool an added agent titles Bash is no more than any shell.
