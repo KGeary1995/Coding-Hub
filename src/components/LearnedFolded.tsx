@@ -43,7 +43,7 @@ export function LearnedFolded<T extends LearnedLook>({ items, from, onUndo, busy
   const part = (key: string, name: string, count: number, own: readonly T[]) => {
     const last = until[key]; const shown = Math.max(Math.min(STEP, own.length), last === undefined ? 0 : own.filter((item) => item.at >= last).length); const left = own.length - shown;
     return <details key={key} className="learned-part" open={open.has(key)} onToggle={(event) => { const on = event.currentTarget.open; turn(key, on); if (on && last === undefined) reach(key, own, STEP); }}><summary><span>{name} ({count})</span></summary>{rows(own.slice(0, shown), own)}
-      {left > 0 && <button type="button" className="quiet-button small" onClick={() => { fresh.current = keyOf(own[shown]); reach(key, own, shown + STEP); }}>{left > STEP ? `Show ${STEP} more (${left} left)` : `Show ${left} more`}</button>}</details>;
+      {left > 0 && <button type="button" className="quiet-button small" onClick={() => { fresh.current = keyOf(own[shown]); reach(key, own, shown + STEP); }}>Show {Math.min(STEP, left)} more</button>}</details>;
   };
   const words = lessonsWords(parts); const line = words || none;
   return <div className="learned-parts" ref={root} tabIndex={-1} role="group" aria-label="What it learned">

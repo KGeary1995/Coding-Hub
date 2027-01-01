@@ -42,13 +42,13 @@ describe('lessons in effect, folded', () => {
   const ids = (name: string) => [...part(name).querySelectorAll('li[data-learned]')].map((item) => item.getAttribute('data-learned')); const more = (name: string) => part(name).querySelector<HTMLButtonElement>(':scope > button'); const press = (name: string) => act(async () => { const button = more(name)!; button.focus(); button.click(); });
   const day = (n: number, change: Partial<LearnedItem> = {}) => one(n, { at: new Date(2026, 0, n, 12).toISOString(), ...change }); const many = (count: number, change: Partial<LearnedItem> = {}) => Array.from({ length: count }, (_, index) => day(index + 1, change));
   it('shows a long part ten at a time, and gives the focus to the first new row', async () => {
-    await draw(many(28)); await open(part('Review')); expect(ids('Review')).toEqual(Array.from({ length: 10 }, (_, index) => `l${25 - index}`)); expect(more('Review')!.textContent).toBe('Show 10 more (15 left)');
+    await draw(many(28)); await open(part('Review')); expect(ids('Review')).toEqual(Array.from({ length: 10 }, (_, index) => `l${25 - index}`)); expect(more('Review')!.textContent).toBe('Show 10 more');
     await press('Review'); expect(ids('Review')).toHaveLength(20); expect(document.activeElement).toBe(row('l15').querySelector('summary')); expect(more('Review')!.textContent).toBe('Show 5 more');
     await press('Review'); expect(ids('Review')).toHaveLength(25); expect(document.activeElement).toBe(row('l5').querySelector('summary')); expect(more('Review')).toBeNull();
     await draw(many(13)); expect(more('Review')).toBeNull(); expect(ids('Review')).toHaveLength(10);
   });
   it('keeps what is shown when newer ones come and when one is undone', async () => {
-    await draw(many(28)); await open(part('Review')); await draw(many(30)); expect(ids('Review')).toEqual(Array.from({ length: 12 }, (_, index) => `l${27 - index}`)); expect(more('Review')!.textContent).toBe('Show 10 more (15 left)');
+    await draw(many(28)); await open(part('Review')); await draw(many(30)); expect(ids('Review')).toEqual(Array.from({ length: 12 }, (_, index) => `l${27 - index}`)); expect(more('Review')!.textContent).toBe('Show 10 more');
     await press('Review'); expect(ids('Review').at(-1)).toBe('l6'); await open(row('l6')); await undo('l6'); await draw(many(30).filter((item) => item.id !== 'l6')); expect(ids('Review').at(-1)).toBe('l7'); expect(document.activeElement).toBe(row('l7').querySelector('summary')); expect(more('Review')!.textContent).toBe('Show 5 more');
   });
   it('shows undone ones ten at a time too', async () => { await draw(many(12, { status: 'undone' })); expect(ids('Undone')).toHaveLength(10); await open(part('Undone')); await press('Undone'); expect(ids('Undone')).toHaveLength(12); expect(document.activeElement).toBe(row('l2').querySelector('summary')); });
