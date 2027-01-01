@@ -271,9 +271,9 @@
 /* The message box takes a line of its own, with Attach files, Stop and Send, under 560 px: beside every button (Side question makes five) it was
    left 32 to 80 px wide, with no room for its words (before 1.110.0 this began at 300 px). */
 @container (max-width: 560px) and (not (min-height: 420px)) {
-  .chat-input-row:has(> .chat-permissions-wrap) { flex-wrap: wrap; }
-  /* An empty line before the box: by its width alone it stood beside few buttons and pushed Attach files and Send under itself. */
-  .chat-input-row:has(> .chat-permissions-wrap)::before { content: ""; order: 1; flex: 0 0 100%; margin-top: -8px; }
+  /* An empty line before the box: by its width alone it stood beside few buttons and pushed Attach files and Send under itself. The gap is on both its sides, so half of the usual 8px. */
+  .chat-input-row:has(> .chat-permissions-wrap) { flex-wrap: wrap; row-gap: 4px; }
+  .chat-input-row:has(> .chat-permissions-wrap)::before { content: ""; order: 1; flex: 0 0 100%; }
   .chat-input-row:has(> .chat-permissions-wrap) :is(.chat-input-box, .chat-input-box ~ .chat-icon) { order: 2; }
 }
 /* A chat with the height for it: the box takes a row of its own, two lines tall, and its buttons stand under it with Attach files, Stop and
