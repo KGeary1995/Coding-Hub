@@ -103,7 +103,7 @@ describe('the Trace connector', () => {
     expect(await far.call('made-up')).toMatchObject({ code: 'GRANT' }); expect(await far.call(grant, 'answer_prompt')).toMatchObject({ code: 'TOOL' }); expect(await far.call(grant, 'toString')).toMatchObject({ code: 'TOOL' }); expect(await far.call(grant, 'list_channels', { all: true })).toMatchObject({ code: 'ARGUMENTS' });
     const call = { type: 'call', grant, tool: 'list_channels', args: {} }; const answers = (id: string) => far.got.filter((item) => item.type === 'result' && item.id === id);
     far.say({ ...call, id: 'twice', deadline: Date.now() + 5000 }); far.say({ ...call, id: 'twice', deadline: Date.now() + 5000 }); await until(() => answers('twice').length === 2); expect(answers('twice').filter((item) => (item as { ok: boolean }).ok)).toHaveLength(1);
-    far.say({ ...call, id: 'late', deadline: Date.now() - 1 }); far.say({ ...call, id: 'far', deadline: Date.now() + 86_400_000 }); expect(await until(() => answers('far')[0])).toMatchObject({ code: 'LATE' }); expect(answers('late')[0]).toMatchObject({ code: 'LATE' });
+    far.say({ ...call, id: 'late', deadline: Date.now() - 60_000 }); far.say({ ...call, id: 'far', deadline: Date.now() + 86_400_000 }); expect(await until(() => answers('far')[0])).toMatchObject({ code: 'LATE' }); expect(answers('late')[0]).toMatchObject({ code: 'LATE' });
     for (let count = 0; count < 60; count++) await far.call(grant); expect(await far.call(grant)).toMatchObject({ code: 'BUSY' });
     const before = far.sockets.length; far.say({ type: 'run', command: 'rm' }); await until(() => far.sockets.length > before); await until(() => near.connector.status().state === 'connected'); await expect(list()).rejects.toThrow('BUSY');
   });

@@ -4,8 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CloudSession } from '../../../shared/cloud-sessions';
 
-const did = vi.hoisted(() => [] as unknown[][]);
-vi.mock('../../runtime/cloud-sessions', () => new Proxy({}, { has: () => true, get: (_, name) => name === 'then' ? undefined : (...args: unknown[]) => { did.push([name, ...args]); return name === 'watchCloud' ? () => { did.push(['left', ...args]); } : Promise.resolve(true); }, getOwnPropertyDescriptor: () => ({ configurable: true, enumerable: true }), ownKeys: () => ['watchCloud','applyCloud', 'changeCloud', 'checkCloud', 'continueHere', 'earlierCloud', 'openCloudSite', 'seenCloud', 'sendCloud', 'removeCloud', 'renameCloud'] }));
+const did = vi.hoisted(() => [] as unknown[][]); /** When the earlier messages were read: in the app they are in the list by then. */ const earlier = vi.hoisted(() => ({ read: Promise.resolve() as Promise<void> }));
+vi.mock('../../runtime/cloud-sessions', () => new Proxy({}, { has: () => true, get: (_, name) => name === 'then' ? undefined : (...args: unknown[]) => { did.push([name, ...args]); return name === 'watchCloud' ? () => { did.push(['left', ...args]); } : name === 'earlierCloud' ? earlier.read : Promise.resolve(true); }, getOwnPropertyDescriptor: () => ({ configurable: true, enumerable: true }), ownKeys: () => ['watchCloud','applyCloud', 'changeCloud', 'checkCloud', 'continueHere', 'earlierCloud', 'openCloudSite', 'seenCloud', 'sendCloud', 'removeCloud', 'renameCloud'] }));
 vi.mock('../../runtime/use-native-host', () => ({ startSession: async () => {}, removeChannel: () => {}, closeChannel: async () => true, stopSession: async () => true }));
 vi.mock('../../runtime/chat-model', () => ({ changeModel: async () => null, useChatModels: () => ({ models: [{ id: 'opus', name: 'Opus' }, { id: 'sonnet', name: 'Sonnet' }], defaults: { model: 'local-default', effort: 'max' }, error: '' }) }));
 import { useCloudStore } from '../../state/cloud-store';
@@ -67,8 +67,8 @@ describe('a Claude Code session in the cloud', () => {
       await show(session(many(10))); await scroll(800); await scroll(300); await act(async () => { useCloudStore.setState({ drafts: { c1: 'Go on' } }); }); await act(async () => { button('Send').click(); }); await act(async () => { useCloudStore.setState({ said: { c1: ['Go on'] } }); }); expect(thread().scrollTop).toBe(1100);
     });
     it('leaves what is read where it is when earlier messages come in above', async () => {
-      await show(session(many(3), { earlier: true })); await scroll(50); await act(async () => { button('Show earlier messages').click(); useCloudStore.setState((state) => ({ sessions: [...state.sessions] })); });
-      await show(session(many(8), { earlier: true })); expect(thread().scrollTop).toBe(550); await show(session(many(9), { earlier: true })); expect(thread().scrollTop).toBe(550);
+      let read!: () => void; earlier.read = new Promise((done) => { read = done; }); await show(session(many(3), { earlier: true })); await scroll(50); await act(async () => { button('Show earlier messages').click(); useCloudStore.setState((state) => ({ sessions: [...state.sessions] })); });
+      await show(session(many(8), { earlier: true })); read(); expect(thread().scrollTop).toBe(550); await show(session(many(9), { earlier: true })); expect(thread().scrollTop).toBe(550);
     });
   });
   it('says one that is gone is gone', async () => { useCloudStore.setState({ sessions: [], loaded: true }); await act(async () => { root.render(<CloudView id="c9" />); }); expect(page.textContent).toContain('no longer listed'); });
