@@ -64,7 +64,7 @@ describe('what a bot may run on a channel’s message, where nobody is asked', (
     // PowerShell ends a quoted piece at a curly quote, so what follows one would run.
     const windows = (inner: string, exe = String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`) => `"${exe}" -Command '${inner}'`;
     expect(build(windows('git commit -m "Fix it"'))).toBe(true); expect(build(windows('npm test', String.raw`C:\Program Files\PowerShell\7\pwsh.exe`))).toBe(true);
-    for (const mark of ['\u2018', '\u2019', '\u201a', '\u201b', '\u201c', '\u201d', '\u201e']) { expect(build(windows(`git commit -m "a${mark}; git push ${mark}"`)), mark).toBe(false); expect(build(quote(`"a${mark}; git push ${mark}"`)), mark).toBe(false); }
+    for (const mark of ['\u2018', '\u2019', '\u201a', '\u201b', '\u201c', '\u201d', '\u201e']) { expect(build(windows(`git commit -m "a${mark}; git push ${mark}"`)), mark).toBe(false); expect(build(quote(`"a${mark}; git push ${mark}"`), 'C:\\work\\app'), mark).toBe(false); }
     expect(build(windows('git commit -m "Caf\u00e9"'))).toBe(false); expect(build(quote('"Caf\u00e9"'))).toBe(true);
     // A word quoted in pieces is not what it looks like.
     for (const command of ["gh pr view 12 --we'b'", "gh pr view 12 '--we'b", 'gh pr view 12 -"w"', "gh pr view ''--web", 'gh pr view 12 #x', "'gh' pr view 12", "'gh pr view' 12", 'gh pr view 12 -wRa/b', 'gh pr view "12']) expect(may(command), command).toBe(false);
@@ -118,6 +118,22 @@ describe('what a bot may run on a channel’s message, where nobody is asked', (
     for (const [engine, said] of [['claude', true], ['codex', false], ['custom', false]] as const) expect(may('gh pr view 12,-R,other/private', undefined, toolAsked(engine, 'Bash')), engine).toBe(said); expect(toolAsked('custom', 'WebFetch')).toBe('WebFetch');
     // Other shells keep it one word: Claude Code's Bash on Windows too, and a Mac's or Linux's.
     for (const command of ['sed -n 1,40p a.ts', 'git add a.ts,b.ts']) { expect(may(command, undefined, 'Bash'), command).toBe(true); expect(may(`/bin/bash -lc '${command}'`), command).toBe(true); expect(may(command, '/work/app'), command).toBe(true); }
+  });
+  it('takes a curly quote inside straight ones for a letter, but not where PowerShell may run the command, and nowhere outside them', () => {
+    const build = (command: string, tool = 'Shell', folder = '/work/app') => allowedAlone(BUILD_RULES, tool, { command }, folder); const inBash = (command: string) => build(command, 'Bash'); const onWindows = ['C:\\work\\app', 'c:/work/app', '\\\\server\\share\\app', '//server/share/app'];
+    const shells = [String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, String.raw`C:\Program Files\PowerShell\7\pwsh.exe`].map((program) => (command: string) => `"${program}" -Command '${command}'`);
+    for (const said of ['The bot\u2019s folder', 'Say \u201cyes\u201d', 'a\u2019; git push \u2019', 'a\u201d; git push \u201d']) {
+      for (const command of [`git commit -m "${said}"`, `git commit -m '${said}'`, `git commit -m"${said}"`]) {
+        expect(inBash(command), command).toBe(true); expect(build(command), `an added agent on a Mac: ${command}`).toBe(true);
+        for (const folder of onWindows) { expect(build(command, 'Bash', folder), `Claude Code’s Bash in ${folder}`).toBe(true); expect(build(command, 'Shell', folder), `an added agent in ${folder}`).toBe(false); }
+      }
+      const double = `git commit -m "${said}"`; const single = `git commit -m '${said}'`; const wrapped = ['/bin/zsh', '/bin/bash', 'bash'].flatMap((shell) => [`${shell} -lc '${double}'`, `${shell} -lc "${single}"`]);
+      // On Windows an added agent may write such a line itself, for PowerShell to read: it ends the quoted piece at the curly quote.
+      for (const command of wrapped) { expect(build(command), command).toBe(true); for (const folder of onWindows) expect(build(command, 'Shell', folder), `${folder}: ${command}`).toBe(false); }
+      for (const shell of shells) for (const folder of ['/work/app', ...onWindows]) expect(build(shell(double), 'Shell', folder), shell(double)).toBe(false);
+    }
+    for (const mark of ['\u2018', '\u2019', '\u201a', '\u201b', '\u201c', '\u201d', '\u201e', '\u201f']) for (const command of [`git commit -m ${mark}x${mark}`, `git commit -m x${mark}`, `git commit -m "x"${mark}`, `git commit -m "x"${mark}; git push`, `git commit -m 'x'${mark}; git push ${mark}`, `git commit -m "x" ${mark}`, `git commit -m "x${mark}"; git push`, `git commit -m "x${mark}" && git push`, `git commit -m "x${mark}"\ngit push`, `${mark}git commit -m x${mark}`])
+      for (const asked of [command, ...(command.includes("'") ? [] : [`/bin/zsh -lc '${command}'`, `/bin/bash -lc '${command}'`, ...shells.map((shell) => shell(command))])]) { expect(inBash(asked), asked).toBe(false); for (const folder of ['/work/app', ...onWindows]) expect(build(asked, 'Shell', folder), `${folder}: ${asked}`).toBe(false); }
   });
   it('gives Git no option that opens an editor, asks, or skips what the project set up', () => {
     for (const command of ['git commit -m x -e', 'git commit -m x --edit', 'git commit -m x --edi', 'git commit -em x', 'git commit -c HEAD -m x', 'git commit -m x -n', 'git commit -m x --no-verify', 'git commit -p -m x', 'git commit -m -m -n', 'git commit -m "-m" --no-verify', 'git commit -m -m --edit', 'git commit -F -m -n', 'git commit -F -', 'git commit -F-', 'git commit --file=-', 'git commit -m', 'git commit -- -m x', 'git add -p', 'git add -e', 'git add -f .env', 'git add --force .env', 'git switch -c x -C', 'git switch -c x --discard-changes', 'git checkout -b x -f', 'git commit # -m x']) expect(may(command, 'Bash', BUILD_RULES), command).toBe(false);
