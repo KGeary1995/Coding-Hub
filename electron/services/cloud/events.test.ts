@@ -132,7 +132,23 @@ describe('events of a long session', () => {
   it('waits for what runs in the background until its notice or a turn of its own came', () => {
     const begins = [say('Test it'), event('Claude calls Bash', '{"command":"npm test","run_in_background":true}'), out('Command running in background with ID: b1.')]; const notice = say('<task-notification>\n<summary>Background command finished</summary>\n</task-notification>'); const ends = [event('Claude', 'Done.'), event('turn ended')];
     const waits = (...events: string[]) => { const page = readEvents(events.join('')); return mayGoOn({ engine: 'claude', state: page.state!, items: page.items }, Date.parse('2027-01-01T22:23:00Z')) !== null; };
-    expect(waits(...begins, ...ends)).toBe(true); expect(waits(...begins, notice, ...ends), 'in the same turn').toBe(false); expect(waits(...begins, ...ends, notice, ...ends), 'in a later turn').toBe(false); expect(waits(...begins, ...ends, ...ends), 'without a notice').toBe(false);
+    expect(waits(...begins, ...ends)).toBe(true); expect(waits(...begins, notice, ...ends), 'in the same turn').toBe(false); expect(waits(...begins, ...ends, notice, ...ends), 'in a later turn').toBe(false); expect(waits(...begins, ...ends, ...ends), 'its notice has not come').toBe(true);
     const two = [...begins, ...begins.slice(1)]; expect(waits(...two, ...ends, notice, ...ends), 'one of two').toBe(true); expect(waits(...two, ...ends, notice, notice, ...ends), 'both in one turn').toBe(false); expect(waits(...begins, ...ends, say('Go on'), ...ends), 'written to since').toBe(false);
+  });
+  it('matches a notice to its own command by its ID, and counts turns only for what has none', () => {
+    const begins = (id?: string) => [event('Claude calls Bash', '{"command":"npm test","run_in_background":true}'), out(id ? `Command running in background with ID: ${id}. Output is being written to: /tmp/${id}.output.` : 'Command running in background.')];
+    const notice = (id: string) => say(`<task-notification>\n<task-id>${id}</task-id>\n<summary>Background command finished</summary>\n</task-notification>`); const ends = [event('Claude', 'Done.'), event('turn ended')]; const test = say('Test it'); const on = say('Go on');
+    const waits = (...events: string[]) => events.map((_, at) => at).filter((at) => at > 0).map((at) => { const items = inTurn(events.slice(0, at).join(''), events.slice(at).join('')); return mayGoOn({ engine: 'claude', state: 'done', items }, Date.parse('2027-01-01T22:23:00Z')) !== null; }).reduce((all, one) => { expect(one, 'however the pages fall').toBe(all); return all; });
+    expect(waits(test, ...begins('b1'), ...ends, on, ...begins('b2'), notice('b1'), ...ends), 'the notice of an older one').toBe(true); expect(waits(test, ...begins('b1'), ...ends, on, ...begins('b2'), ...ends, notice('b1'), ...ends), 'in a turn of its own').toBe(true);
+    expect(waits(test, ...begins('b1'), ...ends, on, ...begins('b2'), notice('b1'), ...ends, notice('b2'), ...ends)).toBe(false); expect(waits(test, ...begins('b1'), ...begins('b2'), ...ends, notice('b2'), notice('b2'), ...ends), 'the same one twice').toBe(true);
+    // An agent's result names its ID further on, in the form recorded in chat/fixtures/claude/background.json.
+    const agent = (id: string) => [event('Claude calls Agent', '{"run_in_background":true}'), out(`Async agent launched successfully. (Do not quote the agentId below.)\nagentId: ${id} (internal ID)`)]; expect(waits(test, ...agent('a1f'), ...begins('b1'), ...ends, notice('b1'), ...ends)).toBe(true); expect(waits(test, ...agent('a1f'), ...begins('b1'), ...ends, notice('b1'), ...ends, notice('a1f'), ...ends)).toBe(false);
+    // Without an ID: a turn that came by itself counts, but not one that another's notice brought.
+    expect(waits(test, ...begins(), ...ends)).toBe(true); expect(waits(test, ...begins(), ...ends, ...ends)).toBe(false); expect(waits(test, ...begins(), ...ends, notice('b9'), ...ends), 'of one not known by its ID').toBe(false);
+    expect(waits(test, ...begins(), ...begins('b1'), ...ends, notice('b1'), ...ends)).toBe(true); expect(waits(test, ...begins(), ...begins('b1'), ...ends, notice('b1'), ...ends, ...ends)).toBe(false); expect(waits(test, ...begins('b1'), ...ends, on, ...begins(), notice('b1'), ...ends), 'an older one, and one without an ID').toBe(true);
+  });
+  it('keeps the ID of what a notice is about, also cut short or with backslashes, and takes none from its words', () => {
+    const noted = (text: string) => readEvents(event(EITHER, text, true)).items[0]; expect(noted('<\\task-notification>\n<\\task-id>b1_x-2<\\/task-id>\n<\\summary>Done')).toEqual({ kind: 'note', text: 'Done', at: '2027-01-01T22:22:00.000Z', told: true, task: 'b1_x-2' });
+    expect(noted('<task-notification>\n<summary>It wrote <task-id>b7</task-id></summary>')).not.toHaveProperty('task');
   });
 });

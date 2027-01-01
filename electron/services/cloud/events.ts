@@ -10,7 +10,7 @@ const FOOT = /^\[(no )?more pages · first ([\w-]+) · last ([\w-]+)\]$/;
 /** The label of such an event when the tool does not say which of the two it is. */
 const EITHER = 'tool output or message to Claude';
 /** Messages to Claude that the person did not write: Claude Code's own word of a stop, and of a task in the background. A backslash may stand in a tag. */
-const STOP = /^\[Request interrupted by user(?: for tool use)?\]$/; const NOTIFIED = /^<\\?task-notification>/; const SUMMARY = /<\\?summary>([^]*?)(?:<\\?\/summary>|$)/;
+const STOP = /^\[Request interrupted by user(?: for tool use)?\]$/; const NOTIFIED = /^<\\?task-notification>/; const SUMMARY = /<\\?summary>([^]*?)(?:<\\?\/summary>|$)/; const TASK_ID = /<\\?task-id>\s*([\w-]{1,100})\s*<\\?\/task-id>/;
 const STOPPED = 'The turn was stopped.';
 /** Longest text kept of a message, and of what a tool was given or gave back: the rest is on claude.ai. */
 export const TEXT_LIMIT = 20_000; export const TOOL_LIMIT = 4_000;
@@ -53,7 +53,10 @@ export function readEvents(output: string, waiting: readonly string[] = [], call
     page.state = 'working'; const message = label === 'message to Claude' || label === EITHER;
     if (call) items.push({ kind: 'tool', name: call[1].slice(0, 120), input: kept(TOOL_LIMIT), at });
     else if (message && STOP.test(text)) { page.state = 'failed'; over(); items.push({ kind: 'note', text: STOPPED, at }); }
-    else if (message && NOTIFIED.test(text)) items.push({ kind: 'note', text: SUMMARY.exec(text)?.[1].replace(/\s+/g, ' ').trim().slice(0, 300) || 'A task in the background sent word.', at, told: true });
+    else if (message && NOTIFIED.test(text)) {
+      // Its ID stands before its summary: what comes after may quote another's.
+      const task = TASK_ID.exec(text.split(/<\\?summary>/)[0])?.[1]; items.push({ kind: 'note', text: SUMMARY.exec(text)?.[1].replace(/\s+/g, ' ').trim().slice(0, 300) || 'A task in the background sent word.', at, told: true, ...(task ? { task } : {}) });
+    }
     else if (label === 'tool output' || label === 'tool error' || (label === EITHER && (calls > 0 || items.some(isOpen)))) {
       const result = { output: kept(TOOL_LIMIT), ...(label === 'tool error' ? { failed: true as const } : {}) };
       // The first open call gets it, those of an earlier page first.

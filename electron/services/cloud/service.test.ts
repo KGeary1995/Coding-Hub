@@ -46,6 +46,13 @@ describe('a Claude Code cloud session', () => {
     expect(answer.cloud[0]).toMatchObject({ id: answer.id, remote: SESSION, url: `https://claude.ai/code/${SESSION}`, title: 'Failing tests', state: 'working', model: 'sonnet', effort: 'high', level: 'edits', unread: false });
     expect((await service().request({ action: 'cloud-list' })).cloud).toEqual(answer.cloud);
   });
+  it('is kept when Claude Code says it with cursor moves between the words, in pieces too', async () => {
+    const drawn = `\x1b[1mCreated\x1b[9Gcloud\x1b[15Gsession:\x1b[24GFailing\x1b[32Gtests\x1b[0m\r\nView:\x1b[7Ghttps://claude.ai/code/${SESSION}\r\nResume\x1b[8Gwith:\x1b[14Gclaude\x1b[21G--teleport\x1b[32G${SESSION}\r\n`;
+    for (const pieces of [[drawn], [drawn.slice(0, 14), drawn.slice(14, 60), drawn.slice(60)]]) {
+      const cloud = service({ terminal: ((file: string, args: string[], options: object) => { const run = new Run(file, args, options, () => {}); setImmediate(() => { for (const piece of pieces) run.out(piece); run.exit(); }); return run; }) as never }); const { id } = await cloud.request({ ...start, directory: root });
+      expect((await service().request({ action: 'cloud-list' })).cloud.find((one) => one.id === id)).toMatchObject({ remote: SESSION, title: 'Failing tests', state: 'working' });
+    }
+  });
   it('starts, also a Codex task, only once the person agreed to it in the system’s own window', async () => {
     agrees = false; await expect(service().request({ ...start, directory: root })).rejects.toMatchObject({ code: 'START_CANCELLED' }); await expect(service().request({ action: 'cloud-start-codex', task: 'Tidy the page', environment: 'website', directory: root })).rejects.toMatchObject({ code: 'START_CANCELLED' });
     expect(terminals).toEqual([]); expect(runs).toEqual([]); expect((await service().request({ action: 'cloud-list' })).cloud).toEqual([]); const cwd = fs.realpathSync(root);
@@ -131,6 +138,10 @@ describe('a Claude Code cloud session', () => {
     // A file of 1.129.3 or before, with a call left open though its turn ended.
     const file = path.join(root, 'cloud-sessions.json'); const old = JSON.parse(fs.readFileSync(file, 'utf8')) as { sessions: { items: Record<string, unknown>[] }[] }; delete old.sessions[0].items[2].ended; fs.writeFileSync(file, JSON.stringify(old));
     const after = (await check(`${calls('E')}\n[tool output ${AT}]\n  e`, 5)).items; expect(after[2]).not.toHaveProperty('output'); expect(after.at(-1)).toMatchObject({ name: 'E', output: 'e' });
+  });
+  it('keeps, after Trace started again, that a note is word of something in the background, and of what', async () => {
+    const id = await added(service()); answers = [reads(`[Claude calls Bash ${AT}]\n  {"run_in_background":true}\n[tool output ${AT}]\n  Command running in background with ID: b1.\n[message to Claude ${AT}]\n  <task-notification>\n  <task-id>b1</task-id>\n  <summary>It finished</summary>\n[Claude ${AT}]\n  Done.\n[turn ended ${AT}]\n[no more pages · first a-1 · last b-1]`)];
+    await service().request({ action: 'cloud-check', id }); const [session] = (await service().request({ action: 'cloud-list' })).cloud; expect(session.items[1]).toEqual({ kind: 'note', text: 'It finished', at: '2027-01-01T22:22:00.000Z', told: true, task: 'b1' }); expect(session.items[0]).toMatchObject({ output: 'Command running in background with ID: b1.' });
   });
   it('is sent a message by standard input, and says when it did not arrive', async () => {
     const cloud = service(); const id = await added(cloud); answers = [sends];

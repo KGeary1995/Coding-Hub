@@ -134,6 +134,7 @@ import { restartRefusal, updateRefusal, type RemoteGate } from './services/updat
 import { dropControlNote, dropStartNote, saveControlNote, takeControlNote } from './services/remote/trace-control-note';
 import { hiddenStartWindow, relaunchArgs } from './relaunch-args';
 import { closingQuits, holdsQuit, neverHeldBack, quitOutcome } from './quit-plan';
+import { countsAsShown } from './window-shown';
 import { CHANNEL_TOOL_SECONDS, codexChannelToolsArgs } from './services/hub/channel-address';
 import { ScreenShare } from './services/remote/screen-share';
 import { MAX_DISPLAYS, SCREEN_PORT, SCREEN_SERVICE_PATH, SCREEN_SERVICE_PORT, type TraceStartStatus } from '../shared/screen';
@@ -999,8 +1000,8 @@ function sendToRenderer(channel: string, value: unknown, owner?: number): boolea
   } catch { hostHealth?.record('renderer-event-delivery-failed', channel); return false; }
 }
 let locked = false;
-/** Tells the window whether it can be seen, which the page cannot know (backgroundThrottling). A check's hidden window counts as seen. */
-function tellShown() { if (window && !window.isDestroyed()) sendToRenderer(IPC_CHANNELS.windowShown, !locked && (TEST_HIDDEN || (window.isVisible() && !window.isMinimized()))); }
+/** Tells the window whether it can be seen (window-shown.ts). */
+function tellShown() { if (window && !window.isDestroyed()) sendToRenderer(IPC_CHANNELS.windowShown, countsAsShown({ visible: window.isVisible(), minimized: window.isMinimized(), locked, hiddenTest: TEST_HIDDEN })); }
 function reportStorageError(message: string) { sendToRenderer(IPC_CHANNELS.storageError, message); }
 /**
  * On a Mac, installing Trace.app does not replace the copy named AI Coding Hub.app from before the rename (Windows'

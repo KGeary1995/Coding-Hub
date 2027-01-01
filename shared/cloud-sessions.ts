@@ -14,7 +14,7 @@ export const CLOUD_LEVEL_HELP: Record<CloudLevel, string> = {
 export const cloudLevelsFor = (engine: string) => engine === 'claude' ? CLOUD_LEVELS : engine === 'gemini' ? CLOUD_LEVELS.filter((level) => level !== 'auto') : [];
 
 export type CloudItem =
-  | { kind: 'user' | 'assistant' | 'note'; text: string; at: string | null; failed?: true; /** The turn ended after it. */ last?: true; /** Word of something in the background that is done. */ told?: true; /** Claude Code did not say whether it is a message or a tool's result, and no call was open. */ unsure?: true }
+  | { kind: 'user' | 'assistant' | 'note'; text: string; at: string | null; failed?: true; /** The turn ended after it. */ last?: true; /** Word of something in the background that is done. */ told?: true; /** Its ID, as the result of the call that started it names it. */ task?: string; /** Claude Code did not say whether it is a message or a tool's result, and no call was open. */ unsure?: true }
   | { kind: 'tool'; name: string; input: string; output?: string; failed?: true; /** Its turn ended before it gave anything. */ ended?: true; /** Others were open when a result came, and Claude Code does not say whose it was: they may be swapped. */ together?: true; last?: true; at: string | null };
 /** Said where only the start of something was given. */
 export const CLOUD_REST = '… The rest is on claude.ai.';
@@ -25,17 +25,28 @@ export function sameMessage(read: string, own: string): boolean {
 }
 /** What a call says of itself, or is answered, when it goes on in the background (Claude Code 2.1.358). */
 const BACKGROUND = /"run_in_background":\s*true/; const IN_BACKGROUND = /^(?:Command running in background|Async agent launched)/;
+/** The ID that result names it by, as its notice will (a recorded agent's is the same in both: chat/fixtures/claude/background.json). */
+const ITS_ID = /^(?:Command running in background with ID: |Async agent launched[^]*?\bagentId: )([\w-]{1,100})/;
+const started = (item: CloudItem): { id?: string } | null => item.kind !== 'tool' || !(BACKGROUND.test(item.input) || IN_BACKGROUND.test(item.output ?? '')) ? null : { id: ITS_ID.exec(item.output ?? '')?.[1] };
 /** How long after its last word a session may still go on by itself. */
 const MAY_GO_ON = 3_600_000;
 /**
  * How long ago the last word came of a Claude Code session whose turn ended while something it started may still run in the
- * background: once that is done, Claude goes on by itself. Nothing says whether it still runs, so each notice of one,
- * or else each turn that came by itself since the person's last message, counts as one of them done, and after an hour without a word none is waited for. Null: it waits for nothing.
+ * background: once that is done, Claude goes on by itself. What was started since the person's last message counts. One with an
+ * ID is done once a notice names it. Of those without, each notice that names none known, or else each turn that came by itself
+ * and not with a known one's notice, counts as one done. After an hour without a word none is waited for. Null: it waits for nothing.
  */
 export function mayGoOn(session: Pick<CloudSession, 'engine' | 'state' | 'items'>, now = Date.now()): number | null {
   if (session.engine !== 'claude' || session.state !== 'done') return null;
   const since = session.items.slice(session.items.map((item) => item.kind).lastIndexOf('user') + 1); const last = Date.parse(session.items.map((item) => item.at).filter(Boolean).at(-1) ?? '');
-  const started = since.filter((item) => item.kind === 'tool' && (BACKGROUND.test(item.input) || IN_BACKGROUND.test(item.output ?? ''))).length; const done = Math.max(since.filter((item) => item.last).length - 1, since.filter((item) => item.kind === 'note' && item.told).length); if (started <= Math.max(0, done)) return null;
+  const known = new Set(session.items.map((item) => started(item)?.id).filter(Boolean)); const heard = new Set<string>(); let loose = 0; let bare = 0; let turns = 0; let first = true; let brought = false;
+  for (const item of since) {
+    if (item.kind === 'note' && item.told) { if (item.task && known.has(item.task)) { heard.add(item.task); brought = true; } else { loose++; if (!item.task) bare++; } }
+    if (item.last) { if (!first && !brought) turns++; first = false; brought = false; }
+  }
+  const begun = since.map(started).filter((one) => one !== null); const unnamed = begun.filter((one) => !one.id).length; const named = begun.filter((one) => one.id && !heard.has(one.id)).length;
+  // A notice without an ID (a file of 1.130.0 has such) may be of one that has: it counts for those once the others are done.
+  if (named <= Math.max(0, bare - unnamed) && unnamed <= Math.max(turns, loose)) return null;
   const ago = Math.max(0, now - last); return ago < MAY_GO_ON ? ago : null;
 }
 /** `unknown`: it has not been read yet. */
