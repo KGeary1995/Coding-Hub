@@ -33,7 +33,7 @@ function service(more: Partial<CloudDependencies> = {}, cli: Partial<EngineInfo>
     engine: async (engine) => ({ found: { info: info(engine, cli), executable: { file: engine, prefixArgs: [], extraEnv: {}, displayPath: engine } }, env: {} }),
     confirm: async (start) => { confirmed.push(start); return agrees; },
     spawn: ((file: string, args: string[], options: object) => { const answer = answers.shift(); if (!answer) throw new Error(`Unexpected run: ${args.join(' ')}`); const run = new Run(file, args, options, answer); runs.push(run); return run as unknown as ChatProcess; }) as never,
-    terminal: ((file: string, args: string[], options: object) => { terminals.push({ file, args, options }); const run = new Run(file, args, options, () => {}); setImmediate(() => { run.out(shown); run.exit(); }); return run; }) as never, ...more });
+    account: () => 'Default account', terminal: ((file: string, args: string[], options: object) => { terminals.push({ file, args, options }); const run = new Run(file, args, options, () => {}); setImmediate(() => { run.out(shown); run.exit(); }); return run; }) as never, ...more });
 }
 const start = { action: 'cloud-start', engine: 'claude', task: '- look at the tests\nand say what fails', level: 'edits', model: 'sonnet', effort: 'high' } as const;
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-')); answers = []; runs = []; terminals = []; opened = []; stops = 0; confirmed = []; agrees = true; shown = `\x1b[1mCreated cloud session: Failing tests\x1b[0m\r\nView: https://claude.ai/code/${SESSION}\r\nResume with: claude --teleport ${SESSION}\r\n`; });
@@ -65,6 +65,8 @@ describe('a Claude Code cloud session', () => {
     // It is named, with its spaces, also when it comes in pieces that part a cursor move.
     const chrome = ['\x1b[38;2;1;2;3m', '\u2500'.repeat(40), '\x1b[39m\r\n\x1b[3G\x1b[1mClaude\x1b[10Gin\x1b[1', '3GChrome\x1b[20Gextension\x1b[30Gdetected\x1b[22m\r\n\r\n\x1b[3GClaude\x1b[10Gwill\r\n\u276f\x1b[3GNo\r\nenter\x1b[7Gto\x1b[10Gconfirm'];
     await expect(service({ terminal: ((file: string, args: string[], options: object) => { const run = new Run(file, args, options, () => {}); setImmediate(() => { for (const piece of chrome) run.out(piece); run.exit(); }); return run; }) as never }).request({ ...start, directory: root })).rejects.toThrow(/first: \u201cClaude in Chrome extension detected\u201d/);
+    // Claude Code keeps trust for each account apart, so the one to answer with is named.
+    shown = 'Trust this folder?'; for (const [profileId, name] of [['2f6b8a52-5f0e-4f0f-9d59-0d8f4f8f1a11', 'Work'], [undefined, 'Default account']] as const) await expect(service({ account: (id) => id ? 'Work' : 'Default account' }).request({ ...start, directory: root, ...(profileId ? { profileId } : {}) })).rejects.toThrow(`with the same account (${name})`);
     // Not once the session is made, whose title may hold such words.
     shown = `Created cloud session: Trust this folder, press enter to confirm\r\nView: https://claude.ai/code/${SESSION}\r\n`; await expect(service().request({ ...start, directory: root })).resolves.toBeDefined();
   });

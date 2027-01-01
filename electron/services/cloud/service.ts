@@ -43,6 +43,8 @@ export interface CloudDependencies {
   /** The CLI as found for this account, and the environment it runs in. */
   engine: (engine: CloudEngine, profileId?: string) => Promise<{ found: DiscoveredEngine; env: Record<string, string> }>;
   terminal: (file: string, args: string[], options: IPtyForkOptions) => IPty;
+  /** A Claude Code account as the person named it. */
+  account: (profileId?: string) => string;
   open: (url: string) => Promise<unknown>;
   /** The person's yes, in a window of the system's: the task leaves this computer, and Claude may take the project with it. */
   confirm: (start: CloudStart) => Promise<boolean>;
@@ -133,7 +135,7 @@ export class CloudSessionService {
     if (readCloudLink(request.task)) throw new HubError('CLOUD_LINK', 'That is a session you already have. Use “Add a session you already started”.');
     const args = [...cli.args, ...(request.model ? ['--model', request.model] : []), ...(request.effort ? ['--effort', request.effort] : []), '--permission-mode', mode, `--cloud=${request.task}`];
     await this.agreed({ engine: 'claude', task: request.task, directory: cwd, ...(request.profileId ? { profileId: request.profileId } : {}) });
-    const shown = await this.inTerminal(cli.file, args, { cwd, env: cli.env });
+    const shown = await this.inTerminal(cli.file, args, { cwd, env: cli.env, account: this.host.account(request.profileId) });
     const made = /Created\s*cloud\s*session:\s*([^\r\n]*)/.exec(shown); const remote = /session_[A-Za-z0-9]{8,80}/.exec(made ? shown.slice(made.index) : '')?.[0];
     if (!remote) throw new HubError('CLOUD_START', `Claude Code did not start the session. ${why(shown) || 'It gave no reason.'}`);
     return this.made({ engine: 'claude', remote, directory: cwd, ...(request.profileId ? { profileId: request.profileId } : {}), title: made![1].trim().slice(0, 100) || titleLine(request.task), state: 'working', level: request.level, ...(request.model ? { model: request.model } : {}), ...(request.effort ? { effort: request.effort } : {}),
@@ -260,7 +262,9 @@ export class CloudSessionService {
    * Starts a session in a terminal nobody sees and gives back what it wrote. Wide, so an address is never broken over two
    * lines. A question, as whether the folder is trusted, is the person's to answer, and nobody sees it there: the start ends and says where to.
    */
-  private inTerminal(file: string, args: string[], options: { cwd: string; env: Record<string, string> }): Promise<string> {
+  private inTerminal(file: string, args: string[], options: { cwd: string; env: Record<string, string>; account: string }): Promise<string> {
+    // Trust and the like are kept for each account apart.
+    const answer = `Open a Claude Code terminal in ${path.basename(options.cwd)} with the same account (${options.account}), answer it there, and start the cloud session again.`;
     let pty: IPty; try { pty = this.host.terminal(file, args, { name: 'xterm-256color', cols: 500, rows: 50, cwd: options.cwd, env: { ...options.env, TERM: 'xterm-256color' } }); } catch { throw new HubError('CLOUD_CLI', 'Claude Code could not be started.'); }
     return new Promise((resolve, reject) => {
       let raw = ''; let shown = ''; let ended = false; let exited!: () => void; const exit = new Promise<void>((done) => { exited = done; });
@@ -272,8 +276,8 @@ export class CloudSessionService {
         // Once the session is made, its own title may well speak of trust.
         // Read without spaces: Claude Code moves to each word's column instead of writing them (2.1.358), which counts as one above.
         const said = shown.replace(/\s+/g, ''); if (/Createdcloudsession:/.test(said)) return;
-        if (/doyoutrust|trustthisfolder|trustthe(?:files|contents)/i.test(said)) { stop(); end(new HubError('CLOUD_TRUST', `Claude Code wants to know first whether you trust ${path.basename(options.cwd)}. Open a Claude Code terminal in this project, answer it there, and start the cloud session again.`)); }
-        else if (/entertoconfirm/i.test(said)) { const asked = shown.slice(shown.lastIndexOf('\u2500') + 1).split(/[\r\n]+/).map((line) => line.replace(/\s+/g, ' ').trim()).find((line) => /\p{L}/u.test(line))?.slice(0, 120); stop(); end(new HubError('CLOUD_ASKS', `Claude Code asks something first${asked ? `: \u201c${asked}\u201d` : ''}. Open a Claude Code terminal in ${path.basename(options.cwd)}, answer it there, and start the cloud session again.`)); }
+        if (/doyoutrust|trustthisfolder|trustthe(?:files|contents)/i.test(said)) { stop(); end(new HubError('CLOUD_TRUST', `Claude Code wants to know first whether you trust ${path.basename(options.cwd)}. ${answer}`)); }
+        else if (/entertoconfirm/i.test(said)) { const asked = shown.slice(shown.lastIndexOf('\u2500') + 1).split(/[\r\n]+/).map((line) => line.replace(/\s+/g, ' ').trim()).find((line) => /\p{L}/u.test(line))?.slice(0, 120); stop(); end(new HubError('CLOUD_ASKS', `Claude Code asks something first${asked ? `: \u201c${asked}\u201d` : ''}. ${answer}`)); }
       });
       pty.onExit(() => { this.stops.delete(stop); exited(); end(); });
     });

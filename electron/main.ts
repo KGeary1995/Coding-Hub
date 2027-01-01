@@ -2649,6 +2649,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // Cloud sessions (docs/cloud-sessions.md): each CLI on the account the session was started with.
   cloudSessions = new CloudSessionService({
     root: storageRoot, open: (url) => shell.openExternal(url), terminal: (file, args, options) => nodePty().spawn(file, args, { ...options, ...conptyOptions() }),
+    account: (profileId) => channelAccount({ engine: 'claude', accountProfileId: profileId })?.name ?? (profileId || 'Default account'),
     confirm: ({ engine, task, directory, environment, profileId }) => confirmCloudStart({ engine, directory, profileId, uploads: engine === 'claude', goes: `${environment ? `Environment ${environment}` : 'New task'}\n${task.length > 600 ? `${task.slice(0, 600)}…` : task}` }),
     engine: async (engine, profileId) => { const env = claudeProfiles.forProvider(engine).environment(await freshHostEnvironment(), profileId); return { found: await discoverEngine(engine, env, { authentication: false }), env }; },
   });
