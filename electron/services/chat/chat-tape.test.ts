@@ -88,6 +88,11 @@ describe('a Claude Code chat kept in the runner, taken up again', () => {
     expect(again.events.filter((event) => event.type === 'done')).toHaveLength(1);
   });
 
+  it('says whether Claude is in a turn, one it began by itself too, while Trace is open and after it opens again', () => {
+    const first = live(claude); first.stream.start(); expect(first.stream.atWork?.()).toBe(false); first.cli({ type: 'system', subtype: 'init', session_id: 'conv', model: 'm' }); expect(first.stream.atWork?.()).toBe(true); expect(reopen(claude, first.journal).stream.atWork?.()).toBe(true);
+    first.cli({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }); expect(first.stream.atWork?.()).toBe(false); expect(reopen(claude, first.journal).stream.atWork?.()).toBe(false);
+  });
+
   it('fires its timer where the first run did (a reply held for a subagent), and sets one still waiting for real', () => {
     vi.useFakeTimers();
     const held = (first: ReturnType<typeof live>) => {

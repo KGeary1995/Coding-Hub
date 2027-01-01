@@ -547,7 +547,8 @@ the logic in `shared/bot-pickers.ts` and `modelChoices` in `shared/model-name.ts
   with Hermes' guards: at most 4 steps per chain, 20 hand-offs per 300 s per bot, then a 600 s cooldown. The job runs at
   the receiver's routine level, and a job from a run that read outside text stays marked as outside text.
 - **Channel to bot** (section 26): an agent in a channel may message only a bot of its project whose settings say so; the
-  message is a request from an agent, runs at Ask, and counts as outside text. Only the person's own press of **Send as
+  message is a request from an agent, runs at Ask (at Allow edits where the person let the bot change files in its own
+  copy: 26.3), and counts as outside text. Only the person's own press of **Send as
   me** makes an agent's words theirs.
 - **The Team room** (section 23): a request the person types there runs at the bot's own `permissions`, as if typed in
   its chat, and never above it (the turn is capped there); the lead's hand-off text and earlier room lines stay fenced.
@@ -4129,7 +4130,9 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   too, with a line in the chat and no Needs you or alert. Trace reads the command itself (`allowedAlone`,
   `shared/bot-channel.ts`), so it is strict: one plain command, each word plain or quoted whole, with nothing outside quotes
   that a shell would act on and no curly quote (PowerShell takes those for quotes too), not left running in the background,
-  and for Codex only in the chat's folder or one in it, with no extra access asked (`beyond`).
+  and for Codex only in the chat's folder or one in it, with no extra access asked (`beyond`). `gh` reads the project's own
+  repository only (`elsewhere`): one that names another, by `-R`, a web address or in a search, is declined, as the computer's
+  sign-in may read private ones that agent was never given.
   The message tells the bot so beforehand, with its commands (`aloneNote`), and Claude Code is told of each one that Trace
   declined it, not the person; Codex and added agents have no place for a reason. What the agent runs at Ask without
   asking (reading and searching files, Git's reading commands, and what the person's own Claude Code or Codex rules allow)
@@ -4141,7 +4144,7 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   writes in that chat while the reply runs, the rest of it asks them as usual. Claude Code can begin a turn by itself
   after it (a command it left running ended): so the chat stays at that level, asking nobody, until its next message
   (`ended`). One sent while such a turn runs has the rest of it ask the person, and the level comes back when the reply to it
-  ends: Claude may answer it in a turn of its own, at the lower level still. A
+  ends: Claude may answer it in a turn of its own, at the lower level still. So too after a Stop that Claude never confirms. A
   higher level the person chooses meanwhile counts from that next message too. Quitting Trace stops such a chat, even
   with chats kept running in the background: it starts again at its own level. After a crash the background runner may
   still have it at Ask, where it asks the person as usual, until it stops when idle. Until 1.129.0 it waited for the person in

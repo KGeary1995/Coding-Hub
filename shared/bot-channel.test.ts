@@ -6,7 +6,7 @@ const rules = BOT_TEMPLATES.find((template) => template.id === 'pr-reviewer')!.r
 const may = (command: unknown, tool = 'Bash', given = rules) => allowedAlone(given, tool, { command });
 describe('what a bot may run on a channel’s message, where nobody is asked', () => {
   it('runs its routines’ own read-only commands, as Claude Code, Codex and an added agent ask for them', () => {
-    for (const command of ['gh pr list', 'gh pr view 12 --json title,body', 'gh pr diff 12 --repo app/app', "gh pr view 12 --json body -q '.body | length'", 'gh pr list --search "is:open login"']) for (const tool of ['Bash', 'Shell']) expect(may(command, tool), command).toBe(true);
+    for (const command of ['gh pr list', 'gh pr view 12 --json title,body', 'gh pr diff 12', 'gh pr view fix/login', "gh pr view 12 --json body -q '.body | length'", 'gh pr list --search "is:open login"']) for (const tool of ['Bash', 'Shell']) expect(may(command, tool), command).toBe(true);
     // Codex names its shell.
     expect(may("/bin/zsh -lc 'gh pr diff 12'", 'Shell')).toBe(true); expect(may('bash -lc "gh pr view 12 -q \'.body\'"', 'Shell')).toBe(true);
     expect(may('npm audit --json', 'Bash', npm)).toBe(true); expect(may('gh run list -w ci.yml', 'Bash', ['Bash(gh run list:*)']), 'there it names a workflow').toBe(true); expect(may('gh pr list --search "the -w flag"')).toBe(true);
@@ -22,6 +22,16 @@ describe('what a bot may run on a channel’s message, where nobody is asked', (
     for (const command of ['npm audit fix', 'npm audit --json --fix']) expect(may(command, 'Bash', npm), command).toBe(false);
     for (const tool of ['Write', 'AskUserQuestion', 'File changes', 'MCP tool', 'Bash(gh pr view:*)']) expect(may('gh pr view 12', tool), tool).toBe(false); expect(may('gh pr view 12', 'Bash', [])).toBe(false);
   });
+  it('reads only the project’s own repository on GitHub, whatever the sign-in may read', () => {
+    const gh = [...rules, 'Bash(gh run list:*)', 'Bash(gh release list:*)', 'Bash(gh issue list:*)', 'Bash(gh issue view:*)', 'Bash(gh run view:*)']; const other = 'https://github.com/app/private';
+    for (const command of ['gh pr diff 5 -R app/private', 'gh pr diff 5 -Rapp/private', 'gh pr diff 5 -R=app/private', 'gh pr diff 5 --repo app/private', 'gh pr diff 5 --repo=app/private', "gh pr diff 5 '--repo' app/private", "gh pr diff 5 --repo='app/private'", 'gh pr list -cR app/private', `gh pr view ${other}/pull/5`, `gh pr view '${other}/pull/5'`, 'gh pr view https:/app/private/pull/5', `gh pr checks ${other}/pull/5`, `gh issue view ${other}/issues/5`, 'gh issue list --search "repo:app/private"', "gh issue list --search='login repo:app/private'", 'gh issue list -Srepo:app/private', 'gh pr list --search "ORG:app"', 'gh pr list --search "is:open user:app"', 'gh run list -R app/private', 'gh run view 5 --repo app/private', 'gh release list -R app/private'])
+      for (const given of [gh, [...gh, ...BUILD_RULES]]) for (const asked of [command, ...(command.includes("'") ? [] : [`/bin/zsh -lc '${command}'`])]) expect(may(asked, 'Shell', given), asked).toBe(false);
+    for (const command of ['gh issue list --state all --search "login is:open"', 'gh run view 5 --log-failed', 'gh run list --status failure --limit 1', 'gh release list', 'gh pr list --state open --search "sort:updated-desc" --limit 1', 'gh pr list --author app']) expect(may(command, 'Bash', gh), command).toBe(true);
+    expect(aloneNote(rules)).toContain('this project’s own repository'); expect(aloneNote(BUILD_RULES, true)).not.toContain('own repository');
+  });
+  it('keeps both limits for a bot that reviews and builds', () => {
+    const both = [...rules, ...BUILD_RULES]; for (const command of ['gh pr view 12', 'npm test', 'git add src/a.ts']) expect(may(command, 'Bash', both), command).toBe(true); for (const command of ['git add ../main/a.ts', 'git commit -m x -n', 'gh pr view 12 --web', 'gh pr merge 12']) expect(may(command, 'Bash', both), command).toBe(false);
+  });
   it('runs the memory tools it is given by their whole name only', () => {
     const memory = ['mcp__coding-hub-memory__read_memory']; expect(allowedAlone(memory, memory[0], {})).toBe(true); expect(allowedAlone(memory, 'mcp__other__read_memory', {})).toBe(false); expect(allowedAlone(memory, 'mcp__coding-hub-memory__write_handoff', {})).toBe(false);
   });
@@ -29,7 +39,7 @@ describe('what a bot may run on a channel’s message, where nobody is asked', (
     for (const command of ['npm test', 'npm test -- src/a.test.ts', 'npx vitest run src/a.test.ts', 'npm run typecheck', 'git switch -c fix/login origin/main', 'git add -A', "git commit -m 'Fix the login; it waited & failed'", 'git commit -m "Fix it" -m "More words"', 'git commit -am "See ../README and /tmp"', 'git commit -m "Support the -w flag"', 'git commit --amend --no-edit', 'npm test -w pkg', 'go test ./...', 'git add src/a-b/c.ts']) { expect(may(command, 'Bash', BUILD_RULES), command).toBe(true); expect(may(command), command).toBe(false); }
     expect(may("/bin/zsh -lc 'git commit -m \"Fix it\"'", 'Shell', BUILD_RULES)).toBe(true);
     for (const command of ['git push', 'git push origin main', 'git fetch origin', 'git merge main', 'git reset --hard', 'git -C /elsewhere commit -m x', 'git switch main', 'git config core.hooksPath x', 'git add -A && git push', 'git commit -m "$(git push)"', 'gh pr create', 'gh pr merge 1', 'npm publish', 'npm install x', 'rm -rf .', 'git commit', 'git commit -a', 'npx jest --watchAll',
-      'npm run build --prefix ../main', 'npm run build --prefix=/main', "npm test --prefix '../main'", 'npx tsc --noEmit false --outDir ../main/src', 'go build -o ../main/x', 'go build -o/main/x', 'go build -o../main/x', 'cargo build --manifest-path /main/Cargo.toml', 'npm test -- ~/other', 'npm test -- C:/main', 'git add ..', 'npx vitest run src/../../main']) expect(may(command, 'Bash', BUILD_RULES), command).toBe(false);
+      "go test -exec 'git push' ./...", "go test -exec='git push' ./...", "go build -toolexec 'git push' ./...", 'go vet -vettool=x ./...', "npm test --script-shell 'git push'", 'npm run build --prefix ../main', 'npm run build --prefix=/main', "npm test --prefix '../main'", 'npx tsc --noEmit false --outDir ../main/src', 'go build -o ../main/x', 'go build -o/main/x', 'go build -o../main/x', 'cargo build --manifest-path /main/Cargo.toml', 'npm test -- ~/other', 'npm test -- C:/main', 'git add ..', 'npx vitest run src/../../main']) expect(may(command, 'Bash', BUILD_RULES), command).toBe(false);
     for (const tool of ['Write', 'Edit', 'File changes']) expect(may('', tool, BUILD_RULES), tool).toBe(false);
     expect(aloneNote(BUILD_RULES, true)).toContain('only in your own folder'); expect(aloneNote(BUILD_RULES, true)).toContain('Never push'); expect(aloneNote(BUILD_RULES, true)).not.toContain('describe it exactly'); expect(aloneNote(rules)).toContain('describe it exactly'); expect(aloneNote(rules)).not.toContain('change files');
   });

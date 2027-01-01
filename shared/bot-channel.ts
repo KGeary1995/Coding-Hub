@@ -70,10 +70,16 @@ function outside(word: string, folder: string): boolean {
   });
 }
 /**
+ * Whether a word of a `gh` command may name another repository than the one it runs in: `-R`, `--repo`, a pull request's or an
+ * issue's web address, or a search of a repository, an owner or an organization. The computer's sign-in may read private
+ * ones the channel's agent, or an assistant that controls it, was never given.
+ */
+const elsewhere = (word: string) => /^(?:--repo|-[A-Za-z]*R)/.test(word) || /:\/\/|\/(?:pull|issues)\/|(?:^|^-[a-z]+?|[^a-z])(?:repo|org|user|owner)\s*:/i.test(word);
+/**
  * Whether a request to approve, made while nobody is asked, is one of the read-only commands or tools the bot's own routines
  * may use (`routineAllowance`), or one of `BUILD_RULES`. Trace reads the command itself, so it is strict: one plain command,
  * with nothing outside quotes a shell would act on, none that opens a browser or an editor, watches for changes or is left running, and
- * one that builds names no place outside `folder`, where it runs. What it cannot read for sure is declined.
+ * one that builds names no place outside `folder`, where it runs, nor another program to run. GitHub's read the project's own repository only. What it cannot read for sure is declined.
  */
 export function allowedAlone(rules: readonly string[], tool: string, input: unknown, folder = ''): boolean {
   if (tool !== 'Bash' && tool !== 'Shell') return !tool.startsWith('Bash(') && rules.includes(tool);
@@ -88,7 +94,10 @@ export function allowedAlone(rules: readonly string[], tool: string, input: unkn
   if (all.some((word) => /^--watch/.test(word) && !word.endsWith('=false'))) return false;
   // Of GitHub's commands, `-w` opens a browser too; for `gh run list` it names a workflow.
   if (starts('gh') && all.some((word) => /^--web/.test(word) || (/^-[A-Za-z]*w/.test(word) && !starts('gh run list')))) return false;
+  if (starts('gh') && all.some(elsewhere)) return false;
   if (!build) return true;
+  // Go's and npm's options that name a program to run the check with.
+  if (all.some((word) => /^--?(?:exec|toolexec|vettool|script-s[a-z]*)(?:=|$)/.test(word))) return false;
   // A check's own `-w` watches, and `--ui` stays open; npm's, before `--`, names a workspace.
   const own = ['npm', 'pnpm', 'yarn'].some(starts) ? all.slice(all.includes('--') ? all.indexOf('--') : all.length) : all; if (own.some((word) => /^(?:-[A-Za-z]?w[A-Za-z]?|--ui(?:=.*)?)$/.test(word))) return false;
   const git = Object.keys(GIT_OPTIONS).find(starts); if (git && all.slice(git.split(' ').length).some((word) => word.startsWith('-') && !GIT_OPTIONS[git].test(word))) return false;
@@ -104,7 +113,7 @@ export const BUILD_RULES: readonly string[] = [...safeActionRules(), ...['git sw
 export function aloneNote(rules: readonly string[], builds = false): string {
   const commands = allowedCommands(rules.filter((rule) => rule.startsWith('Bash(')));
   return [`Nobody is asked to approve anything while you work on this: what you may not do by yourself is declined at once. ${builds ? 'The person lets you change files for such a request, only in your own folder, which is your own copy of the project: do the work there, on a branch of its own, run its checks and commit it, with the message after `-m` in straight quotes. Never push, merge, release or write on GitHub. ' : ''}You can read the project: use your own tools for reading and searching files, and Git's commands that only read.`,
-    commands.length ? `You may also run ${commands.map((command) => `\`${command}\``).join(', ')}.` : '', 'Run one plain command at a time, in your folder and not in the background; a line that joins several is likely to be declined. Do not try to get something declined another way: say what you could not do.', builds ? '' : 'If the work needs a change, describe it exactly, so that the person can tell you to make it.'].filter(Boolean).join(' ');
+    commands.length ? `You may also run ${commands.map((command) => `\`${command}\``).join(', ')}.${commands.some((command) => command.startsWith('gh ')) ? ' GitHub’s only for this project’s own repository: name none, give no web address.' : ''}` : '', 'Run one plain command at a time, in your folder and not in the background; a line that joins several is likely to be declined. Do not try to get something declined another way: say what you could not do.', builds ? '' : 'If the work needs a change, describe it exactly, so that the person can tell you to make it.'].filter(Boolean).join(' ');
 }
 /**
  * The message itself, fenced as data as a job from another bot is: the agent may have read outside text, and what it

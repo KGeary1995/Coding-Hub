@@ -707,6 +707,8 @@ describe('Chat channels', () => {
     // While a subagent of its still works in the background, though the turn itself is over.
     const agents = (count: number) => pty.data(JSON.stringify({ type: 'system', subtype: 'background_tasks_changed', tasks: Array.from({ length: count }, (_, n) => ({ task_id: `t${n}`, task_type: 'local_agent' })) }) + '\n');
     manager.capTurn(sessionId, 'ask', head, undefined, false, []); send(`${head}\n\nCheck it.`); agents(1); pty.data(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true }) + '\n'); expect(chats.at(-1)?.event.type).toBe('done'); send('Mine.'); expect(modes().at(-1), 'a subagent still works').toBe('default'); agents(0); end(); expect(modes().at(-1)).toBe('bypassPermissions');
+    // A routine's message goes while such a turn runs: the rest of that turn gets no higher level, and the person's own comes back after the routine's reply.
+    message(); expect(ask('own-10')).toBe(false); manager.capTurn(sessionId, 'edits', check); send(`${check}\n\nCheck.`); expect(modes().at(-1), 'a routine in such a turn').toBe('default'); end(); expect(modes().at(-1)).toBe('bypassPermissions');
     // Its turn ends as Claude's own, and the person's message is answered in the next one: at that level still, until that reply ends.
     message(); expect(ask('own-9')).toBe(false); send('And this.'); pty.data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok', origin: { kind: 'task-notification' } }) + '\n'); expect(modes().at(-1)).toBe('default'); expect(ask('joined-2')).toBe(true); manager.chat(1, { action: 'answer', sessionId, runId, requestId: 'joined-2', allow: false }); end(); expect(modes().at(-1)).toBe('bypassPermissions');
     // It ends while a routine waits above it, which is then held back: the next message is the person's own, at their level.
@@ -736,6 +738,20 @@ describe('Chat channels', () => {
     const manager = new PtyManager(() => {}, { discover: async () => engines('claude'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawnChat: () => Object.assign(new FakePty(), { onStderr: () => {} }) as unknown as IPty });
     managers.push(manager); await manager.start(1, chatRequest('chat-folder')); expect(manager.runsElsewhere('chat-folder', process.cwd())).toBe(false); expect(manager.runsElsewhere('chat-folder', path.join(process.cwd(), 'src'))).toBe(true); expect(manager.runsElsewhere('not-running', '/elsewhere')).toBe(false);
     if (canSymlink) { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-elsewhere-')); try { fs.symlinkSync(process.cwd(), path.join(root, 'link')); expect(manager.runsElsewhere('chat-folder', path.join(root, 'link'))).toBe(false); } finally { fs.rmSync(root, { recursive: true, force: true }); } }
+  });
+  it('after Stop on a channel’s message that Claude never says ended, stays at its level for one more reply', async () => {
+    const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const chats: ChatEnvelope[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('claude'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), spawnChat: () => pty as unknown as IPty });
+    managers.push(manager); const base = chatRequest('chat-alone-stop'); const { sessionId, runId } = await manager.start(1, { ...base, config: { ...base.config, permissions: 'full' as const } }); const head = '[Message from CH1 (Fix) · 0011aabb]';
+    const modes = () => pty.write.mock.calls.flatMap(([data]) => String(data).split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { request?: { subtype?: string; mode?: string } }).flatMap((line) => line.request?.subtype === 'set_permission_mode' ? [line.request.mode] : []);
+    const send = (text: string) => manager.chat(1, { action: 'send', sessionId, runId, text, images: [] });
+    vi.useFakeTimers();
+    try {
+      manager.capTurn(sessionId, 'ask', head, undefined, false, []); send(`${head}\n\nCheck it.`); pty.data(JSON.stringify({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'So' }] } }) + '\n');
+      manager.chat(1, { action: 'interrupt', sessionId, runId }); vi.advanceTimersByTime(15_000); expect(chats.at(-1)?.event).toMatchObject({ type: 'done', stopped: 'you' });
+      // Nothing says the stopped turn is really over: what is left of it must not get the person's level.
+      send('Mine.'); expect(modes().at(-1)).toBe('default'); pty.data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }) + '\n'); expect(modes().at(-1)).toBe('bypassPermissions');
+    } finally { vi.useRealTimers(); }
   });
   it('a higher level chosen while a channel’s message holds a chat at Ask waits for the person’s next message', async () => {
     const pty = Object.assign(new FakePty(), { onStderr: () => {} });
