@@ -32,10 +32,10 @@ const WINDOWS = /^"C:\\{1,2}(?:Windows\\{1,2}System32\\{1,2}WindowsPowerShell\\{
  */
 const WORD = /(?:([A-Za-z0-9._/:,@-][A-Za-z0-9._/:=,@#-]*)|([A-Za-z0-9_.-]+=|-[a-z]*m)?(?:'([^'\r]*)'|"([^"\\$`!\r]*)"))(?: +|$)/y;
 interface Word { text: string; plain: boolean }
-/** A command's words as its shell splits them, or null for one Trace cannot read for sure. PowerShell takes curly quotes for quotes, so no command holds one. */
-function wordsOf(command: string): Word[] | null {
+/** A command's words as its shell splits them, or null for one Trace cannot read for sure. PowerShell takes curly quotes for quotes, so no command holds one; `powerShell`: it may run this one, and makes several words of one with a comma outside quotes. */
+function wordsOf(command: string, powerShell: boolean): Word[] | null {
   if (/[\u2018-\u201f]/.test(command)) return null; const words: Word[] = []; WORD.lastIndex = 0;
-  while (WORD.lastIndex < command.length) { const found = WORD.exec(command); if (!found) return null; words.push(found[1] !== undefined ? { text: found[1], plain: true } : { text: `${found[2] ?? ''}${found[3] ?? found[4] ?? ''}`, plain: false }); }
+  while (WORD.lastIndex < command.length) { const found = WORD.exec(command); if (!found || (powerShell && found[1]?.includes(','))) return null; words.push(found[1] !== undefined ? { text: found[1], plain: true } : { text: `${found[2] ?? ''}${found[3] ?? found[4] ?? ''}`, plain: false }); }
   return words;
 }
 /** The options Git's building commands may be given: none that opens an editor, asks, skips the project's hooks or adds what it ignores. */
@@ -121,7 +121,9 @@ export function allowedAlone(rules: readonly string[], tool: string, input: unkn
   if (tool !== 'Bash' && tool !== 'Shell') return !tool.startsWith('Bash(') && rules.includes(tool);
   const asked = input as { command?: unknown; run_in_background?: unknown } | null; const given = asked?.command; if (typeof given !== 'string' || asked!.run_in_background) return false;
   const windows = WINDOWS.exec(given); if (windows && /[^\n\x20-\x7e]/.test(given)) return false;
-  const shell = windows ?? SHELL.exec(given); const words = wordsOf((shell ? shell.slice(1).find((part) => part !== undefined)! : given).trim()); if (!words?.length) return false;
+  // An added agent does not say which shell it uses: on Windows, by the folder, it may be PowerShell. Claude Code's Bash never is.
+  const shell = windows ?? SHELL.exec(given); const powerShell = Boolean(windows) || (!shell && tool === 'Shell' && /^(?:[A-Za-z]:|\\\\)/.test(folder));
+  const words = wordsOf((shell ? shell.slice(1).find((part) => part !== undefined)! : given).trim(), powerShell); if (!words?.length) return false;
   const starts = (name: string) => name.split(' ').every((part, at) => words[at]?.plain && words[at].text === part);
   const named = rules.filter((rule) => { if (!rule.startsWith('Bash(')) return false; const [name] = allowedCommands([rule]); return starts(name) && (rule.endsWith(':*)') || words.length === name.split(' ').length); });
   if (!named.length) return false; const all = words.map((word) => word.text);
@@ -151,7 +153,7 @@ export const PRINT_RULE = 'Bash(sed -n:*)';
 export function aloneNote(rules: readonly string[], builds = false): string {
   const commands = allowedCommands(rules.filter((rule) => rule.startsWith('Bash(')));
   return [`Nobody is asked to approve anything while you work on this: what you may not do by yourself is declined at once. ${builds ? 'The person lets you change files for such a request, only in your own folder, which is your own copy of the project: do the work there, on a branch of its own, run its checks and commit it, with the message after `-m` in straight quotes. Never push, merge, release or write on GitHub. ' : ''}You can read the project: use your own tools for reading and searching files, and Git's commands that only read.`,
-    commands.length ? `You may also run ${commands.map((command) => `\`${command}\``).join(', ')}.${commands.some((command) => command.startsWith('gh ')) ? ' GitHub’s only for this project’s own repository: name none, give no web address, and search with plain words, without quotes, brackets or OR inside.' : ''}${rules.includes(PRINT_RULE) ? ' `sed -n` only prints lines of files in your folder, by number: `sed -n \'1,40p\' src/a.ts`, or `sed -n -e \'1,40p\' -e \'60,80p\' src/a.ts`.' : ''}` : '', 'Run one plain command at a time, in your folder and not in the background; a line that joins several is likely to be declined. Do not try to get something declined another way: say what you could not do.', builds ? '' : 'If the work needs a change, describe it exactly, so that the person can tell you to make it.'].filter(Boolean).join(' ');
+    commands.length ? `You may also run ${commands.map((command) => `\`${command}\``).join(', ')}.${commands.some((command) => command.startsWith('gh ')) ? ' GitHub’s only for this project’s own repository: name none, give no web address, and search with plain words, without quotes, brackets or OR inside.' : ''}${rules.includes(PRINT_RULE) ? ' `sed -n` only prints lines of files in your folder, by number: `sed -n "1,40p" src/a.ts`, or `sed -n -e "1,40p" -e "60,80p" src/a.ts`.' : ''}` : '', 'Run one plain command at a time, in your folder and not in the background; a line that joins several is likely to be declined. Do not try to get something declined another way: say what you could not do.', builds ? '' : 'If the work needs a change, describe it exactly, so that the person can tell you to make it.'].filter(Boolean).join(' ');
 }
 /**
  * The message itself, fenced as data as a job from another bot is: the agent may have read outside text, and what it

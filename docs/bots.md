@@ -4146,7 +4146,7 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   template may run (`routineAllowance`, section 13) are allowed, and everything else is declined, a question to the person
   too, with a line in the chat and no Needs you or alert. Trace reads the command itself (`allowedAlone`,
   `shared/bot-channel.ts`), so it is strict: one plain command, each word plain or quoted whole, with nothing outside quotes
-  that a shell would act on and no curly quote (PowerShell takes those for quotes too), not left running in the background,
+  that a shell would act on and no curly quote (PowerShell takes those for quotes too), nor a comma outside quotes where PowerShell may run it (it makes several words of one, so `12,-R,other/repo` would name another repository; for Codex on Windows, and an added agent there, which names no shell), not left running in the background,
   and for Codex and added agents only in the chat's folder or one in it, with no extra access asked (`beyond`; for an added
   agent from 1.129.1, and what its request holds that Trace does not know counts as such, as does, from 1.129.2, what it said of
   the same command before it asked, another command included: `beyondCommand` and `told`, `acp-stream.ts`; a call announced in a later turn under the ID of one that
@@ -4159,7 +4159,7 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   keys (`environment`).
   Every such message may also print lines of files by number with `sed` (`PRINT_RULE`, for every agent and whether or not the
   bot may build, as its own tools read those files anyway; `printedFiles`): `sed -n`, one script or each after an `-e`, then the
-  files, as `sed -n -e '1,40p' -e '60,80p' src/a.ts`. A script is a line, a range or `$`, then `p`, as sed's other commands can write
+  files, as `sed -n -e "1,40p" -e "60,80p" src/a.ts` (the double quotes can be read in every shell Codex uses). A script is a line, a range or `$`, then `p`, as sed's other commands can write
   files or run programs; no other option, and only files in the bot's folder by their path. Trace then looks at the disk
   (`printable`, in `PtyManager`): each must be there, be an ordinary file and really lie in that folder, so a link that leads out,
   as one on a branch someone else wrote could, shows nothing. Names count from the folder the request says it runs in, for Codex

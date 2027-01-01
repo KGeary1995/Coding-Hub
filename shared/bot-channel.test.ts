@@ -85,7 +85,8 @@ describe('what a bot may run on a channel’s message, where nobody is asked', (
     // Whoever can read the disk has the last word, on the files by name; with no one to ask, none is printed.
     expect(allowedAlone([PRINT_RULE], 'Shell', { command: 'sed -n 5p a.ts' }, '/work/app')).toBe(false); const named: string[][] = []; const look = (may: boolean) => (files: readonly string[]) => { named.push([...files]); return may; };
     expect([sed("/bin/zsh -lc \"sed -n -e '1,40p' -e 5p a.ts 'docs/two words.md'\"", '/work/app', [PRINT_RULE], look(true)), sed('sed -n 5p 6p', '/work/app', [PRINT_RULE], look(false)), sed('sed -n 5p ../a.ts', '/work/app', [PRINT_RULE], look(true))]).toEqual([true, false, false]); expect(named).toEqual([['a.ts', 'docs/two words.md'], ['6p']]);
-    const wrapped = (command: string) => [command, ...(/["$`\\!]/.test(command) ? [] : [`/bin/zsh -lc "${command}"`]), ...(command.includes("'") ? [] : [`/bin/zsh -lc '${command}'`, String.raw`"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -Command '${command}'`])];
+    const splits = (command: string) => /,/.test(command.replace(/"[^"]*"/g, '')); // PowerShell makes two words of it: the test below.
+    const wrapped = (command: string) => [command, ...(/["$`\\!]/.test(command) ? [] : [`/bin/zsh -lc "${command}"`]), ...(command.includes("'") ? [] : [`/bin/zsh -lc '${command}'`, ...(splits(command) ? [] : [String.raw`"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -Command '${command}'`])])];
     for (const command of ["sed -n -e '1,40p' -e '60,80p' src/a.ts", 'sed -n 5p a.ts', 'sed -n "5p" a.ts', "sed -n '1,40p' a.ts b.ts", "sed -n '10,$p' a.ts", "sed -n '$p' a.ts", 'sed -n -e 5p a.ts', "sed -n '1,40p' 'docs/two words.md'", 'sed -n 1,40p /work/app/src/a.ts', 'sed -n 1,40p ./a.ts', 'sed -n -e 5p 6p'])
       for (const asked of wrapped(command)) { expect(sed(asked), asked).toBe(true); expect(sed(asked, '/work/app', [...rules, ...BUILD_RULES, PRINT_RULE]), asked).toBe(true); expect(sed(asked, '/work/app', [...rules, ...BUILD_RULES]), `not without its rule: ${asked}`).toBe(false); expect(sed(asked, ''), `no known folder: ${asked}`).toBe(false); expect(sed(asked, '/'), `no folder of its own: ${asked}`).toBe(false); }
     for (const command of [
@@ -102,7 +103,19 @@ describe('what a bot may run on a channel’s message, where nobody is asked', (
     expect(allowedAlone([PRINT_RULE], 'Bash', { command: 'sed -n 5p a.ts', run_in_background: true }, '/work/app', [], () => true)).toBe(false); expect(allowedAlone(['Bash(sed:*)'], 'Bash', { command: 'sed -i 5p a.ts' }, '/work/app', [], () => true), 'whatever rule names sed').toBe(false);
     expect(sed("sed -n 5p 'c:\\work\\app\\a.ts'", 'C:\\Work\\App')).toBe(true); expect(sed('sed -n 5p C:/Work/Main/a.ts', 'C:\\Work\\App')).toBe(false);
     // What the bot is told is what it may do: each example in it is allowed.
-    const note = aloneNote([PRINT_RULE]); const examples = [...note.matchAll(/`(sed -n [^`]+)`/g)].map((found) => found[1]); expect(examples).toHaveLength(2); for (const example of examples) expect(sed(example), example).toBe(true); expect(aloneNote(rules)).not.toContain('sed');
+    const note = aloneNote([PRINT_RULE]); const examples = [...note.matchAll(/`(sed -n [^`]+)`/g)].map((found) => found[1]); expect(examples).toHaveLength(2); for (const example of examples) { const forms = wrapped(example); expect(forms, 'in every shell').toHaveLength(3); for (const asked of forms) expect(sed(asked), asked).toBe(true); } expect(aloneNote(rules)).not.toContain('sed');
+  });
+  it('reads no word with a comma outside quotes where PowerShell runs the command, as it makes several of it', () => {
+    const exe = (program: string) => (command: string) => `"${program}" -Command '${command}'`; const shells = [exe(String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`), exe(String.raw`C:\Program Files\PowerShell\7\pwsh.exe`)];
+    const all = ['Bash(gh pr view:*)', ...BUILD_RULES, PRINT_RULE]; const may = (command: string, folder = 'C:\\work\\app', tool = 'Shell') => allowedAlone(all, tool, { command }, folder, [], () => true);
+    for (const command of ['gh pr view 12,-R,other/private', 'gh pr view 12, -R', 'sed -n 1,40p a.ts', 'sed -n 5p a.ts,away.ts', 'git add a.ts,b.ts', 'npm test a,b']) {
+      for (const shell of shells) expect(may(shell(command)), shell(command)).toBe(false);
+      // An added agent names no shell: on Windows it may be PowerShell.
+      expect(may(command), `an added agent on Windows: ${command}`).toBe(false);
+    }
+    for (const command of ['gh pr view 12', 'sed -n "1,40p" a.ts', 'sed -n -e "1,40p" -e "60,80p" "a,b.ts"', 'git add "a,b.ts"', 'git commit -m "Fix a, b"']) { for (const shell of shells) expect(may(shell(command)), shell(command)).toBe(true); expect(may(command), command).toBe(true); }
+    // Other shells keep it one word: Claude Code's Bash on Windows too, and a Mac's or Linux's.
+    for (const command of ['sed -n 1,40p a.ts', 'git add a.ts,b.ts']) { expect(may(command, undefined, 'Bash'), command).toBe(true); expect(may(`/bin/bash -lc '${command}'`), command).toBe(true); expect(may(command, '/work/app'), command).toBe(true); }
   });
   it('gives Git no option that opens an editor, asks, or skips what the project set up', () => {
     for (const command of ['git commit -m x -e', 'git commit -m x --edit', 'git commit -m x --edi', 'git commit -em x', 'git commit -c HEAD -m x', 'git commit -m x -n', 'git commit -m x --no-verify', 'git commit -p -m x', 'git commit -m -m -n', 'git commit -m "-m" --no-verify', 'git commit -m -m --edit', 'git commit -F -m -n', 'git commit -F -', 'git commit -F-', 'git commit --file=-', 'git commit -m', 'git commit -- -m x', 'git add -p', 'git add -e', 'git add -f .env', 'git add --force .env', 'git switch -c x -C', 'git switch -c x --discard-changes', 'git checkout -b x -f', 'git commit # -m x']) expect(may(command, 'Bash', BUILD_RULES), command).toBe(false);
