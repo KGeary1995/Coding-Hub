@@ -159,7 +159,9 @@ test('the Windows release candidate runs every check, each on one of its machine
   // The unit tests in as many parts as are run: every part of them has a machine.
   const shards = [...ran.keys()].filter((run) => run.includes('--shard=')).sort(); assert.deepEqual(shards, shards.map((_, index) => `npx vitest run --shard=${index + 1}/${shards.length}`)); assert.ok(shards.length);
   for (const run of [...once, ...shards]) assert.equal(ran.get(run)?.length === 1 && ran.get(run)[0] !== 'all', true, `${run} runs on ${ran.get(run) ?? 'no machine'}`);
-  assert.deepEqual([...ran.keys()].filter((run) => !once.includes(run) && !shards.includes(run) && !run.includes('choco install ffmpeg')), ['npm ci', 'npm run build']);
+  assert.deepEqual([...ran.keys()].filter((run) => !once.includes(run) && !shards.includes(run) && !run.includes('choco install ffmpeg')), ['npm ci', 'node scripts/build-jobs-helper.cjs', 'npm run build']);
+  // The unit tests stop programs as an installed Trace does, with its own process list, here and in Release; never without a word when it could not be built.
+  for (const [{ steps }, tests] of [[windows, '--shard='], [flow('release.yml').jobs.windows, 'npm test']]) { const helper = steps.findIndex((step) => step.run === 'node scripts/build-jobs-helper.cjs'); assert.ok(helper > 0 && helper < steps.findIndex((step) => step.run?.includes(tests))); assert.equal(steps[helper].env?.TRACE_REQUIRE_JOBS_HELPER, '1'); assert.equal(steps[helper].if, undefined); }
   // The installer's checks are in their order on one machine: the install test needs both packages.
   const order = [...ran.keys()]; const at = once.slice(-4).map((run) => order.indexOf(run)); assert.deepEqual(at, [...at].sort((a, b) => a - b)); assert.deepEqual(new Set(once.slice(-4).map((run) => ran.get(run)[0])).size, 1);
 });

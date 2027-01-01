@@ -49,6 +49,11 @@ jobs:
         shell: bash
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME" || { echo "::error::Tag $GITHUB_REF_NAME does not match package.json"; exit 1; }
       - run: npm ci
+      # The process list every installed Trace has (native/trace-procs.c), for the unit tests too: without it a stop asks
+      # PowerShell, which a busy machine can take over 12 s to start (1.128.0's checks failed twice on that).
+      - run: node scripts/build-jobs-helper.cjs
+        env:
+          TRACE_REQUIRE_JOBS_HELPER: '1'
       - run: npm test
       - name: Check for the Windows signing certificate
         shell: bash

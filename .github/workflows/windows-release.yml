@@ -75,6 +75,11 @@ jobs:
           node-version: '22.21.0'
           cache: npm
       - run: npm ci
+      # The process list every installed Trace has (native/trace-procs.c), for the unit tests too: without it a stop asks
+      # PowerShell, which a busy machine can take over 12 s to start (1.128.0's checks failed twice on that).
+      - run: node scripts/build-jobs-helper.cjs
+        env:
+          TRACE_REQUIRE_JOBS_HELPER: '1'
       # The unit tests (npm test), half on each of two machines.
       - run: npx vitest run --shard=1/2
         if: matrix.part == 'units-1'
