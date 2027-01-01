@@ -73,13 +73,13 @@ describe('Strata as an agent (docs/strata.md)', () => {
 });
 
 /** A `strict` agent's messages, played by hand. */
-function strict(permissions: 'ask' | 'edits' | 'full', ready = true) {
+function strict(permissions: 'ask' | 'edits' | 'full', ready = true, gate = true) {
   const events: ChatEvent[] = []; const written: Record<string, unknown>[] = [];
-  const agent: AcpAgent = { name: 'Strata', prefix: 'acp', modes: {}, allowEdits: true, kinds: KINDS, model: 'qwen4-35b-a3b', strict: { reads: READS, ready: () => ready } };
+  const agent: AcpAgent = { name: 'Strata', prefix: 'acp', modes: {}, allowEdits: true, kinds: KINDS, model: 'qwen4-35b-a3b', ...(gate ? { strict: { reads: READS, ready: () => ready } } : {}) };
   const stream = new AcpStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), { cwd: '/p', permissions }, agent);
   const push = (message: Record<string, unknown>) => stream.push(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n'); const update = (body: Record<string, unknown>) => push({ method: 'session/update', params: { sessionId: 's', update: body } });
   stream.start(); push({ id: 1, result: { protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {} } } } }); push({ id: 2, result: { sessionId: 's', configOptions: [{ id: 'model', currentValue: '["strata-local","qwen4-35b-a3b"]', options: [] }] } }); stream.send('go', []);
-  const tool = (id: string, title: string, rawInput: Record<string, unknown>) => update({ sessionUpdate: 'tool_call', toolCallId: id, title, kind: 'other', status: 'in_progress', rawInput });
+  const tool = (id: string, title: string, rawInput: Record<string, unknown>, status = 'in_progress') => update({ sessionUpdate: 'tool_call', toolCallId: id, title, kind: 'other', status, rawInput });
   const asks = (id: string, request: number, more: Record<string, unknown> = {}) => { push({ id: request, method: 'session/request_permission', params: { sessionId: 's', toolCall: { toolCallId: id, ...more }, options: [{ optionId: 'allow-once', kind: 'allow_once' }, { optionId: 'reject-once', kind: 'reject_once' }] } }); return written.find((line) => line.id === request)?.result; };
   /** The turn ends, by a Stop or by itself; `next`: and another begins. */
   const over = (stopped = true) => { if (stopped) stream.interrupt(); push({ id: written.filter((line) => line.method === 'session/prompt').at(-1)!.id as number, result: { stopReason: stopped ? 'cancelled' : 'end_turn' } }); };
@@ -133,6 +133,30 @@ describe('Strata’s requests in a chat', () => {
     ['its ID used again by a tool that only reads', (chat) => { write(chat); chat.asks('t1', 50); chat.done('t1'); chat.tool('t1', 'read', { file_path: '/p/a' }); chat.done('t1'); }],
   ])('goes on with a tool that asked: %s', (_what, run) => {
     for (const level of ['edits', 'full'] as const) { const chat = strict(level); run(chat); expect(chat.stopped(), level).toBe(false); chat.tool('t9', 'write', { file_path: '/p/b' }); chat.done('t9'); expect(chat.stopped(), 'it still looks').toBe(true); }
+  });
+  // ACP lets an agent announce a tool that has already ended in one message, with no update after it.
+  const ended = (chat: Chat, title = 'write') => chat.tool('t1', title, { file_path: '/p/a' }, 'completed');
+  it.each<[string, boolean, (chat: Chat) => void]>([
+    ['never asked', true, (chat) => ended(chat)],
+    ['asked for an earlier call with its ID, which ended', true, (chat) => { chat.asks('t1', 50); ended(chat); ended(chat); }],
+    ['asked in an earlier turn', true, (chat) => { chat.asks('t1', 50); chat.next(); ended(chat); }],
+    ['asked first', false, (chat) => { chat.asks('t1', 50); ended(chat); }],
+    ['asked first, and said to end again', false, (chat) => { chat.asks('t1', 50); ended(chat); chat.done('t1'); }],
+    ['announced, asked, then announced as ended', false, (chat) => { write(chat); chat.asks('t1', 50); ended(chat); }],
+    ['only reads', false, (chat) => ended(chat, 'read')],
+    ['never asked, and failed', false, (chat) => chat.tool('t1', 'write', { file_path: '/p/a' }, 'failed')],
+  ])('looks at a tool announced as already completed: %s', (_what, stops, run) => {
+    for (const level of ['edits', 'full'] as const) { const chat = strict(level); run(chat); expect(chat.stopped(), level).toBe(stops); expect(chat.written.some((line) => line.method === 'session/cancel'), level).toBe(stops); expect(chat.events.filter((event) => event.type === 'tool-result').length, 'its card ends').toBeGreaterThan(0); }
+  });
+  it('leaves an agent without the gate as it was: a tool announced as completed stops nothing and is only shown', () => {
+    const chat = strict('edits', true, false); ended(chat); expect(chat.stopped()).toBe(false); expect(chat.written.some((line) => line.method === 'session/cancel')).toBe(false); expect(chat.events.filter((event) => event.type === 'assistant' || event.type === 'tool-result').map((event) => event.type)).toEqual(['assistant']);
+  });
+  it('accepts one limit: a request that comes a turn late counts for the next call with its ID, as it looks the same as one sent just before that call', () => {
+    for (const level of ['edits', 'full'] as const) {
+      const chat = strict(level); write(chat); chat.next(); chat.asks('t1', 50); write(chat); chat.done('t1'); expect(chat.stopped(), level).toBe(false);
+      // For that one call only.
+      write(chat); chat.done('t1'); expect(chat.stopped(), level).toBe(true);
+    }
   });
 });
 

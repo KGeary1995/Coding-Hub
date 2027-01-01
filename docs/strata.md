@@ -24,7 +24,7 @@ It gets no shared notes and no channel tools: both would carry its words to agen
 The agent carries on without a word when a plugin is missing or fails to load, and would then change files unasked (seen in the check). So (`AcpAgent.strict`):
 
 - The gate writes this start's word to a file, and Trace sends no message before it has read it.
-- A tool that finished without having asked stops the chat, with a notice. Each call needs its own request: one that asked counts for no later call under the same ID (`askedFor`).
+- A tool that finished without having asked stops the chat, with a notice, also when it is announced as already finished in one message. Each call needs its own request: one that asked counts for no later call under the same ID (`askedFor`). One limit: a request that comes a turn late counts for the next call with its ID, as it looks the same as one sent just before that call.
 
 ## Files
 

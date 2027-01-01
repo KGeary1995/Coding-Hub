@@ -568,9 +568,10 @@ export class AcpStream implements ChatStream {
       this.emit({ type: 'assistant', messageId: `${this.agent.prefix}-tool-${id}`, blocks: [{ type: 'tool', id, name: text(update.name) || tool.kind || 'tool', input: { ...input, ...(paths.length ? { paths } : {}), title: tool.title } }] });
       // A write a read-only run makes without asking (plan mode writes its own notes so) is shown, so nothing it writes goes unseen.
       if (WRITES.has(tool.kind) && this.readsOnly()) this.emit({ type: 'notice', text: `${this.agent.name} writes ${paths.length ? paths.join(', ') : tool.title} (Trace checks the project's files after this step).` });
-      return;
+      // A `strict` agent's tool announced as already ended is taken as its end too, below: no update need follow, and one that never asked would go unseen.
+      const status = text(update.status); if (!this.agent.strict || (status !== 'completed' && status !== 'failed')) return;
     }
-    if (kind === 'tool_call_update') {
+    if (kind === 'tool_call_update' || kind === 'tool_call') {
       const id = text(update.toolCallId); const status = text(update.status); if (status !== 'completed' && status !== 'failed') { this.told.set(id, [...this.told.get(id) ?? [], { turn: this.turn.count, input: record(update.rawInput), paths: this.paths(update) }]); return; }
       this.told.delete(id);
       const strict = this.agent.strict; const ran = this.tools.get(id);
