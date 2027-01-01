@@ -618,8 +618,9 @@ export class AcpStream implements ChatStream {
     // Everything it said of this command counts, as what it then runs is not known: a folder named only once, or another command than the one asked for.
     const said = [...this.told.get(text(call.toolCallId)) ?? [], { input, paths }, { input: record(call.rawInput), paths: this.paths(call) }]; const command = (given: Record<string, unknown>) => given.command ?? given.CommandLine;
     const beyond = ['Shell', 'Bash'].includes(toolName) && said.some((one) => beyondCommand(one.input, one.paths, this.options.cwd) || (command(one.input) !== undefined && command(one.input) !== command(input)));
-    // Where it may run: the folders it names, as its place too (a file there is only what it works on).
-    const places = (given: string[]) => given.map((place) => path.resolve(this.options.cwd, place)); const folders = [...new Set(said.flatMap((one) => [...places(FOLDER_KEYS.map((key) => text(one.input[key])).filter(Boolean)), ...places(one.paths).filter(isFolder)]))];
+    // Where it may run: the folders it names to run in, else the chat's own; and one it gives as its place, which may be only what it works on (as a file there is).
+    const places = (given: string[]) => given.map((place) => path.resolve(this.options.cwd, place)); const named = places(said.flatMap((one) => FOLDER_KEYS.map((key) => text(one.input[key])).filter(Boolean)));
+    const folders = [...new Set([...(named.length ? named : places(['.'])), ...places(said.flatMap((one) => one.paths)).filter(isFolder)])];
     this.emit({ type: 'permission', requestId, toolName, description: paths.length ? paths.join(', ') : title, input, canAllowEdits: false, ...(beyond ? { beyond: true as const } : {}), ...(folders.some((folder) => folder !== path.resolve(this.options.cwd)) ? { folders } : {}), ...(text(call.toolCallId) ? { toolUseId: text(call.toolCallId) } : {}) });
   }
 }

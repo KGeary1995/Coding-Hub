@@ -4163,7 +4163,7 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   files or run programs; no other option, and only files in the bot's folder by their path. Trace then looks at the disk
   (`printable`, in `PtyManager`): each must be there, be an ordinary file and really lie in that folder, so a link that leads out,
   as one on a branch someone else wrote could, shows nothing. Names count from the folder the request says it runs in, for Codex
-  and added agents (`folders`, a folder an added agent gives as the call's place included; from each, where it says more than one). Claude Code's request names none, so they count from the bot's
+  and added agents (`folders`, a folder an added agent gives as the call's place included, with the chat's own beside it when none is named to run in, as a place may be only what the call works on; from each, where it says more than one). Claude Code's request names none, so they count from the bot's
   folder: after a `cd` of its own, a name could be another file than the one looked at, and `gh` could read a checkout inside that folder (accepted by the owner for `sed`, 2027-01-01). The build commands' paths are not looked up so. `$` is allowed only in single quotes, so not where Codex puts the whole line in double ones. It is a rule in
   the bot's list, so the message names it, and a routine's run on its own, whose `gh` check uses `allowedAlone` too, does not have it.
   The message tells the bot so beforehand, with its commands (`aloneNote`), and Claude Code is told of each one that Trace

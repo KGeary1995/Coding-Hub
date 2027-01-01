@@ -743,8 +743,8 @@ describe('Chat channels', () => {
   it('prints on a channel’s message only ordinary files that are really in the run’s folder (Claude Code, Codex and an added agent)', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-print-')); const app = path.join(root, 'app'); const sub = path.join(app, 'sub'); fs.mkdirSync(sub, { recursive: true }); fs.mkdirSync(path.join(root, 'other'));
     fs.mkdirSync(path.join(sub, 'in')); const piped = process.platform !== 'win32'; if (piped) execFileSync('mkfifo', [path.join(app, 'pipe')]);
-    for (const file of ['secret.txt', 'other/c.ts', 'app/a.ts', 'app/same.ts', 'app/sub/b.ts']) fs.writeFileSync(path.join(root, file), 'x\n');
-    if (canSymlink) for (const [to, link] of [[path.join(root, 'secret.txt'), 'app/away.ts'], [path.join(root, 'secret.txt'), 'app/sub/same.ts'], [path.join(root, 'other'), 'app/others'], [path.join(app, 'a.ts'), 'app/inside.ts'], [path.join(root, 'nothing'), 'app/broken.ts'], [path.join(sub, 'in'), 'app/deep'], [app, 'link']]) fs.symlinkSync(to, path.join(root, link));
+    for (const file of ['secret.txt', 'other/c.ts', 'app/a.ts', 'app/same.ts', 'app/sub/b.ts', 'app/both.ts', 'app/sub/both.ts', 'app/sub/turned.ts']) fs.writeFileSync(path.join(root, file), 'x\n');
+    if (canSymlink) for (const [to, link] of [[path.join(root, 'secret.txt'), 'app/away.ts'], [path.join(root, 'secret.txt'), 'app/sub/same.ts'], [path.join(root, 'secret.txt'), 'app/turned.ts'], [path.join(root, 'other'), 'app/others'], [path.join(app, 'a.ts'), 'app/inside.ts'], [path.join(root, 'nothing'), 'app/broken.ts'], [path.join(sub, 'in'), 'app/deep'], [app, 'link']]) fs.symlinkSync(to, path.join(root, link));
     const slashed = (folder: string) => folder.replace(/\\/g, '/');
     try {
       for (const engine of ['claude', 'codex', 'custom'] as const) for (const cwd of [app, ...(canSymlink ? [path.join(root, 'link')] : [])]) {
@@ -757,11 +757,12 @@ describe('Chat channels', () => {
         if (engine === 'codex') { pty.data(JSON.stringify({ id: 1, result: {} }) + '\n'); pty.data(JSON.stringify({ id: 2, result: { thread: { id: '01a24cce-b49a-7a41-8dd7-67d166eb3e4f' }, model: 'm' } }) + '\n'); }
         if (engine === 'custom') { settle('initialize', { protocolVersion: 1, agentCapabilities: {} }); settle('session/new', { sessionId: 'S1', modes: { currentModeId: 'default', availableModes: [] } }); settle('session/set_mode', {}); }
         const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn(sessionId, 'ask', head, undefined, false, ['Bash(gh pr view:*)', PRINT_RULE]); manager.chat(1, { action: 'send', sessionId, runId, text: `${head}\n\nCheck it.`, images: [] }); let asked = 700;
-        const tell = (id: number, command: string, folder?: string) => pty.data(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S1', update: { sessionUpdate: 'tool_call', toolCallId: `t${id}`, kind: 'execute', title: 'Shell', rawInput: { command, ...(folder ? { cwd: folder } : {}) } } } }) + '\n');
-        const may = (files: string, folder?: string, told?: string, command = `sed -n 5p ${files}`) => { const id = ++asked; if (told) tell(id, command, told);
+        const at = (place?: string) => place ? { locations: [{ path: place }] } : {};
+        const tell = (id: number, command: string, folder?: string, place?: string) => pty.data(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'S1', update: { sessionUpdate: 'tool_call', toolCallId: `t${id}`, kind: 'execute', title: 'Shell', rawInput: { command, ...(folder ? { cwd: folder } : {}) }, ...at(place) } } }) + '\n');
+        const may = (files: string, folder?: string, told?: string, command = `sed -n 5p ${files}`, place?: string, toldPlace?: string) => { const id = ++asked; if (told || toldPlace) tell(id, command, told, toldPlace);
           pty.data(JSON.stringify(engine === 'claude' ? { type: 'control_request', request_id: String(id), request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command } } }
             : engine === 'codex' ? { id, method: 'item/commandExecution/requestApproval', params: { command: `/bin/zsh -lc '${command}'`, ...(folder ? { cwd: folder } : {}) } }
-              : { jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 'S1', toolCall: { toolCallId: `t${id}`, kind: 'execute', title: command, rawInput: { command, ...(folder ? { cwd: folder } : {}) } }, options: [{ optionId: 'accept', kind: 'allow_once' }, { optionId: 'decline', kind: 'reject_once' }] } }) + '\n');
+              : { jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 'S1', toolCall: { toolCallId: `t${id}`, kind: 'execute', title: command, rawInput: { command, ...(folder ? { cwd: folder } : {}) }, ...at(place) }, options: [{ optionId: 'accept', kind: 'allow_once' }, { optionId: 'decline', kind: 'reject_once' }] } }) + '\n');
           const line = lines().find((item) => engine === 'claude' ? item.response?.request_id === String(id) : item.id === id && item.result); const said = engine === 'claude' ? line?.response?.response?.behavior : engine === 'codex' ? line?.result?.decision : line?.result?.outcome?.optionId; expect(said, `${engine}: ${files} is answered`).toBeDefined(); return said === 'allow' || said === 'accept'; };
         const all = (given: string[], ...folder: [string?, string?]) => given.filter((files) => may(files, ...folder)); const where = `${engine} in ${cwd}`;
         expect(all(['a.ts', './sub/b.ts', 'a.ts sub/b.ts', `${slashed(own)}/a.ts`]), where).toHaveLength(4);
@@ -778,6 +779,12 @@ describe('Chat channels', () => {
         const inner = path.join(cwd, 'sub'); for (const folder of [[inner], ...(engine === 'custom' ? [['sub'], [undefined, 'sub']] : [])] as [string?, string?][]) { expect(all(['b.ts', `${slashed(own)}/a.ts`], ...folder), `${where}, ${folder}`).toHaveLength(2); expect(all(['a.ts', 'sub/b.ts', 'same.ts'].slice(0, canSymlink ? 3 : 2), ...folder), `${where}, ${folder}`).toEqual([]); }
         // Two places said for one command: it must be one it may print in both.
         if (engine === 'custom') expect(all(['b.ts', 'a.ts'], cwd, 'sub'), where).toEqual([]);
+        // A folder as the call's place may be only what it works on: with none named to run in, the chat's own counts too. Said in the request, or before it.
+        if (engine === 'custom') for (const place of ['sub', inner]) for (const places of [[place], [undefined, place]] as [string?, string?][]) {
+          const placed = (files: string, folder?: string, told?: string, command?: string) => may(files, folder, told, command, ...places); const said = `${where}, place ${places}`;
+          expect(placed('both.ts'), said).toBe(true); expect(['b.ts', 'a.ts', 'both.ts b.ts', ...(canSymlink ? ['turned.ts', 'same.ts'] : [])].filter((file) => placed(file)), said).toEqual([]); expect(placed('', undefined, undefined, 'gh pr view 12'), said).toBe(false);
+          for (const named of [['sub'], [undefined, 'sub']] as [string?, string?][]) { expect(['b.ts', 'turned.ts', 'both.ts'].filter((file) => placed(file, ...named)), `${said}, run in ${named}`).toHaveLength(3); expect(placed('a.ts', ...named), said).toBe(false); expect(placed('', ...named, 'gh pr view 12'), said).toBe(false); }
+        }
       }
     } finally { await Promise.all(managers.splice(0).map((manager) => manager.dispose())); fs.rmSync(root, { recursive: true, force: true }); }
   });
