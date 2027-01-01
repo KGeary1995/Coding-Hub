@@ -91,6 +91,30 @@ export interface SkillOffer { routineId: string; routine: string; skill: BotSkil
 export interface BotLearningView { on: boolean; items: LearnedItem[] }
 /** What the Bots page's roster shows of a bot's learning: whether it learns, the lessons waiting, and skills offered. */
 export interface BotLearningSummary { on: boolean; pending: number; offers: SkillOffer[] }
+/** A bot's list as a phone or a linked computer is sent it: the newest this many entries. */
+export const LEARNED_ON_PHONE = 20;
+/** What the list is drawn from, on every screen: a phone and a linked computer are sent no ids, and no skill's text. */
+export type LearnedLook = Pick<LearnedItem, 'kind' | 'status' | 'routine' | 'at'> & { id?: string; routineId?: string; text?: string; skill?: { name: string } };
+/** An entry's lessons, as its run wrote them: up to 3 lines. */
+export const lessonLines = (text: string | undefined) => (text ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+/** Lessons shown before the parts by routine, in entries. */
+const NEWEST = 3;
+export interface LearnedParts<T> { /** What the person decides: never folded. */ waiting: T[]; /** Lessons in effect, counted as written, and the routines they are from. */ lessons: number; routines: number; newest: T[]; /** The rest, a part for each routine, the one with the newest first. */ groups: { key: string; name: string; lessons: number; items: T[] }[]; skills: T[]; undone: T[] }
+/** The list in the parts every screen draws (docs/bots.md, section 12.2), each newest first. Only how it is shown: nothing is merged or left out. */
+export function learnedParts<T extends LearnedLook>(items: readonly T[]): LearnedParts<T> {
+  const all = [...items].sort((a, b) => b.at.localeCompare(a.at)); const saved = all.filter((item) => item.kind === 'lesson' && item.status === 'saved'); const keyOf = (item: T) => item.routineId ?? item.routine;
+  const count = (list: readonly T[]) => list.reduce((sum, item) => sum + lessonLines(item.text).length, 0); const rest = saved.slice(NEWEST);
+  return { waiting: all.filter((item) => item.status === 'pending' || item.status === 'offered'), lessons: count(saved), routines: new Set(saved.map(keyOf)).size, newest: saved.slice(0, NEWEST),
+    // A renamed routine's entries keep the name they had: its newest one names the part.
+    groups: [...new Set(rest.map(keyOf))].map((key) => { const own = rest.filter((item) => keyOf(item) === key); return { key, name: saved.find((item) => keyOf(item) === key)!.routine, lessons: count(own), items: own }; }),
+    skills: all.filter((item) => item.kind === 'skill' && item.status === 'saved'), undone: all.filter((item) => item.status === 'undone') };
+}
+/** "69 lessons from 2 routines, the newest today"; '' for none. `cut`: only the newest entries were sent here, so the count is theirs. */
+export function lessonsWords(parts: Pick<LearnedParts<LearnedLook>, 'lessons' | 'routines' | 'newest'>, now = new Date(), cut = false): string {
+  const { lessons, routines } = parts; if (!lessons) return ''; const at = new Date(parts.newest[0].at); const before = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const day = Number.isNaN(at.getTime()) ? '' : localDay(at) === localDay(now) ? 'today' : localDay(at) === localDay(before) ? 'yesterday' : `on ${at.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(at.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) })}`;
+  return `${cut ? `In the newest ${LEARNED_ON_PHONE} entries: ` : ''}${lessons === 1 ? `1 lesson${day && `, learned ${day}`}` : `${lessons} lessons from ${routines} ${routines === 1 ? 'routine' : 'routines'}${day && `, the newest ${day}`}`}`;
+}
 export type BotLearningRequest =
   | { action: 'bot-learning'; botId: string }
   | { action: 'bot-learning-switch'; botId: string; on: boolean }

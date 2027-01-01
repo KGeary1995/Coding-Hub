@@ -92,11 +92,12 @@ describe('the Bots page', () => {
     const html = renderToStaticMarkup(<LearnedList name="Ops" view={view} busy={false} onSwitch={() => {}} onApprove={() => {}} onDismiss={() => {}} onUndo={() => {}} onReview={() => {}} />);
     expect(html).toContain('aria-label="What Ops learned"'); expect(html).toMatch(/<input type="checkbox" checked=""\/>Learn from runs/);
     const rows = html.split('<li').slice(1);
-    expect(rows[0]).toContain('Lesson · Morning check'); expect(rows[0]).toContain('In effect'); expect(rows[0]).toContain('from the run of'); expect(rows[0]).toContain('>Undo<'); expect(rows[0]).not.toContain('Approve');
+    // What waits comes first and whole; then the lessons in effect, folded, and the undone ones in a closed part.
+    expect(rows[0]).toContain('Skill · Morning check'); expect(rows[0]).toContain('Offered'); expect(rows[0]).toContain('>Review skill<'); expect(rows[0]).toContain('>Dismiss<');
     // Learned text is shown as text, never as markup.
-    expect(rows[1]).toContain('Waiting for you'); expect(rows[1]).toContain('&lt;b&gt;Use the branch name.&lt;/b&gt;'); expect(rows[1]).toContain('>Approve<'); expect(rows[1]).toContain('>Dismiss<'); expect(rows[1]).not.toContain('>Undo<');
-    expect(rows[2]).toContain('Skill · Morning check'); expect(rows[2]).toContain('>Review skill<'); expect(rows[2]).toContain('>Dismiss<');
-    expect(rows[3]).toContain('Undone'); expect(rows[3]).toContain('Morning check: Check the board.'); expect(rows[3]).not.toContain('<button');
+    expect(rows[1]).toContain('Waiting for you'); expect(rows[1]).toContain('&lt;b&gt;Use the branch name.&lt;/b&gt;'); expect(rows[1]).toContain('>Approve<'); expect(rows[1]).toContain('>Dismiss<'); expect(rows[1]).not.toContain('>Undo<'); expect(rows[1]).toContain('1 lesson, learned ');
+    expect(rows[2]).toContain('<summary><span>Wait for CI.</span></summary>'); expect(rows[2]).toContain('Lesson · Morning check'); expect(rows[2]).toContain('from the run of'); expect(rows[2]).toContain('>Undo<'); expect(rows[2]).not.toContain('Approve'); expect(rows[2]).toContain('<details class="learned-part"><summary><span>Undone (1)</span>');
+    expect(rows[3]).toContain('Skill: Morning check'); expect(rows[3]).toContain('Check the board.'); expect(rows[3]).not.toContain('<button');
     expect(renderToStaticMarkup(<LearnedList name="Ops" view={{ on: false, items: [] }} busy={false} onSwitch={() => {}} onApprove={() => {}} onDismiss={() => {}} onUndo={() => {}} onReview={() => {}} />)).toMatch(/<input type="checkbox"\/>Learn from runs[\s\S]*Nothing learned yet\./);
   });
 

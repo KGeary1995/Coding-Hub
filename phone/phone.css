@@ -455,6 +455,15 @@ main.screen { flex: 1; min-width: 0; min-height: 0; display: flex; flex-directio
 .note summary strong { font: 600 calc(14 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); color: var(--tr-fg-strong); }
 .note summary .meta { font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .note-body { margin: 0; padding: 0 16px 16px; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--tr-t-body); }
+/* Lessons in effect, folded (src/components/LearnedFolded.tsx): an entry is one line until it is opened. */
+.learned-parts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding: 0 16px 16px; }
+.learned-entry { min-width: 0; padding: 0 12px; border-radius: var(--tr-r-inset); background: var(--tr-well); }
+.note .learned-parts summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0; color: var(--tr-fg-muted); } .note .learned-row > summary { color: var(--tr-fg); }
+.learned-parts summary > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.learned-row[open] > summary > span { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.learned-body { display: grid; gap: 4px; min-width: 0; padding: 0 0 12px 24px; overflow-wrap: anywhere; font: var(--tr-t-body); }
+.learned-body > ul { display: grid; gap: 4px; margin: 0; padding-left: 16px; }
+.learned-text { margin: 0; white-space: pre-wrap; } .learned-from { margin: 0; font: var(--tr-t-small); color: var(--tr-fg-dim); }
 .phone-card > [role="status"] { margin-top: 12px; font: 400 calc(13 * var(--u))/calc(20 * var(--u)) var(--tr-font-ui); }
 .phone-card > button { width: 100%; }
 /* Settings, under More (phone/screens.tsx): Find a setting, then the computer's sections that hold everyday settings.

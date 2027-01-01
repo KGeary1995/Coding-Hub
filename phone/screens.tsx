@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { PLAN_NAME, readingTime, type PlanLimits } from '../shared/plan-limits';
 import { elsewhereTotal } from '../shared/hub';
 import { botTone } from '../shared/bots';
+import { LEARNED_ON_PHONE, learnedParts, lessonsWords } from '../shared/bot-learning';
 import type { RemoteBotAction, RemoteBots, RemoteHistoryItem, RemoteMemory, RemoteProject, RemoteRoom, RemoteRoomMessage, RemoteTask, RemoteTaskDetail, RemoteUsage, RemoteUsagePeriod } from '../shared/remote';
 import { ROOM_STATE_WORD, stopWords, tooLong, workTitle } from '../shared/bot-room';
 import type { RemoteBotChat } from '../shared/bot-chat';
@@ -11,6 +12,7 @@ import { PHONE_SETTINGS, validQuietHours, type PhoneQuietHours, type PhoneSettin
 import { findSettings, SETTINGS_SECTIONS } from '../shared/settings-index';
 import { api } from './api';
 import { AddTeamForm, BotSettingsScreen, BotTools, QuietHoursForm, TeamTools, manageBot, type Approve, type Manage } from './bot-manage';
+import { LearnedFolded } from '../src/components/LearnedFolded';
 import { LevelMeter } from '../src/components/LevelMeter';
 import { PHONE_ACCESS_PLACE, WATCH_ONLY } from '../shared/settings-index';
 import { BOT_CHATS_EVENT, compactTokens, contextOf, filterHistory, repliesSeen, resetText, REVIEW_NOTE, taskFlag, taskForm, taskMoves, taskRequest, unreadReplies, type BotReplies, type TaskForm } from './state';
@@ -329,9 +331,10 @@ export const botPausedNote = (bot: Pick<PhoneBot, 'state' | 'paused' | 'teamPaus
 export const botNameWords = (bot: Pick<PhoneBot, 'name' | 'team'>) => bot.team ? `${bot.name} · ${bot.team}` : bot.name;
 /** What a bot learned (docs/bots.md, section 12), to read: what waits is approved or dismissed under its team's Needs you; undoing is on the computer. */
 export function BotLearned({ bot }: { bot: Pick<RemoteBots['bots'][number], 'name' | 'learned'> }) {
-  if (!bot.learned?.length) return null;
-  return <details className="note bot-learned"><summary><strong>What {bot.name} learned</strong><span className="meta">{bot.learned.length} {bot.learned.length === 1 ? 'item' : 'items'} · undo them on the computer</span></summary>
-    {bot.learned.map((item, index) => <div key={index} className="note-body"><p className="meta">{item.kind === 'skill' ? 'Skill' : 'Lesson'} · {item.routine} · {when(item.at)} · {LEARNED_STATUS[item.status]}</p>{item.text}</div>)}</details>;
+  const { learned } = bot; if (!learned?.length) return null; const parts = learnedParts(learned); const from = (item: typeof learned[number]) => `${item.kind === 'skill' ? 'Skill' : 'Lesson'} · ${item.routine} · ${when(item.at)} · ${LEARNED_STATUS[item.status]}`;
+  return <details className="note bot-learned"><summary><strong>What {bot.name} learned</strong><span className="meta">{lessonsWords(parts, new Date(), learned.length >= LEARNED_ON_PHONE) || `${learned.length} ${learned.length === 1 ? 'item' : 'items'}`} · undo them on the computer</span></summary>
+    {parts.waiting.map((item, index) => <div key={index} className="note-body"><p className="meta">{from(item)}</p>{item.text}</div>)}
+    {learned.length > parts.waiting.length && <LearnedFolded items={learned} from={from} bare list="rows" row="learned-entry" />}</details>;
 }
 /**
  * The groups the list is drawn in (docs/bots.md, section 24): the computer's teams in its order, each with its bots; a

@@ -6,7 +6,7 @@ import type { PlanLimits } from '../../../shared/plan-limits';
 import type { NativeConversation, Task } from '../../../shared/workbench';
 import type { RemoteBot, RemoteBotAction, RemoteBots, RemoteBotTeam, RemoteBotWaiting, RemoteChannelFactsMap, RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteTaskSave, RemoteTaskStatus, RemoteUsage, RemoteUsagePeriod } from '../../../shared/remote';
 import { botHasChat, type BotData, type BotRequest, type BotView } from '../../../shared/bots';
-import type { LearnedItem } from '../../../shared/bot-learning';
+import { LEARNED_ON_PHONE, type LearnedItem } from '../../../shared/bot-learning';
 import { describeCron } from '../../../shared/cron';
 import { DEFAULT_WARNING } from '../alerts';
 import { HubError } from '../cli/engine-adapter';
@@ -93,8 +93,6 @@ export function remoteUsagePeriod(records: UsageRecord[], days: 7 | 14 | 30, cha
     rows: inside.slice(0, USAGE_ROWS).map((record) => ({ at: record.timestamp, engine: record.engine, model: record.model, channel: channelOf(record.sessionId), folder: lastSegment(record.cwd), input: freshInput(record), output: record.output, cached: record.cached, context: record.context ? { used: record.context.used, limit: record.context.limit } : null, cost: record.cost })),
     more: Math.max(0, inside.length - USAGE_ROWS) };
 }
-/** What a phone shows of a bot's learning: the newest 20, a lesson's text at most 600 characters. */
-export const LEARNED_ON_PHONE = 20;
 /** A lesson that waits is approved from what the phone shows, so it is sent whole: at most 3 lines of 300 characters (shared/bot-learning.ts). */
 const WAITING_TEXT = 1000;
 /** Made once each time Trace starts, kept nowhere: what a team's key for a phone is keyed with. */

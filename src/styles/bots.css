@@ -262,6 +262,19 @@ ul.bot-item-body { display: grid; gap: 4px; padding-left: 16px; list-style: disc
 /* What a bot learned (docs/bots.md, section 12): the list under its settings. */
 .bot-learned { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 .bot-learned .ui-row { align-items: flex-start; flex-wrap: wrap; }
+/* Lessons in effect, folded (LearnedFolded.tsx; phone.css has the phone's): an entry is one line until it is opened, then its first line whole with the rest under it. */
+.learned-parts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.linked-bot-learned > .learned-parts { margin-top: 8px; }
+.learned-line { margin: 0; font: var(--tr-t-control); line-height: 20px; color: var(--tr-fg-muted); }
+.learned-row { flex: 1; min-width: 0; }
+.learned-parts summary { min-height: 24px; } .learned-row > summary { color: var(--tr-fg); }
+.learned-parts summary > span { min-width: 0; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.learned-row[open] > summary { align-items: flex-start; } .learned-row[open] > summary > span { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.learned-part[open] > summary { margin-bottom: 4px; }
+.learned-body { display: grid; gap: 4px; min-width: 0; padding: 4px 0 0 24px; }
+.learned-body > ul { display: grid; gap: 4px; margin: 0; padding-left: 16px; list-style: disc; line-height: 20px; overflow-wrap: anywhere; }
+.learned-text { margin: 0; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.learned-from { margin: 0; font: var(--tr-t-small); color: var(--tr-fg-dim); overflow-wrap: anywhere; }
 /* The bot editor's pickers (BotPickers.tsx): skills and apps chosen from this computer's lists, beside writing one. */
 .bot-pick-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bot-pick { display: flex; flex-direction: column; gap: 8px; min-width: 0; }

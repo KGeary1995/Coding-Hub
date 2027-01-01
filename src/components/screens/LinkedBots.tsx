@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { ArrowLeft, BellRing, Bot, CircleAlert, LoaderCircle, Pause, Play, RotateCcw, Send, Square, Users } from 'lucide-react';
 import type { LinkedBot, LinkedBotChat as RunningChat, LinkedBotChatOpen, LinkedBots, LinkedBotSkills as LinkedSkills, LinkedBotTeams, LinkedComputer, ChatReplay, RemoteBotAction, RemoteBotManaged, RemoteRoom, RemoteRoomMessage, RemoteRoomRequest, RemoteSkill, RemoteSkillManage } from '../../../shared/remote';
 import { DOING_WORD, type BotDoing } from '../../../shared/bot-teams';
+import { LEARNED_ON_PHONE, learnedParts, lessonsWords } from '../../../shared/bot-learning';
+import { LearnedFolded } from '../LearnedFolded';
 import { MAX_BOT_SKILLS, skillProblem, SKILL_NAME_MAX, SKILL_TEXT_MAX, SKILL_USE_MAX } from '../../../shared/bots';
 import type { ChatImage, ChatRequest } from '../../../shared/chat';
 import { botAct, botPausedNote, botStateWords } from '../../../phone/screens';
@@ -71,8 +73,9 @@ const LEARNED_STATUS: Record<NonNullable<LinkedBot['learned']>[number]['status']
 type Act = (action: RemoteBotAction, done: string, undo?: { action: RemoteBotAction; done: string }) => void;
 /** What a bot learned, newest first, to read: what waits is approved or dismissed on its card; a skill's text is read in the bot's Skills (LinkedBotSkills). */
 export function LinkedLearned({ bot }: { bot: Pick<LinkedBot, 'name' | 'learned'> }) {
-  if (!bot.learned?.length) return null;
-  return <details className="linked-bot-learned"><summary>What {bot.name} learned ({bot.learned.length})</summary>{bot.learned.map((item, index) => <div key={index}><p className="muted">{item.kind === 'skill' ? 'Skill' : 'Lesson'} · {item.routine} · {ago(item.at)} · {LEARNED_STATUS[item.status]}</p>{item.text && <p className="linked-note-body">{item.text}</p>}</div>)}</details>;
+  const { learned } = bot; if (!learned?.length) return null; const parts = learnedParts(learned); const words = lessonsWords(parts, new Date(), learned.length >= LEARNED_ON_PHONE); const from = (item: typeof learned[number]) => `${item.kind === 'skill' ? 'Skill' : 'Lesson'} · ${item.routine} · ${ago(item.at)} · ${LEARNED_STATUS[item.status]}`;
+  return <details className="linked-bot-learned"><summary>What {bot.name} learned{words ? `: ${words}` : ` (${learned.length})`}</summary>{parts.waiting.map((item, index) => <div key={index}><p className="muted">{from(item)}</p>{item.text && <p className="linked-note-body">{item.text}</p>}</div>)}
+    {learned.length > parts.waiting.length && <LearnedFolded items={learned} from={from} bare />}</details>;
 }
 /** What a bot is doing, as its mark and one word say it: a chat of its that runs there now (`chat`) says more than the list, read less often. */
 export function linkedDoing(bot: Pick<LinkedBot, 'state' | 'needs' | 'problem'>, chat?: Pick<RunningChat, 'busy' | 'waiting'>): BotDoing {

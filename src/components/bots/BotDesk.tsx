@@ -1,12 +1,13 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Copy, Play, Plus, Settings2, Users, X } from 'lucide-react';
 import { routineTargets, type BotData, type BotEngine, type BotRun, type BotSkill, type BotView, type Routine } from '../../../shared/bots';
-import type { BotLearningView, LearnedItem } from '../../../shared/bot-learning';
+import { lessonLines, type BotLearningView, type LearnedItem } from '../../../shared/bot-learning';
 import { botDoing, botDoingKind, botProblem, botWaiting, countWords, OWN_TEAM, type BotDoing, type BotTeam } from '../../../shared/bot-teams';
 import { botRole, roleWords } from '../../../shared/bot-roles';
 import { BOT_TABS, type BotStore, type BotTab } from '../../state/bot-store';
 import { BotAvatar, firedWords, LEVELS, PAUSED_ALL_RUN, pausedNote, RESULT, RESULT_TONE, runName, triggerWords, WHERE_SHORT, when } from '../BotsPanel';
 import { focusSoon } from '../focus-return';
+import { LearnedFolded } from '../LearnedFolded';
 import { Switch } from '../Switch';
 
 /**
@@ -46,14 +47,13 @@ export function BotFace({ bot, size = 40, doing }: { bot: Pick<BotView, 'name' |
 export function TeamMark({ size }: { size?: 'small' | 'large' }) { return <span className={`ui-avatar accent${size ? ` ${size}` : ''}`} aria-hidden="true"><Users /></span>; }
 /** A part of the details: a small heading, its one action, and what it holds. */
 function Sec({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) { return <div className="bot-sec"><div className="bot-sec-head"><h4>{title}</h4>{action}</div>{children}</div>; }
-/** A lesson's lines: one run's waiting item can hold up to three, shown together as the run wrote them. */
-const lessonLines = (item: Pick<LearnedItem, 'text'>) => item.text.split('\n').map((line) => line.trim()).filter(Boolean);
+/** A waiting lesson's lines: one run's item can hold up to three, shown together as the run wrote them. */
 function Lines({ lines }: { lines: string[] }) { return lines.length === 1 ? <p className="bot-item-body">{lines[0]}</p> : <ul className="bot-item-body">{lines.map((line, index) => <li key={index}>{line}</li>)}</ul>; }
 const lessonFrom = (item: Pick<LearnedItem, 'routine' | 'run' | 'at'>) => `From ${item.routine}, ${when(item.run?.at ?? item.at)}`;
 
 /** A lesson that waits for the person: whose it is, its lines, the run it came from, Approve and Dismiss (`bot-learning-approve`, `-dismiss`). */
 export function LessonCard({ bot, item, busy, actions }: { bot: BotView; item: LearnedItem; busy: boolean; actions: Pick<BotActions, 'approve' | 'dismiss'> }) {
-  const lines = lessonLines(item); const what = lines.length === 1 ? 'this lesson' : `these ${lines.length} lessons`;
+  const lines = lessonLines(item.text); const what = lines.length === 1 ? 'this lesson' : `these ${lines.length} lessons`;
   return <div className="bot-ask"><p className="bot-ask-head"><BotFace bot={bot} size={20} /><strong>{bot.name} wants to keep {what}</strong></p>
     <Lines lines={lines} /><p className="bot-item-sub">{lessonFrom(item)}</p>
     <div className="bot-item-acts"><button type="button" className="button primary small" aria-label={`Approve ${what} from ${item.routine}`} {...whileBusy(busy)} onClick={() => actions.approve(bot, item)}>Approve</button>
@@ -198,23 +198,23 @@ function RoutinesPanel({ bot, data, runs, busy, started, local, actions }: BotDe
       </li>; })}</ul>}
   </Sec>;
 }
-/** Memory: lessons that wait (Approve, Dismiss), lessons in effect (Undo), and skills it offers or learned. Which lessons wait is the host's rule (docs/bots.md, section 12.1). */
+/** Memory: skills it offers and lessons that wait (Approve, Dismiss), lessons in effect, folded (Undo), and skills it learned. Which lessons wait is the host's rule (docs/bots.md, section 12.1). */
 function MemoryPanel({ bot, learned, busy, actions }: BotDeskProps) {
   if (!learned) return <Sec title="Lessons"><p className="bot-none">Reading what {bot.name} learned…</p></Sec>;
   const pending = learned.items.filter((item) => item.status === 'pending'); const lessons = learned.items.filter((item) => item.kind === 'lesson' && item.status === 'saved');
   const offers = learned.items.filter((item) => item.status === 'offered'); const skills = learned.items.filter((item) => item.kind === 'skill' && item.status === 'saved');
   return <>
+    {/* What waits for the person is first and whole; the lessons in effect, which grow long, are folded under it. */}
+    {offers.length > 0 && <Sec title="Skills it offers"><ul className="bot-list">{offers.map((item) => <li key={item.id} className="bot-item"><span className="bot-item-head"><strong>Save how {bot.name} does “{item.routine}” as a skill?</strong></span>
+      <span className="bot-item-acts"><button type="button" className="button secondary small" aria-label={`Review skill from ${item.routine}`} onClick={() => actions.review(bot, item)}>Review skill</button>
+        <button type="button" className="quiet-button small" aria-label={`Dismiss the skill from ${item.routine}`} {...whileBusy(busy)} onClick={() => actions.dismiss(bot, item)}>Dismiss</button></span></li>)}</ul></Sec>}
     <Sec title="Lessons">
       {!learned.on && <p className="ui-hint">Learning from runs is off. Turn it on in All settings, under What {bot.name} learned.</p>}
       {pending.map((item) => <LessonCard key={item.id} bot={bot} item={item} busy={busy} actions={actions} />)}
-      {lessons.length > 0 && <ul className="bot-list">{lessons.map((item) => <li key={item.id} className="bot-item"><Lines lines={lessonLines(item)} /><span className="bot-item-sub">{lessonFrom(item)}</span>
-        <span className="bot-item-acts"><button type="button" className="quiet-button small" aria-label={`Undo the lesson from ${item.routine}`} {...whileBusy(busy)} onClick={() => actions.undo(bot, item)}>Undo</button></span></li>)}</ul>}
-      {learned.on && !pending.length && !lessons.length && <p className="bot-none">No lessons yet. A run may end with up to 3 lessons. Those that came from GitHub, another program or a Daily standup wait here for you first.</p>}
+      <LearnedFolded key={bot.id} items={lessons} from={lessonFrom} busy={busy} onUndo={(item) => actions.undo(bot, item)}
+        none={learned.on && !pending.length ? 'No lessons yet. A run may end with up to 3 lessons. Those that came from GitHub, another program or a Daily standup wait here for you first.' : undefined} />
     </Sec>
-    {(offers.length > 0 || skills.length > 0) && <Sec title="Skills from its runs"><ul className="bot-list">
-      {offers.map((item) => <li key={item.id} className="bot-item"><span className="bot-item-head"><strong>Save how {bot.name} does “{item.routine}” as a skill?</strong></span>
-        <span className="bot-item-acts"><button type="button" className="button secondary small" aria-label={`Review skill from ${item.routine}`} onClick={() => actions.review(bot, item)}>Review skill</button>
-          <button type="button" className="quiet-button small" aria-label={`Dismiss the skill from ${item.routine}`} {...whileBusy(busy)} onClick={() => actions.dismiss(bot, item)}>Dismiss</button></span></li>)}
+    {skills.length > 0 && <Sec title="Skills from its runs"><ul className="bot-list">
       {skills.map((item) => <li key={item.id} className="bot-item"><span className="bot-item-head"><strong>{item.skill?.name ?? item.routine}</strong></span><span className="bot-item-sub">{lessonFrom(item)}</span>
         <span className="bot-item-acts"><button type="button" className="quiet-button small" aria-label={`Undo the skill ${item.skill?.name ?? item.routine}`} {...whileBusy(busy)} onClick={() => actions.undo(bot, item)}>Undo</button></span></li>)}
     </ul></Sec>}

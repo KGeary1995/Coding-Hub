@@ -564,7 +564,7 @@ whether it runs or not: section 22.8; before, and still for a bot whose chat is 
 the phone opens any channel, when it runs), and is not shown for a bot whose `chat` is `false` (a Gemini CLI bot).
 Webhook secrets are never on the phone; its settings and the changes it may make are in section 24.9.
 A bot's `learned` list (section 12) is shown to read under **What <bot> learned**: each item's kind, routine, time and
-status, and a lesson's text (a waiting one too). A skill's text is instructions, so the phone gets none.
+status, and a lesson's text (a waiting one too), folded as section 12.2 says. A skill's text is instructions, so the phone gets none.
 From bot teams' stage 5 (section 24) the screen is grouped by team, a team is paused and resumed from the phone, and a
 waiting lesson or an offered skill is approved or dismissed there: where this section says a flat list, or that a team
 is paused only on the computer, section 24 is how it is now.
@@ -767,8 +767,17 @@ messages (B) and approval rules (D). Unlike Hermes, no extra model call is made:
 - **The list** (`LearnedList` under a bot's **Settings**; `bot-learning` request): every saved lesson, waiting lesson,
   offered skill and learned skill, newest first, with its kind, routine, date and the run it came from; **Undo** for one
   in effect, **Approve** and **Dismiss** for a waiting lesson, **Review skill** and **Dismiss** for an offer. Undone ones
-  stay listed as undone. The Bots page's **Memory** (section 20) shows the same list's waiting lessons, lessons in effect
-  and skills, with the same requests; the roster says when lessons wait.
+  stay listed, in a closed part **Undone (n)**. The Bots page's **Memory** (section 20) shows the same list's waiting
+  lessons, lessons in effect and skills, with the same requests; the roster says when lessons wait.
+- **How it is folded** (after 1.130.0; the same on the Bots page, in the settings, on the phone and for a linked computer,
+  and for bots of every agent): what waits for the person comes first, whole, in no fold. Then a line such as "69 lessons
+  from 2 routines, the newest today", which counts lessons as written (an entry holds up to 3); the newest 3 entries, one
+  line each, which open to all their lines, where they are from and **Undo**; and the rest in one closed part for each
+  routine, "Review a pull request (41)", which counts only what is in it. A renamed routine is one part, under its newest
+  name. The parts are worked out by `learnedParts` and the line by `lessonsWords` (`shared/bot-learning.ts`) and drawn by
+  `LearnedFolded` (`src/components/LearnedFolded.tsx`), with real `details` elements. What is open stays open when the list
+  is read again, and after **Undo** the focus goes to the next entry, else the one before, else the line. It is display only:
+  nothing is merged, and what is saved and what the bot reads are as they were.
 - **The ledger:** `bots/learning/<bot id>.json`, written as the run records are (`local-store.ts`: a temp file renamed,
   links refused, 4 MB at most), so one file per bot holds the switch, the newest 500 ledger entries (each with its kind,
   action `saved`, `undone`, `dismissed`, `blocked` or `dropped`, routine, run, and its `before` and `after`: a lesson's
@@ -783,7 +792,9 @@ messages (B) and approval rules (D). Unlike Hermes, no extra model call is made:
   when there was none. One changed or removed in the bot's settings since is the person's, and undo refuses it.
 - **Learn from runs:** a per-bot switch, on by default. Off: no closing instruction, nothing read, nothing offered.
 - **Phone:** `/api/bots` gives each bot's newest 20 items to read (a lesson's text at most 600 characters; a skill's
-  text, which is instructions, not at all); approving, dismissing and undoing are on the computer.
+  text, which is instructions, not at all); undoing is on the computer, approving and dismissing also on the phone
+  (section 24). No ids are sent, so its parts go by the routines' names, and when 20 items came the line says "In the newest
+  20 entries: …", as older ones may not be among them. A lesson cut at 600 characters can count one line fewer there.
 
 ### 12.3 Suggested skills
 
@@ -1956,7 +1967,7 @@ have open."), **Pause all**, Discord's state and **New bot** (the wizard, sectio
 | **The roster** | **Team overview** (in place of the mock-up's Team room), then each bot: its picture in its own colour, its name, its `title`, and what it is doing in words (`botDoing`): Paused (or Paused with every bot), Working on <routine>, Waiting for its chat, Waiting to start, Wants to keep a lesson (and save a skill), Ready; and after it, in a few words, what is wrong that only the person can put right ("Paused. A routine needs a new secret"; the whole note stays in the bot's details). The mark on its picture repeats the words with a shape of its own for each state |
 | **The middle, a bot** | Its name and title (not a line of its instructions, which read as a description of the bot: they are its job, under About; a bot with none says so, with a button to About), three facts that open the matching part of its details (Routines, Work, Memory), **Open chat** (its chat is a channel, `openBotChat`; a Gemini CLI bot says it has none), **Run now** for each routine, and **Pause** / **Resume** in its header. No message box: the chat is not on this page yet |
 | **The middle, a team** | What the team is and where it works, its numbers, and, where the details are not beside the page, its three lists |
-| **The details, a bot** | Tabs in a narrow panel, all four parts in two columns in a wide one (560 px). **About**: its job (the bot's instructions: **Edit**, **Save**, **Cancel**; saved with `bot-save` as its settings save them, every other field as it is), how it runs (name, agent, model, folder, both permission levels, limits; read only) with **All settings**, which opens the bot's whole settings sheet, and its skills to read. **Routines**: each with a switch (the routine's own Paused, saved with `bot-routine-save`), when it runs in words (`triggerWords`), its next time, its last result, **Run now**, **Edit** and **Add a routine** (the routine editor), **New secret** for a webhook, **Delete** (the question in place). **Memory**: lessons that wait with **Approve** and **Dismiss** (one run's waiting item holds up to three lines, shown together), lessons in effect with **Undo**, skills offered (**Review skill**, **Dismiss**) and learned (**Undo**): the requests of section 12, and which lessons wait is still the host's rule (12.1). **Work**: its runs, newest first (`bot-runs`): what, how it ended, what it said and when; **All runs** opens the runs sheet |
+| **The details, a bot** | Tabs in a narrow panel, all four parts in two columns in a wide one (560 px). **About**: its job (the bot's instructions: **Edit**, **Save**, **Cancel**; saved with `bot-save` as its settings save them, every other field as it is), how it runs (name, agent, model, folder, both permission levels, limits; read only) with **All settings**, which opens the bot's whole settings sheet, and its skills to read. **Routines**: each with a switch (the routine's own Paused, saved with `bot-routine-save`), when it runs in words (`triggerWords`), its next time, its last result, **Run now**, **Edit** and **Add a routine** (the routine editor), **New secret** for a webhook, **Delete** (the question in place). **Memory**: lessons that wait with **Approve** and **Dismiss** (one run's waiting item holds up to three lines, shown together) and skills offered (**Review skill**, **Dismiss**), first and whole; then lessons in effect, folded (12.2), with **Undo**, and skills learned (**Undo**): the requests of section 12, and which lessons wait is still the host's rule (12.1). **Work**: its runs, newest first (`bot-runs`): what, how it ended, what it said and when; **All runs** opens the runs sheet |
 | **The details, a team** | **Needs you** (across its bots: what is wrong with a bot, as a way to it; the lessons waiting; each skill offered, with **Review skill**, read from the bots' list so it shows before any bot is opened), **Coming up** (each routine that is on: the timed ones first by `routineNext`, then those an event starts), **Latest work** (each bot's last run) |
 
 **What a bot is running** is the one thing the roster needed that the list did not carry: `BotView.doing`

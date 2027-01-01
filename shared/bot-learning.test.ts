@@ -1,5 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { lessonInstruction, lessonTitle, liveTitles, parseLessons, retiredLessonTitle, skillDraft } from './bot-learning';
+import { learnedParts, lessonInstruction, lessonLines, lessonsWords, lessonTitle, liveTitles, parseLessons, retiredLessonTitle, skillDraft, type LearnedLook } from './bot-learning';
+
+describe('the list of what a bot learned, in parts', () => {
+  const at = (day: number, hour = 12) => new Date(2026, 11, day, hour).toISOString();
+  const one = (id: string, day: number, change: Partial<LearnedLook> = {}): LearnedLook => ({ id, kind: 'lesson', status: 'saved', routineId: 'r1', routine: 'Review a pull request', at: at(day), text: 'One.', ...change });
+  const ids = (items: readonly LearnedLook[]) => items.map((item) => item.id);
+
+  it('counts lessons as written, not entries, and keeps the newest three entries apart from the rest, a part for each routine', () => {
+    const parts = learnedParts([one('a', 1, { text: 'One.\nTwo.\n\nThree.' }), one('b', 6), one('c', 3, { routineId: 'r2', routine: 'Triage' }), one('d', 5), one('e', 4, { text: 'One.\nTwo.' }), one('f', 2)]);
+    expect(parts.lessons).toBe(9); expect(parts.routines).toBe(2); expect(ids(parts.newest)).toEqual(['b', 'd', 'e']);
+    expect(parts.groups.map((group) => [group.name, group.lessons, ids(group.items)])).toEqual([['Triage', 1, ['c']], ['Review a pull request', 4, ['f', 'a']]]);
+  });
+  it('never folds what waits for the person, and keeps undone ones and skills out of the lessons', () => {
+    const parts = learnedParts([...Array.from({ length: 6 }, (_, index) => one(`s${index}`, 20 + index)), one('p', 1, { status: 'pending' }), one('o', 2, { kind: 'skill', status: 'offered' }), one('k', 3, { kind: 'skill' }), one('u', 4, { status: 'undone', text: 'One.\nTwo.' }), one('v', 5, { kind: 'skill', status: 'undone' })]);
+    expect(ids(parts.waiting)).toEqual(['o', 'p']); expect(ids(parts.skills)).toEqual(['k']); expect(ids(parts.undone)).toEqual(['v', 'u']); expect(parts.lessons).toBe(6); expect([...parts.newest, ...parts.groups.flatMap((group) => group.items)]).toHaveLength(6);
+  });
+  it('takes a renamed routine for one, by its newest name, and goes by the name where no id is sent', () => {
+    const items = [one('a', 9), one('b', 8), one('c', 7), one('d', 6, { routine: 'New name' }), one('e', 5, { routine: 'Old name' })];
+    expect(learnedParts(items).groups.map((group) => group.name)).toEqual(['Review a pull request']); expect(learnedParts(items.map(({ id: _id, routineId: _routine, ...item }) => item)).groups.map((group) => group.name)).toEqual(['New name', 'Old name']);
+  });
+  it('says how many there are and when the newest came', () => {
+    const now = new Date(2026, 11, 15, 0, 5); const words = (items: LearnedLook[], cut = false) => lessonsWords(learnedParts(items), now, cut);
+    expect(words([one('a', 15, { at: at(15, 0) }), one('b', 2, { routineId: 'r2', text: 'One.\nTwo.' })])).toBe('3 lessons from 2 routines, the newest today');
+    expect(words([one('a', 14, { at: at(14, 23) }), one('b', 2)])).toBe('2 lessons from 1 routine, the newest yesterday'); expect(words([one('a', 3), one('b', 2)])).toMatch(/^2 lessons from 1 routine, the newest on .*3/);
+    expect(words([one('a', 15, { at: at(15, 0) })])).toBe('1 lesson, learned today'); expect(words([one('a', 1, { at: 'not a time' })])).toBe('1 lesson'); expect(words([one('p', 1, { status: 'pending' })])).toBe('');
+    expect(words([one('a', 15, { at: at(15, 0) }), one('b', 2)], true)).toBe('In the newest 20 entries: 2 lessons from 1 routine, the newest today');
+  });
+  it('reads a lesson’s lines', () => { expect(lessonLines(' One. \n\n Two.')).toEqual(['One.', 'Two.']); expect(lessonLines(undefined)).toEqual([]); });
+});
 
 describe('lessons from a run', () => {
   it('asks for at most 3 grounded lessons, with Hermes’ do-not-capture list, before a task’s signal line', () => {

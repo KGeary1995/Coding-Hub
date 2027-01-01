@@ -212,7 +212,10 @@ describe('the details beside a bot', () => {
     // One waiting item of three lines: one card, one Approve.
     expect(memory).toContain('<strong>Scout wants to keep these 3 lessons</strong></p><ul class="bot-item-body"><li>Name the pull request that started the run.</li><li>A skipped nightly run is not a failure.</li><li>Quote the failing line.</li></ul><p class="bot-item-sub">From Morning check, ');
     expect(memory.match(/class="bot-ask"/g)).toHaveLength(1); expect(memory).toContain('aria-label="Approve these 3 lessons from Morning check">Approve</button>'); expect(memory).toContain('aria-label="Dismiss these 3 lessons from Morning check">Dismiss</button>');
-    expect(memory).toContain('<li class="bot-item"><p class="bot-item-body">Wait for CI before reporting.</p><span class="bot-item-sub">From Morning check, '); expect(memory).toContain('aria-label="Undo the lesson from Morning check">Undo</button>');
+    expect(memory).toMatch(/<li class="bot-item" data-learned="[^"]+"><details class="learned-row"><summary><span>Wait for CI before reporting\.<\/span><\/summary><div class="learned-body"><p class="learned-from">From Morning check, /); expect(memory).toContain('1 lesson, learned ');
+    // What waits is above the lessons in effect, and in no fold.
+    const folded = memory.indexOf('class="learned-parts"'); for (const first of ['>Skills it offers<', '>Review skill<', 'Quote the failing line.']) { expect(memory.indexOf(first)).toBeGreaterThan(-1); expect(memory.indexOf(first)).toBeLessThan(folded); }
+    expect(memory).toContain('aria-label="Undo the lesson from Morning check">Undo</button>');
     // One that was undone is not in effect: it stays in All settings' list only.
     expect(memory).not.toContain('An undone one.'); expect(memory).not.toContain('Forget');
     expect(memory).toContain('<h4>Skills from its runs</h4>'); expect(memory).toContain('<strong>Save how Scout does “Morning check” as a skill?</strong>'); expect(memory).toContain('aria-label="Review skill from Morning check">Review skill</button>'); expect(memory).toContain('aria-label="Dismiss the skill from Morning check">Dismiss</button>');

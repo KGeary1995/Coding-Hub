@@ -2,10 +2,11 @@ import { createContext, useContext, useEffect, useId, useMemo, useRef, useState,
 import { create } from 'zustand';
 import { FolderOpen, MessageSquare, Play, Plug, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { BOT_COLORS, BOT_HOOK_PORT, botColorName, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotView, type GitHubEvent, type Routine, type RoutineInput, type BotSkill } from '../../shared/bots';
-import type { BotLearningView, LearnedItem } from '../../shared/bot-learning';
+import { learnedParts, type BotLearningView, type LearnedItem } from '../../shared/bot-learning';
 import { cronOf, describeCron, localZone, nextCron, parseCron, pickOf, validZone, zoneChoices, zoneCity, zoneLabel, type CronPick } from '../../shared/cron';
 import { ConfirmStep } from './ConfirmStep';
 import { ForDevelopers } from './HowThisWorks';
+import { LearnedFolded } from './LearnedFolded';
 import { AppPicker, BotAccountField, BotAgentField, BotModelField, SkillPicker } from './BotPickers';
 import { commandList, commandWords, readsBoard, routineAllowance } from '../../shared/bot-templates';
 import { DEFAULT_NOTIFY, NOTIFY_POLICIES, NOTIFY_WORDS, type NotifyPolicy } from '../../shared/bot-notify';
@@ -228,26 +229,30 @@ export function RunsList({ bot, runs, busy, pausedAll, held, error, onClose, onR
 }
 
 const LEARNED_KIND: Record<LearnedItem['kind'], string> = { lesson: 'Lesson', skill: 'Skill' };
-const LEARNED_STATUS: Record<LearnedItem['status'], [string, string]> = { saved: ['In effect', 'success'], pending: ['Waiting for you', 'warning'], offered: ['Offered', 'accent'], undone: ['Undone', 'neutral'] };
+/** When an entry was learned, and from which run. */
+const learnedAt = (item: LearnedItem) => `${when(item.at)}${item.run ? ` · from the run of ${when(item.run.at)}` : ''}`;
 /**
- * "What <bot> learned" (docs/bots.md, section 12): every lesson, waiting lesson, offered skill and learned skill, with the
- * run it came from, its date and kind; Undo, Approve and Dismiss. The text was screened on the host before it came here.
+ * "What <bot> learned" (docs/bots.md, section 12): first, whole, what waits for the person (Approve, Review skill, Dismiss),
+ * then the lessons and skills in effect, with Undo, and the undone ones, folded (LearnedFolded). Each says the run it came
+ * from, its date and kind. The text was screened on the host before it came here.
  */
 export function LearnedList({ name, view, busy, onSwitch, onApprove, onDismiss, onUndo, onReview }: { name: string; view: BotLearningView; busy: boolean; onSwitch: (on: boolean) => void; onApprove: (item: LearnedItem) => void; onDismiss: (item: LearnedItem) => void; onUndo: (item: LearnedItem) => void; onReview: (item: LearnedItem) => void }) {
+  const { waiting } = learnedParts(view.items);
   return <section className="bot-section bot-learned" aria-label={`What ${name} learned`}>
     <h3>What {name} learned</h3>
     <label className="ui-check"><input type="checkbox" checked={view.on} disabled={busy} onChange={(e) => onSwitch(e.target.checked)} />Learn from runs</label>
     <p className="ui-hint">Each routine run may end with up to 3 lessons, saved as notes in {name}’s memory. Lessons from GitHub, a webhook or a Daily standup wait here for you first. After 3 clean runs of a routine, {name} offers to keep how it does it as a skill. Learning never changes its permissions, folder, apps or routines.</p>
-    {!view.items.length ? <p className="ui-hint">Nothing learned yet.</p> : <ul className="ui-list">{view.items.map((item) => { const [status, tone] = LEARNED_STATUS[item.status]; return <li key={item.id} className="ui-row">
+    {!view.items.length && <p className="ui-hint">Nothing learned yet.</p>}
+    {waiting.length > 0 && <ul className="ui-list">{waiting.map((item) => { const [status, tone] = item.status === 'offered' ? ['Offered', 'accent'] : ['Waiting for you', 'warning']; return <li key={item.id} className="ui-row">
       <span className="ui-row-main"><strong>{LEARNED_KIND[item.kind]} · {item.routine} <span className={`ui-badge ${tone}`}>{status}</span></strong>
-        <small>{when(item.at)}{item.run ? ` · from the run of ${when(item.run.at)}` : ''}</small>
-        <p className="bot-run-summary">{item.skill && item.status !== 'offered' ? `${item.skill.name}: ${item.text}` : item.text}</p></span>
+        <small>{learnedAt(item)}</small>
+        <p className="bot-run-summary">{item.text}</p></span>
       <span className="scheduled-job-actions">
-        {item.status === 'saved' && <button type="button" className="quiet-button small" disabled={busy} onClick={() => onUndo(item)}>Undo</button>}
-        {item.status === 'pending' && <button type="button" className="button secondary small" disabled={busy} onClick={() => onApprove(item)}>Approve</button>}
-        {item.status === 'offered' && <button type="button" className="button secondary small" disabled={busy} onClick={() => onReview(item)}>Review skill</button>}
-        {(item.status === 'pending' || item.status === 'offered') && <button type="button" className="quiet-button small" disabled={busy} onClick={() => onDismiss(item)}>Dismiss</button>}
+        {item.status === 'pending' ? <button type="button" className="button secondary small" disabled={busy} onClick={() => onApprove(item)}>Approve</button>
+          : <button type="button" className="button secondary small" disabled={busy} onClick={() => onReview(item)}>Review skill</button>}
+        <button type="button" className="quiet-button small" disabled={busy} onClick={() => onDismiss(item)}>Dismiss</button>
       </span></li>; })}</ul>}
+    {view.items.length > waiting.length && <LearnedFolded items={view.items} from={(item) => `${LEARNED_KIND[item.kind]} · ${item.routine} · ${learnedAt(item)}`} busy={busy} onUndo={onUndo} list="ui-list" row="ui-row" />}
   </section>;
 }
 /** A skill offered from a routine's clean runs: its full text, to edit before it is saved (docs/bots.md, section 12). */
