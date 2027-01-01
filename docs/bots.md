@@ -4132,7 +4132,8 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   that a shell would act on and no curly quote (PowerShell takes those for quotes too), not left running in the background,
   and for Codex only in the chat's folder or one in it, with no extra access asked (`beyond`). `gh` reads the project's own
   repository only (`elsewhere`): one that names another, by `-R`, a web address or in a search, is declined, as the computer's
-  sign-in may read private ones that agent was never given.
+  sign-in may read private ones that agent was never given. A list's search takes plain words only (`searches`): `gh` puts it in
+  brackets before its own `repo:`, and a bracket in it ended those early and gave other repositories' issues (gh 2.102.0, 2026-12-31).
   The message tells the bot so beforehand, with its commands (`aloneNote`), and Claude Code is told of each one that Trace
   declined it, not the person; Codex and added agents have no place for a reason. What the agent runs at Ask without
   asking (reading and searching files, Git's reading commands, and what the person's own Claude Code or Codex rules allow)

@@ -739,6 +739,18 @@ describe('Chat channels', () => {
     managers.push(manager); await manager.start(1, chatRequest('chat-folder')); expect(manager.runsElsewhere('chat-folder', process.cwd())).toBe(false); expect(manager.runsElsewhere('chat-folder', path.join(process.cwd(), 'src'))).toBe(true); expect(manager.runsElsewhere('not-running', '/elsewhere')).toBe(false);
     if (canSymlink) { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-elsewhere-')); try { fs.symlinkSync(process.cwd(), path.join(root, 'link')); expect(manager.runsElsewhere('chat-folder', path.join(root, 'link'))).toBe(false); } finally { fs.rmSync(root, { recursive: true, force: true }); } }
   });
+  it('gives a Codex chat its own level back with the person’s next message after a channel’s', async () => {
+    const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const thread = '01a24cce-b49a-7a41-8dd7-67d166eb3e4f';
+    const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('codex'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: () => {}, spawnChat: () => pty as unknown as IPty });
+    managers.push(manager); const { sessionId, runId } = await manager.start(1, { ...chatRequest('chat-alone-codex'), config: { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null, permissions: 'full' as const } }); const head = '[Message from CH1 (Fix) · 0011aabb]';
+    pty.data(JSON.stringify({ id: 1, result: {} }) + '\n'); pty.data(JSON.stringify({ id: 2, result: { thread: { id: thread }, model: 'm' } }) + '\n');
+    const turns = () => pty.write.mock.calls.flatMap(([data]) => String(data).split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { id?: number; method?: string; params?: { sandboxPolicy?: { type?: string } } }).filter((line) => line.method === 'turn/start');
+    const send = (text: string) => manager.chat(1, { action: 'send', sessionId, runId, text, images: [] }); const end = (turn: string) => { pty.data(JSON.stringify({ id: turns().at(-1)!.id, result: { turn: { id: turn } } }) + '\n'); pty.data(JSON.stringify({ method: 'turn/completed', params: { threadId: thread, turn: { id: turn, status: 'completed' } } }) + '\n'); };
+    for (const level of ['ask', 'edits'] as const) {
+      const n = turns().length; manager.capTurn(sessionId, level, head, undefined, false, []); send(`${head}\n\nCheck it.`); expect(turns()).toHaveLength(n + 1); expect(turns().at(-1)!.params!.sandboxPolicy, level).not.toEqual({ type: 'dangerFullAccess' }); end(`a-${level}`);
+      send('Mine.'); expect(turns()).toHaveLength(n + 2); expect(turns().at(-1)!.params!.sandboxPolicy, level).toEqual({ type: 'dangerFullAccess' }); end(`b-${level}`);
+    }
+  });
   it('after Stop on a channel’s message that Claude never says ended, stays at its level for one more reply', async () => {
     const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const chats: ChatEnvelope[] = [];
     const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('claude'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), spawnChat: () => pty as unknown as IPty });

@@ -188,6 +188,9 @@ describe('the Bots page', () => {
     // Which folder is a copy only Trace's own look at it tells: said for the one the bot was saved with, never for another chosen since, and not for a new bot.
     const there = { kind: 'project' as const, directory: '/work/app-copy' }; const inCopy = botForm({ ...view, folder: there, teamDirectory: '/work/app' } as BotView); expect(copyOf(inCopy)).toBe(true); expect(copyOf({ ...inCopy, folder: { kind: 'project', directory: '/work/app' } })).toBeNull(); expect(copyOf({ ...inCopy, folder: { ...there } })).toBe(true);
     expect(copyOf(botForm({ ...view, folder: there } as BotView))).toBe(false); expect(copyOf({ ...NEW_BOT(), folder: there })).toBeNull(); expect(field({ ...edits, copy: null })).toContain('Save the bot with this folder first'); expect(botSave(inCopy).bot).not.toHaveProperty('folderWas');
+    // In the real form: offered as the bot was saved, and the folder, the level and the choice reach it.
+    const whole = (form: Parameters<typeof BotEditor>[0]['form']) => renderToStaticMarkup(<BotEditor form={form} setForm={() => {}} agents={[]} busy={false} onSave={() => {}} onCancel={() => {}} />); const may = { ...inCopy, permissions: 'edits' as const };
+    expect(second(whole(may))).toBe('<input type="checkbox"/>'); expect(second(whole({ ...may, channelEdits: true }))).toContain('checked=""'); expect(whole({ ...may, folder: { kind: 'project', directory: '/work/app' } })).toContain('Save the bot with this folder first'); expect(second(whole({ ...may, permissions: 'ask' }))).toContain('disabled=""');
     expect(runName(view, { routineId: 'c' })).toBe('Messages from channels'); expect(runName(view, { routineId: 'gone' })).toBe('A deleted routine');
   });
   it('sends a bot’s jobs from other bots only when they changed', () => {
