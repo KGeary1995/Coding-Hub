@@ -27,7 +27,7 @@ import { checkInstruction, projectRequest, LeadFileReviews, type Reference, type
 import type { FileRequest } from '../chat/file-request';
 import { Objectives, type ObjectiveHost } from './objectives';
 import { dailyArgs, freshArgs, readFresh, type FreshResult, type OwnOnly } from './fresh';
-import type { GhCheck } from './gh-check';
+import type { GhCheck, RunGhCheck } from './gh-check';
 import { claudeOwnSettings, codexOwnConfig } from './isolate';
 import { botInputSchema, botSkillSchema, BotStore, routineInputSchema } from './store';
 import { WebhookGate, type WebhookVerdict } from './webhook';
@@ -652,6 +652,8 @@ export class BotService {
     // Its own file beside the project's only when --strict-mcp-config drops the project's (else two of one name would clash).
     try { return this.host.memoryServer?.(bot, bot.folder.kind === 'own' ? botMemoryKey(bot.id) : null, folder, !this.extra.outside(bot.id) && info.supportsStrictMcpConfig === true) ?? null; } catch { return null; }
   }
+  /** What allows a run on its own its `gh` commands, in the bot's folder, where it starts; null without it (`BotHost.ghCheck`). */
+  private ghCheckFor(bot: Bot): RunGhCheck | null { return this.host.ghCheck ? { ...this.host.ghCheck, folder: this.store.folderOf(bot) } : null; }
   /** A Claude Code bot's account profile (docs/bots.md, section 15), or null: the default login, and always for other agents. */
   profileOf(bot: Bot): string | null { return this.extra.profile(bot.id); }
   /**
@@ -2412,7 +2414,7 @@ export class BotService {
     this.queue.splice(this.queue.indexOf(item), 1);
     const engine = bot.engine.engine as 'claude' | 'codex';
     const own = this.ownOnly(bot);
-    const spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), own, this.memoryFor(bot, info), bot.engine.effort, this.host.ghCheck, routine.trigger.kind === 'github' ? routine.trigger.repos : []), message);
+    const spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), own, this.memoryFor(bot, info), bot.engine.effort, this.ghCheckFor(bot), routine.trigger.kind === 'github' ? routine.trigger.repos : []), message);
     // Paused or removed while its CLI was being found: it does not start.
     let stays = false; try { stays = !this.pausedBot(this.store.bot(bot.id)); } catch { /* Gone. */ }
     if (!stays) { this.finish(item, { result: 'skipped', note: 'Skipped: the bot was paused.' }, false); return; }
@@ -2907,7 +2909,7 @@ export class BotService {
       let own: OwnOnly | undefined; try { own = this.ownOnly(bot); } catch (error) { for (const routine of routines) problems.set(routine.id, why(error)); continue; }
       for (const routine of routines) {
         // A routine that cannot be sealed says why on the Bots page, rather than being left out of the runner unseen.
-        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), own, this.memoryFor(bot, info), bot.engine.effort, this.host.ghCheck), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.closing(bot, routine), this.boardFor(bot, routine))); } catch (error) { problems.set(routine.id, why(error)); continue; }
+        let spawn: SealedSpawn; try { spawn = await this.host.prepare(bot, (info) => freshArgs(engine, bot.engine.model, bot.routineLevel, this.promptFor(bot), info, routineAllowance(routine), own, this.memoryFor(bot, info), bot.engine.effort, this.ghCheckFor(bot)), routineMessage(routine, 'schedule, while Trace was closed', null, undefined, this.closing(bot, routine), this.boardFor(bot, routine))); } catch (error) { problems.set(routine.id, why(error)); continue; }
         spawns.set(routine.id, { id: routine.id, file: spawn.file, args: spawn.args, cwd: spawn.cwd, env: spawn.env, cols: 80, rows: 24, pipe: true, stdin: spawn.stdin });
       }
     }

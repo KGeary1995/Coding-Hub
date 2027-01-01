@@ -28,7 +28,7 @@ describe('a routine’s fresh run', () => {
   });
   it('lets a template’s read-only commands run without asking, in Claude Code’s settings, and nothing at Full access or in Codex', () => {
     const allow = ['Bash(gh pr diff:*)', 'Bash(npm audit)'];
-    const check = { command: '/kit/gh-check', args: [] }; const settings = (args: string[]) => JSON.parse(args[args.indexOf('--settings') + 1]) as Record<string, unknown>; const given = freshArgs('claude', '', 'ask', 'p', info, allow, undefined, null, undefined, check);
+    const check = { command: '/kit/gh-check', args: [], folder: '/p' }; const settings = (args: string[]) => JSON.parse(args[args.indexOf('--settings') + 1]) as Record<string, unknown>; const given = freshArgs('claude', '', 'ask', 'p', info, allow, undefined, null, undefined, check);
     // gh's are no rules of Claude Code's, which read only how a command begins: Trace's check allows them, for the project's own repository.
     expect(settings(given)).toEqual({ permissions: { allow: ['Bash(npm audit)'] }, hooks: ghHooks(check, ['Bash(gh pr diff:*)']) }); expect(settings(freshArgs('claude', '', 'edits', 'p', info, allow, { settings: { disableClaudeAiConnectors: true } }, null, undefined, check))).toMatchObject({ permissions: { allow: ['Bash(npm audit)'] }, hooks: ghHooks(check, ['Bash(gh pr diff:*)']), disableClaudeAiConnectors: true });
     // The repositories its routine watches come with them, and it is told of them; not where gh is not given.

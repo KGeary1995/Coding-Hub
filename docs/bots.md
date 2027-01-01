@@ -878,7 +878,9 @@ prints the environment. Such a run is now given no rule for `gh`: a PreToolUse h
 (`electron/services/bots/gh-check.ts`; its launcher is written to `bots/bin` at each start) allows a listed command that holds to
 the limits of an agent's message (`allowedAlone`, section 26.3) and says nothing of any other, which Claude Code then declines, as no
 one is there to ask. It needs Claude Code 2.1.319 (`supportsSessionHook`): an older one may start the hook's program
-without its arguments, so it is given no `gh` at all. The same when the hook cannot start (on Windows also where the path of Trace's storage folder holds `&`,
+without its arguments, so it is given no `gh` at all. `gh` with no repository named reads that of the folder it runs in, so the hook
+allows it only where the run starts, the bot's folder, by real paths (`inOwnFolder`; the request's `cwd`): not in
+a folder inside it either, which can be another checkout (a submodule, a copy), and not with `-R` there. The run is told so. The same when the hook cannot start (on Windows also where the path of Trace's storage folder holds `&`,
 a bracket or the like), and when the person's Claude Code settings hold `disableAllHooks` (by reading
 only, not tried): the run is still told of the commands, and says that they were refused. A GitHub routine may also read the repositories
 it watches itself (up to 10, which need not be its folder's), named in the plain forms `-R owner/name` and `--repo owner/name`; the hook is given
@@ -4147,7 +4149,8 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   that a shell would act on and no curly quote (PowerShell takes those for quotes too), not left running in the background,
   and for Codex and added agents only in the chat's folder or one in it, with no extra access asked (`beyond`; for an added
   agent from 1.129.1, and what its request holds that Trace does not know counts as such, as does, from 1.129.2, what it said of
-  the same command before it asked, another command included: `beyondCommand` and `told`, `acp-stream.ts`. Hermes names no folder in any of them, though its terminal
+  the same command before it asked, another command included: `beyondCommand` and `told`, `acp-stream.ts`; a call announced in a later turn under the ID of one that
+  a stop cut short is another, and nothing said of the first counts. Hermes names no folder in any of them, though its terminal
   tool can run in another (`workdir`; read in its `acp_adapter`, 2027-01-01), and asks only about commands it finds dangerous, so Trace
   cannot hold it to the folder). `gh` reads the project's own
   repository only (`elsewhere`): one that names another, by `-R`, a web address or in a search, is declined, as the computer's

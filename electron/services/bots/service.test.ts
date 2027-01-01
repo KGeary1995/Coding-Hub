@@ -358,16 +358,16 @@ describe('BotService', () => {
       const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...made.routines[0], trigger: { kind: 'github', repos: ['app/web', 'app/api'], events: ['pr-opened'] } } }) as BotData).bots.find((item) => item.id === bot.id)!.routines[0];
       expect(service.fire(bot.id, routine.id, 'GitHub: pull request #12 opened in app/api', 'Pull request #12 in app/api')).toBe(true); await flush();
       if (engine === 'claude') {
-        const settings = JSON.parse(heard[0].args[heard[0].args.indexOf('--settings') + 1]) as { hooks: { PreToolUse: { hooks: { args: string[] }[] }[] } }; const word = settings.hooks.PreToolUse[0].hooks[0].args.at(-1); const say = (command: string) => ghAnswer(word, JSON.stringify({ tool_name: 'Bash', tool_input: { command } }));
-        expect(say('gh pr diff 12 -R app/api')).toContain('"allow"'); expect(say('gh pr diff 12 -R app/private')).toBe(''); expect(heard[0].args.join()).toContain('`app/web`, `app/api`'); expect(heard[0].stdin).toContain('With `gh`, name the repository');
+        const settings = JSON.parse(heard[0].args[heard[0].args.indexOf('--settings') + 1]) as { hooks: { PreToolUse: { hooks: { args: string[] }[] }[] } }; const word = settings.hooks.PreToolUse[0].hooks[0].args.at(-1); const say = (command: string, cwd = service.store.folderOf(bot)) => ghAnswer(word, JSON.stringify({ cwd, tool_name: 'Bash', tool_input: { command } }));
+        expect(say('gh pr diff 12 -R app/api')).toContain('"allow"'); expect(say('gh pr diff 12'), 'in its own folder').toContain('"allow"'); expect(say('gh pr diff 12', env.root), 'in another').toBe(''); expect(say('gh pr diff 12 -R app/private')).toBe(''); expect(heard[0].args.join()).toContain('`app/web`, `app/api`'); expect(heard[0].stdin).toContain('With `gh`, name the repository');
       } else expect(env.delivered.at(-1)?.message, engine).toContain('With `gh`, name the repository');
     }
   });
   it('holds a routine’s gh to the same check while Trace is closed', async () => {
-    const { service, runner, runnerOn } = setup('2026-12-07T12:00:00Z'); runnerOn(); (service as unknown as { host: BotHost }).host.ghCheck = { command: '/kit/gh-check', args: [] };
+    const { service, runner, runnerOn, root } = setup('2026-12-07T12:00:00Z'); runnerOn(); (service as unknown as { host: BotHost }).host.ghCheck = { command: '/kit/gh-check', args: [] };
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0]; const made = fromTemplate('daily-standup', templateAnswers('daily-standup', { timezone: 'Europe/London', engine: { engine: 'claude', model: '' } })).routines[0];
     await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: made }); await service.tick(); const args = runner.table![0].spawn.args; const settings = JSON.parse(args[args.indexOf('--settings') + 1]) as { permissions: { allow: string[] }; hooks: { PreToolUse: { hooks: { command: string; args: string[] }[] }[] } };
-    const hook = settings.hooks.PreToolUse[0].hooks[0]; expect(hook.command).toBe('/kit/gh-check'); expect(ghAnswer(hook.args[0], '{"tool_name":"Bash","tool_input":{"command":"gh pr list"}}')).toContain('"allow"'); expect(settings.permissions.allow.join()).not.toContain('gh ');
+    const hook = settings.hooks.PreToolUse[0].hooks[0]; expect(hook.command).toBe('/kit/gh-check'); const say = (cwd: string) => ghAnswer(hook.args[0], JSON.stringify({ cwd, tool_name: 'Bash', tool_input: { command: 'gh pr list' } })); expect(say(service.store.folderOf(bot))).toContain('"allow"'); expect(say(root), 'in another folder').toBe(''); expect(settings.permissions.allow.join()).not.toContain('gh ');
   });
   it('gives the Daily standup its project’s open tasks for every agent, and a routine of the person’s own none', async () => {
     const { service, board, spawns, delivered, root } = setup('2026-12-07T13:00:20Z'); const project = path.join(root, 'project'); const elsewhere = path.join(root, 'elsewhere'); fs.mkdirSync(project); fs.mkdirSync(elsewhere);

@@ -5,7 +5,7 @@ import { allowanceNote } from '../../../shared/bot-templates';
 import { effortArgs, HubError } from '../cli/engine-adapter';
 import { supportsSessionHook } from '../cli/attention';
 import { rateLimited } from '../../../shared/routine-clock';
-import { ghHooks, isGitHubRule, type GhCheck } from './gh-check';
+import { ghHooks, isGitHubRule, type RunGhCheck } from './gh-check';
 import { withClaudeOwn, withCodexOwn } from './isolate';
 
 /** Scheduled reviews run in an empty temporary folder. No chat, tools from the bot, or workspace permissions. */
@@ -34,7 +34,7 @@ export const MAX_PROMPT = 24_000;
 export interface OwnOnly { settings?: Record<string, unknown>; config?: string[] }
 /** `check`: what allows the `gh` ones of `allow`, for the project's own repository only and `watched`, those its routine watches (gh-check.ts); without it, or on a Claude Code that may start the check's program with no arguments (supportsSessionHook), they are left out, and so declined. */
 /** `memory`: a Claude Code run's shared memory server file (AutoMemory.botServer), given as `--mcp-config`, which stays last. */
-export function freshArgs(engine: 'claude' | 'codex', model: string, level: BotLevel, prompt: string, info: EngineInfo, allow: readonly string[] = [], own?: OwnOnly, memory?: string | null, effort?: string, check?: GhCheck | null, watched: readonly string[] = []): string[] {
+export function freshArgs(engine: 'claude' | 'codex', model: string, level: BotLevel, prompt: string, info: EngineInfo, allow: readonly string[] = [], own?: OwnOnly, memory?: string | null, effort?: string, check?: RunGhCheck | null, watched: readonly string[] = []): string[] {
   if (!info.available) throw new HubError('ENGINE_UNAVAILABLE', info.error ?? 'The bot’s CLI is unavailable.');
   const flags = effortArgs(engine, effort, info);
   if (!supportsSessionHook(info.version)) check = null;
