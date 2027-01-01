@@ -45,9 +45,9 @@ export function connectorAccount(config: { engine: string; accountProfileId?: st
   const id = config.accountProfileId ?? (config.engine === 'claude' ? labels.defaultProfile : undefined); if (!id) return { id: `default-${config.engine}`, name: 'Default' };
   const label = labels.profiles[id]; return label ? { id, name: label.name } : null;
 }
-/** A bot as Connector.botLimits looks at it: its project's folder (none for one in a folder of its own) and the account it runs on, null when Trace cannot tell. */
-export function connectorBot({ engine: { engine }, folder }: Pick<Bot, 'engine' | 'folder'>, profile: string | null, labels: AccountLabels): { engine: string; directory: string | null; account: string | null } {
-  return { engine, directory: folder.kind === 'project' ? folder.directory : null, account: connectorAccount({ engine, ...(profile ? { accountProfileId: profile } : {}) }, labels)?.id ?? null };
+/** A bot as Connector.botLimits looks at it: `project`, the folder its team belongs to (BotTeams.teamFolder: the main checkout for a bot in a Git worktree of it, one made by hand too; null for one in a folder of its own), and the account it runs on, null when Trace cannot tell. */
+export function connectorBot({ engine: { engine } }: Pick<Bot, 'engine'>, project: string | null, profile: string | null, labels: AccountLabels): { engine: string; directory: string | null; account: string | null } {
+  return { engine, directory: project, account: connectorAccount({ engine, ...(profile ? { accountProfileId: profile } : {}) }, labels)?.id ?? null };
 }
 /** Every account an agent of the three can run on: the CLIs' own sign-ins, then the profiles. */
 export function connectorAccounts(profiles: { id: string; name: string; provider?: ProfileProvider }[], labels: AccountLabels, on: (engine: Engine) => boolean): ConnectorAccount[] {

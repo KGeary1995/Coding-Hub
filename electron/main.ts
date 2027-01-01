@@ -391,7 +391,7 @@ const channelTools = new ChannelTools({
   replies: (sessionId, count) => channelReplies(sessionId, count),
   send: (sessionId, text, dropped) => sendToChannel(sessionId, text, dropped), heldFor: (sessionId) => drafts.reason(sessionId),
   limits: (sessionId) => connector?.limits(workspaceChannels().find((session) => session.id === sessionId)?.seatedAt ?? sessionId) ?? null,
-  botLimits: (sessionId) => { const reaches = connector?.botLimits(sessionId); return reaches ? (bot) => reaches(connectorBot(bot, bots?.profileOf(bot) ?? null, accountLabels())) : null; },
+  botLimits: (sessionId) => { const reaches = connector?.botLimits(sessionId); return reaches ? (bot) => reaches(connectorBot(bot, bots?.teams.teamFolder(bot) ?? null, bots?.profileOf(bot) ?? null, accountLabels())) : null; },
 });
 /** Automatic project checks (1.38.0): the project's own checks after an agent's turn changes files; a failure goes back to that agent. */
 const autoChecks = new AutoChecks({

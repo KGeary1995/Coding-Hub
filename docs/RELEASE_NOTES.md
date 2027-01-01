@@ -1,5 +1,11 @@
 ## What's new
 
+1.128.1 lets an agent message a bot that works in a copy of its project too.
+
+- **A bot in a copy of the project is within reach.** In a project that Claude or ChatGPT controls, an agent did not see a bot whose folder is a Git worktree made outside Trace, though the Bots page shows it in that project's team. It can now message, read and wait for that bot as for the others.
+
+This is for agents in Claude Code, Codex and Gemini channels.
+
 1.128.0 lets an agent message your bots also in a project that Claude or ChatGPT controls through the Trace connector.
 
 - **Agents reach your bots as they reach your channels.** An agent in such a project could not use the bot tools at all. It can now message, read and wait for the bots that assistant could reach itself: in a project it controls, on an account you gave it. The bot still treats a message as an agent's request, not yours, and asks before it edits files or runs commands. It passes nothing on to other bots. **Messages from channels** in the bot's settings must be on.
