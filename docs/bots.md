@@ -4133,7 +4133,9 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   The message tells the bot so beforehand, with its commands (`aloneNote`), and Claude Code is told of each one that Trace
   declined it, not the person; Codex and added agents have no place for a reason. What the agent runs at Ask without
   asking (reading and searching files, Git's reading commands, and what the person's own Claude Code or Codex rules allow)
-  it still does. So such a message gets an answer, a review or
+  it still does. So does a Claude Code bot whose own level is Allow edits with the project's checks and build
+  (`SAFE_COMMANDS`, unless safe commands are off or it talks in Discord): those rules come with its start, and lowering a
+  turn to Ask does not take them back. So such a message gets an answer, a review or
   a plan, not a change: for a change the person tells the bot, themselves or with **Send as me** (26.4), unless they let it
   build for agents (next). Once the person
   writes in that chat while the reply runs, the rest of it asks them as usual. Claude Code can begin a turn by itself

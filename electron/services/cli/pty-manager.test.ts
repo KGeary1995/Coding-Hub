@@ -673,6 +673,9 @@ describe('Chat channels', () => {
       if (engine === 'claude') { const why = lines().find((item) => item.response?.request_id === 'r2')!.response!.response!.message; expect(why).toMatch(/^Trace declined this\. Nobody is asked/); expect(why).not.toContain('person declined'); }
       // Codex in another folder, though the command is one it may run.
       if (engine === 'codex') { pty.data(JSON.stringify({ id: 'r5', method: 'item/commandExecution/requestApproval', params: { command: "/bin/zsh -lc 'gh pr view 12'", cwd: '/elsewhere' } }) + '\n'); expect(answer('r5')).toBe('deny'); }
+      // A question to the person is declined too, and the agent hears so.
+      pty.data(JSON.stringify(engine === 'claude' ? { type: 'control_request', request_id: 'r6', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Which?', header: 'Which', multiSelect: false, options: [{ label: 'A', description: 'a' }, { label: 'B', description: 'b' }] }] } } } : { id: 'r6', method: 'item/tool/requestUserInput', params: { threadId: '01a24cce-b49a-7a41-8dd7-67d166eb3e4f', questions: [{ id: 'q', question: 'Which?', options: [{ label: 'A', description: 'a' }], isOther: false }] } }) + '\n');
+      const told = lines().find((item) => engine === 'claude' ? item.response?.request_id === 'r6' : item.id === 'r6' && item.result); expect(told, engine).toBeDefined(); if (engine === 'claude') expect(answer('r6')).toBe('deny'); else expect(JSON.stringify(told)).not.toContain('"A"'); expect([shown('permission'), alerts()], engine).toEqual([0, 0]);
       // The person writes into that reply: they are there, so it asks them.
       manager.chat(1, { action: 'send', sessionId, runId, text: 'You may write it.', images: [] }); ask('r4', null); expect(answer('r4'), engine).toBeUndefined(); expect([shown('permission'), alerts()], engine).toEqual([1, 1]);
     }
@@ -694,10 +697,16 @@ describe('Chat channels', () => {
     message(); expect(ask('own-5')).toBe(false); send('And this.'); expect(modes().at(-1)).toBe('default'); expect(ask('joined')).toBe(true); manager.chat(1, { action: 'answer', sessionId, runId, requestId: 'joined', allow: false }); end(); expect(modes().at(-1)).toBe('bypassPermissions');
     // Claude says itself that such a turn was its own: over, the next message is at the person's level at once.
     message(); expect(ask('own-7')).toBe(false); pty.data(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok', origin: { kind: 'task-notification' } }) + '\n'); expect(chats.at(-1)?.event.type).toBe('settled'); expect(modes().at(-1)).toBe('default'); send('Right away.'); expect(modes().at(-1)).toBe('bypassPermissions'); end();
-    // Whatever it says first tells that such a turn is under way.
+    // From its first line on, before anything of it is shown.
+    for (const first of [{ type: 'system', subtype: 'init', session_id: 'conv', model: 'm' }, { type: 'command_lifecycle', state: 'started', command_uuid: 'u' }, { type: 'stream_event', event: { type: 'message_start', message: { id: 'm0' } } }, { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'So' } } }]) {
+      message(); pty.data(JSON.stringify(first) + '\n'); send('And this.'); expect(modes().at(-1), JSON.stringify(first)).toBe('default'); end(); expect(modes().at(-1)).toBe('bypassPermissions'); send('Mine.'); expect(modes().at(-1)).toBe('bypassPermissions'); end();
+    }
     for (const [sign, line] of Object.entries({ delta: { type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'So' } } }, assistant: { type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'So' }] } }, 'tool-result': { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } } })) {
       message(); chats.length = 0; pty.data(JSON.stringify(line) + '\n'); expect(chats.map((chat) => chat.event.type), sign).toContain(sign); send('And this.'); expect(modes().at(-1), sign).toBe('default'); end(); expect(modes().at(-1), sign).toBe('bypassPermissions');
     }
+    // It ends while a routine waits above it, which is then held back: the next message is the person's own, at their level.
+    manager.capTurn(sessionId, 'ask', head, undefined, false, []); send(`${head}\n\nCheck it.`); manager.capTurn(sessionId, 'edits', check); end(); manager.uncapTurn(sessionId); expect(ask('own-8')).toBe(false); end(); send('Mine after it.'); expect(modes().at(-1)).toBe('bypassPermissions'); end();
+    manager.capTurn(sessionId, 'ask', check); send(`${check}\n\nCheck.`); manager.capTurn(sessionId, 'edits', '[Routine "Later" · webhook]'); end(); manager.uncapTurn(sessionId); expect(modes().at(-1), 'a routine’s own too').toBe('bypassPermissions');
     // Two routines waiting above it: what it is asked meanwhile is declined still, and one going ends it.
     message(); manager.capTurn(sessionId, 'edits', check); manager.capTurn(sessionId, 'edits', '[Routine "Later" · webhook]'); expect(ask('own-6')).toBe(false); end(); send('Mine again.'); expect(modes().at(-1)).toBe('acceptEdits'); expect(ask('mine-2')).toBe(true);
   });
@@ -721,6 +730,7 @@ describe('Chat channels', () => {
   it('tells a channel that runs in another folder than the one meant, links followed', async () => {
     const manager = new PtyManager(() => {}, { discover: async () => engines('claude'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawnChat: () => Object.assign(new FakePty(), { onStderr: () => {} }) as unknown as IPty });
     managers.push(manager); await manager.start(1, chatRequest('chat-folder')); expect(manager.runsElsewhere('chat-folder', process.cwd())).toBe(false); expect(manager.runsElsewhere('chat-folder', path.join(process.cwd(), 'src'))).toBe(true); expect(manager.runsElsewhere('not-running', '/elsewhere')).toBe(false);
+    if (canSymlink) { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-elsewhere-')); try { fs.symlinkSync(process.cwd(), path.join(root, 'link')); expect(manager.runsElsewhere('chat-folder', path.join(root, 'link'))).toBe(false); } finally { fs.rmSync(root, { recursive: true, force: true }); } }
   });
   it('a higher level chosen while a channel’s message holds a chat at Ask waits for the person’s next message', async () => {
     const pty = Object.assign(new FakePty(), { onStderr: () => {} });
@@ -1201,6 +1211,8 @@ describe('Chat channels', () => {
     say(1, 'Seat.'); say(0, 'Lead.'); await until(() => table()?.phase === 'idle'); expect(level(seat.runId)).toBe('full');
     manager.chat(1, { action: 'table-send', ...reference, text: '[Routine "Later" · schedule]\n\nCheck again.', images: [] });
     expect([level(lead.runId), level(seat.runId)]).toEqual(['ask', 'ask']);
+    // One nobody is asked in stays that.
+    const caps = (manager as unknown as { caps: Map<string, { alone?: readonly string[] }> }).caps; manager.capTurn(lead.sessionId, 'ask', '[Message from CH1 (Fix) · 0011aabb]', undefined, false, ['Bash(gh pr view:*)']); say(1, 'Seat again.'); say(0, 'Lead again.'); await until(() => table()?.phase === 'idle'); expect(caps.get(lead.sessionId)?.alone).toEqual(['Bash(gh pr view:*)']);
   });
   it('lifts every seat’s routine cap when the table refuses the routine’s message', async () => {
     const { manager, start, level, say, sentTo, until } = await routineTables();

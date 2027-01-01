@@ -209,8 +209,6 @@ interface ManagedRun {
   chat?: ChatStream;
   /** A chat run was sent a message and has not ended that turn yet (its `done` has not come). */
   turnOpen?: boolean;
-  /** Claude is in a turn it began by itself (a command it left running ended): the chat said something with no turn open, until the next `done` or `settled`. */
-  selfTurn?: boolean;
   /** The level a terminal was started at: what its CLI runs at until it is started again. */
   launchLevel?: PermissionLevel;
   /** The level the person set, while a bot routine's turn runs this chat at less (capTurn): it goes back to it when the turn ends. */
@@ -274,8 +272,6 @@ interface TurnCap { level: PermissionLevel; marker: string; until: number; sent:
   /** Such a turn is over, but its cap holds until the next message: Claude can start a turn by itself (a command it left running ended), still on the agent's request. */ ended?: true }
 /** How many ended caps a chat remembers (PtyManager.lateCaps); the oldest goes first. */
 const LATE_CAPS = 20;
-/** What a chat says only while it works: with no turn open, in one it began by itself. */
-const SELF_TURN: ReadonlySet<ChatEvent['type']> = new Set<ChatEvent['type']>(['delta', 'assistant', 'tool-result', 'permission']);
 /**
  * Whether a Round Table is at rest, so a routine's hold on it ends (settleTable): closed, or done with the task: idle with
  * no message waiting and no task from Tasks still to start, and a hierarchy idle or done. A hierarchy stopped, needing the
@@ -900,7 +896,6 @@ export class PtyManager {
         return;
       }
       if (run.finished && event.type !== 'permission-done') return;
-      if (event.type === 'done' || event.type === 'settled') run.selfTurn = false; else if (!run.turnOpen && SELF_TURN.has(event.type)) run.selfTurn = true;
       if (event.type === 'done' && event.isError && event.error) event = { ...event, error: this.namedAccount(run, event.error) };
       // A suggested reply is shown in a chat of its own (not at a Round Table, not a side chat), with the setting on, and only until a new turn starts.
       if (event.type === 'suggestion' && (run.side || run.turnOpen || this.leadsTableOrSeat(runId) || !this.suggestionsOn(run))) return;
@@ -1003,7 +998,7 @@ export class PtyManager {
     if (cap && !cap.sent && !cap.table && Date.now() > cap.until) { this.rememberCap(id, { ...cap, prior: undefined }); if (cap.prior) this.caps.set(id, cap.prior); else this.caps.delete(id); }
     if (!this.caps.has(id) || !text.includes(this.caps.get(id)!.marker)) { const late = [...this.lateCaps.get(id) ?? []].find(([marker]) => text.includes(marker)); if (late) this.capTurn(id, late[1].level, late[0], undefined, late[1].strict, late[1].alone); }
     // The first message after a turn nobody was asked in: that turn's hold ends, and the chat is at the person's level again before a cap of this message's own. In a turn Claude began itself, it ends with that turn.
-    const working = run.turnOpen || run.selfTurn; let above: TurnCap | undefined; let over = this.caps.get(id); while (over && !over.ended) { above = over; over = over.prior; }
+    const working = run.turnOpen || run.chat?.atWork?.() === true; let above: TurnCap | undefined; let over = this.caps.get(id); while (over && !over.ended) { above = over; over = over.prior; }
     if (over && !above && (working || text.includes(over.marker))) over.ended = undefined; else if (over) { if (above) above.prior = undefined; else this.caps.delete(id); if (!working) { this.restoreLevel(run); this.unstrict(run); } }
     const live = this.caps.get(id); if (!live || !run.chat) { if (!run.turnOpen) { if (run.restoreLevel !== undefined) this.restoreLevel(run); this.unstrict(run); } else if (this.asksAlways(run)) this.holdAsk(run, true); return; }
     // A turn from Discord asks as Claude's default mode, whatever the person's own; a chat that cannot is not sent to.
@@ -1042,14 +1037,16 @@ export class PtyManager {
     for (const [sessionId, cap] of [...this.caps]) {
       if (cap.table !== leadRunId) continue;
       // A later routine's cap still waiting for its message stays, as its own cap: its message may go after the table rests.
-      if (cap.prior && !cap.sent) { this.caps.set(sessionId, { level: cap.level, marker: cap.marker, until: cap.until, sent: false }); continue; }
+      if (cap.prior && !cap.sent) { this.caps.set(sessionId, { level: cap.level, marker: cap.marker, until: cap.until, sent: false, ...(cap.strict ? { strict: true } : {}), ...(cap.alone ? { alone: cap.alone } : {}) }); continue; }
       this.rememberCap(sessionId, cap.prior); this.caps.delete(sessionId);
       const run = this.runs.get(sessionId); if (run && !run.turnOpen) { if (run.restoreLevel !== undefined) this.restoreLevel(run); this.unstrict(run); }
     }
   }
   /** A chat's turn ended: the routine's own turn ends its cap (not a table's: settleTable), and with no cap left the chat goes back to the person's level. */
   private turnCapEnded(run: ManagedRun) {
-    const id = run.session.sessionId; const cap = this.caps.get(id); if (cap?.sent && !cap.table) { this.rememberCap(id, cap.prior); if (cap.alone) { cap.ended = true; cap.prior = undefined; return; } this.caps.delete(id); }
+    // Its cap may stand under one whose message waits: over all the same, so it does not come back if that one is not sent.
+    const id = run.session.sessionId; let above: TurnCap | undefined; let cap = this.caps.get(id); while (cap && !cap.sent && !cap.table) { above = cap; cap = cap.prior; }
+    if (cap?.sent && !cap.table) { this.rememberCap(id, cap.prior); if (cap.alone) { cap.ended = true; cap.prior = undefined; return; } if (above) above.prior = undefined; else this.caps.delete(id); }
     if (!this.caps.has(id)) { if (run.restoreLevel !== undefined) this.restoreLevel(run); this.unstrict(run); }
   }
   /** A cap is over: Ask is the person's own mode again, except in a bot's own chat or task, where it always asks. */

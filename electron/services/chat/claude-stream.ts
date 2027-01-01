@@ -65,6 +65,8 @@ export interface ChatStream {
   permissions(): PermissionLevel;
   /** Whether it waits for the person: an approval or a question not yet answered. A reply cut off then is not continued by itself. */
   awaiting?(): boolean;
+  /** Whether the agent is in a turn, one it began by itself too (a command it left running ended). Claude chats only: no other begins one. */
+  atWork?(): boolean;
   /** Compacts the conversation as one turn, where the agent can (1.43.0): it ends with `done`, as a message's turn does. False: not now (Gemini before agy lists its command), and nothing was sent. */
   compact?(): void | boolean;
   /**
@@ -258,6 +260,9 @@ export class ClaudeStream implements ChatStream {
     const type = message.type; if (text(message.parent_tool_use_id)) return false;
     return type === 'assistant' || type === 'stream_event' || type === 'user' || (type === 'control_request' && (message.request as { subtype?: unknown } | undefined)?.subtype === 'can_use_tool') || this.begins(message);
   }
+  /** A turn is under way, Trace's or one Claude started itself: from its first line, before anything of it is shown, to its result. */
+  private running = false;
+  atWork() { return this.running || this.agents > 0; }
   /** Stop ended the reply itself (its watch went off): a result that still comes for the stopped turn ends nothing more. */
   private stopEnded = false;
   /** Ends Trace's reply: nothing is owed or waiting any more. */
@@ -310,8 +315,8 @@ export class ClaudeStream implements ChatStream {
    */
   save(): StreamState | null {
     if (!this.initSeen || this.owed || this.waiting.size || this.pending.size || this.modeRequests.size || this.choices.size || this.settings || this.agents || this.held || this.timer || this.lost || this.ending) return null;
-    const { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, asking, refused, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming } = this;
-    return { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, asking, refused, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming, use: this.use.save(), limitsSaid: [...this.limitsSaid], subagentSteps: [...this.subagentSteps] };
+    const { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, asking, refused, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming, running } = this;
+    return { ownMode, readOnly, model, modeSeq, retrySaid, modeChanged, autoSaid, level, strict, asking, refused, initSeen, initialize, requestedEffort, sessionEffort, echoes, stopEnded, stopped, stopBy, stopNotice, streaming, running, use: this.use.save(), limitsSaid: [...this.limitsSaid], subagentSteps: [...this.subagentSteps] };
   }
   restore({ limitsSaid, subagentSteps, use, ...plain }: StreamState) { Object.assign(this, plain); this.use.is({ model: this.model }); this.use.restore(use); this.limitsSaid = new Set(limitsSaid as string[]); this.subagentSteps = new Map(subagentSteps as [string, number][]); }
 
@@ -328,6 +333,7 @@ export class ClaudeStream implements ChatStream {
     // With nothing owed, so does a Stop pressed before it: a turn Claude started itself decides by its result, and a real
     // error in it says its own words. With a reply owed, the turn beginning may be the one Stop was pressed for (its init
     // can come after Stop).
+    if (message.type === 'result') this.running = false; else if (this.working(message)) this.running = true;
     const begun = this.begins(message); if (begun) { this.stopNotice = false; this.stopEnded = false; if (this.owed === 0) this.stopped = false; }
     // Stop's watch: a turn beginning gives way to it; a line of the turn under way waits on (STOP_QUIET_MS from it).
     if (this.lost && this.stopping) { if (this.begins(message)) this.watch(null); else if (this.working(message)) this.watch(this.stopEnd(), true, STOP_QUIET_MS); }

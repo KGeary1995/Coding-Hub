@@ -40,7 +40,7 @@ describe('the bot tools', () => {
   it('says that a bot changes files for its agent only where it does: not where an assistant that may control the channel still asks the person first', async () => {
     const env = setup(); env.state.builds = true; const listed = async () => (await env.run('bot-list', {}) as { bots: { changesFilesForYou?: string }[] }).bots[0].changesFilesForYou; const sent = async () => ((await env.run('bot-message', { bot: 'Bram', text: 'Fix it' })) as { message: string }).message;
     expect(await listed()).toBe('in its own copy of the project'); expect(await sent()).toContain('commit in its own copy'); expect(env.sent.at(-1)![2]).not.toHaveProperty('asks');
-    env.state.limited = true; env.state.reach = true; expect(await listed()).toBeUndefined(); expect(await sent()).toContain('changes nothing for this channel'); expect(env.sent.at(-1)![2]).toMatchObject({ apart: true, asks: true });
+    env.state.limited = true; env.state.reach = true; expect(await listed()).toBeUndefined(); expect(await sent()).toContain('not let change files for this channel'); expect(env.sent.at(-1)![2]).toMatchObject({ apart: true, asks: true });
     env.state.unasked = true; expect(await listed()).toBe('in its own copy of the project'); expect(await sent()).toContain('commit in its own copy'); expect(env.sent.at(-1)![2]).toMatchObject({ apart: true }); expect(env.sent.at(-1)![2]).not.toHaveProperty('asks');
   });
   it('is for a channel’s own agent only: no Round Table seat, no bot’s own chat (also while it is open as a channel)', async () => {

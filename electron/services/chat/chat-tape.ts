@@ -139,6 +139,7 @@ export class ChatTape {
       close: () => stream.close(),
       push: (data) => this.push(stream, data),
       ...(stream.restore ? { restore: (state: StreamState) => stream.restore!(state) } : {}),
+      ...(stream.atWork ? { atWork: () => stream.atWork!() } : {}),
       ...(stream.awaiting ? { awaiting: () => stream.awaiting!() } : {}),
       ...(stream.setModel ? { setModel: (change: ModelChange) => { this.record({ do: 'model', ...change }); stream.setModel!(change); } } : {}),
       ...(stream.compact ? { compact: () => { this.record({ do: 'compact' }); return stream.compact!(); } } : {}),
