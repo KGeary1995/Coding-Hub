@@ -339,7 +339,7 @@ tick catches up (4.3).
 ### 4.5 Long jobs (rule 9)
 
 A routine run that is starting or running in Trace (a `fresh` run as a child of Trace, a `chat` run being delivered, or
-a `task` run's channel being opened) counts in `longJobs` (so `busyJobs` and `readyForBackup`). A bot chat is a run of `PtyManager`'s and counts as one, whether it is a channel or the host's own (section 22.4). A `fresh`
+a `task` run's channel being opened) counts in `longWork` (so `updateHeld` and `readyForBackup`). A bot chat is a run of `PtyManager`'s and counts as one, whether it is a channel or the host's own (section 22.4). A `fresh`
 run in the runner does not hold an update on Windows (the runner keeps it), as channels in the runner do not.
 
 ## 5. Triggers in this release

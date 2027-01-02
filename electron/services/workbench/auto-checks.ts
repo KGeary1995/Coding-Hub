@@ -281,7 +281,7 @@ async function runCheck(check: AutoCheck, folder: string, signal: AbortSignal): 
     if (check.program === 'npm') { const program = nodeScriptCommand(npmCLI(), env); file = program.file; args = [...program.args, ...check.args]; Object.assign(env, program.env); }
     else { file = check.program + (process.platform === 'win32' ? '.exe' : ''); args = check.args; }
   } catch (error) { return { passed: false, output: (error as Error).message }; }
-  try { const output = await execFileTree(file, args, { cwd: folder, env, signal,timeout: CHECK_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, windowsHide: true }); return { passed: true, output: output.stdout.toString() + output.stderr.toString() }; }
+  try { const output = await execFileTree(file, args, { cwd: folder, env, signal, timeout: CHECK_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, windowsHide: true }); return { passed: true, output: output.stdout.toString() + output.stderr.toString() }; }
   catch (error) {
     const failure = error as TreeError; const output = `${failure.stdout?.toString() ?? ''}${failure.stderr?.toString() ?? ''}`;
     return { passed: false, output: failure.code === 'ENOENT' ? `${check.program} was not found on this computer.` : failure.killed ? `${output}\n${check.label} took longer than ${CHECK_TIMEOUT_MS / 60_000} minutes and was stopped.` : output };
