@@ -14,6 +14,10 @@ describe('the automatic checks a quit stopped', () => {
     const dir = root(); saveDueChecks(dir, [due, { ...due, folder: '/work/b', baseline: null, fixes: 0 }]);
     expect(takeDueChecks(dir)).toEqual([due, { ...due, folder: '/work/b', baseline: null, fixes: 0 }]); expect(takeDueChecks(dir)).toEqual([]);
   });
+  it('say whose change it was, no one’s too, and a list from before that was kept (1.132.1) still loads', () => {
+    const dir = root(); const lists = [{ ...due, owner: 's1' }, { ...due, folder: '/work/b', owner: null }]; saveDueChecks(dir, lists); expect(takeDueChecks(dir)).toEqual(lists);
+    fs.writeFileSync(file(dir), JSON.stringify({ checks: [due], savedAt: '2027-01-02T00:00:00.000Z' })); expect(takeDueChecks(dir)).toEqual([due]);
+  });
   it('leave no file when there are none', () => { const dir = root(); saveDueChecks(dir, [due]); saveDueChecks(dir, []); expect(fs.existsSync(file(dir))).toBe(false); expect(takeDueChecks(dir)).toEqual([]); });
   it('are none, and the file goes, when it cannot be read', () => {
     for (const text of ['{not json', '{"checks":[{"folder":""}],"savedAt":"2027-01-01T00:00:00.000Z"}', JSON.stringify({ checks: [{ ...due, sessions: [] }], savedAt: new Date().toISOString() })]) {

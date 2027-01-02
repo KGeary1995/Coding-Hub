@@ -23,7 +23,7 @@ function fixture(commit = true) {
   const published: UndoStatus[] = []; const snapshots = new TurnSnapshots({ publish: (status) => published.push(status), settleMs: 10 });
   return { root, repo, git, write, read, published, snapshots };
 }
-const agent = { id: 'ch-1', engine: 'claude' };
+const agent = { id: 'ch-1', engine: 'claude' }; const other = { id: 'ch-2', engine: 'codex' };
 const refs = (git: (...args: string[]) => string) => git('for-each-ref', '--format=%(refname)', 'refs/trace').split('\n').filter(Boolean);
 
 describe('Undo last turn', () => {
@@ -398,6 +398,25 @@ describe('Undo last turn', () => {
     const later = Date.now() + 1; expect(await snapshots.turnChanged(agent, repo, later)).toBeNull();
     await new Promise((resolve) => setTimeout(resolve, 5)); await snapshots.turnStarting(agent, repo); await snapshots.turnEnded(agent, repo);
     expect(await snapshots.turnChanged(agent, repo, later)).toBe(false);
+  });
+
+  it('as Trace quits, waits for the end of a turn still being snapshotted', async () => {
+    const { repo, write, snapshots } = fixture(); await snapshots.started(agent, repo); await snapshots.turnStarting(agent, repo); write('src/edit.txt', 'agent edit\n'); const ending = snapshots.turnEnded(agent, repo);
+    expect(await snapshots.turnChanged(agent, repo, 0)).toBeNull(); const asked = snapshots.turnChanged(agent, repo, 0, true);
+    // Its channel is stopped meanwhile, which changes nothing.
+    snapshots.activity({ type: 'exit', sessionId: agent.id }); expect(await asked).toBe(true); await ending;
+  });
+  it('as Trace quits, still counts a channel as at work that is stopped before the answer', async () => {
+    for (const work of [(snapshots: TurnSnapshots, repo: string) => snapshots.turnStarting(other, repo), async (snapshots: TurnSnapshots) => { snapshots.activity({ type: 'attention', sessionId: other.id }); }]) {
+      const { repo, write, snapshots } = fixture(); const later = () => new Promise((resolve) => setTimeout(resolve, 5));
+      await snapshots.started(other, repo); await work(snapshots, repo); await later(); await snapshots.started(agent, repo); await snapshots.turnStarting(agent, repo); write('src/edit.txt', 'whose?\n'); await snapshots.turnEnded(agent, repo);
+      const asked = snapshots.turnChanged(agent, repo, 0, true); snapshots.activity({ type: 'exit', sessionId: other.id }); expect(await asked).toBeNull();
+    }
+  });
+  it('cannot tell one channel’s edit from another’s turn after it, quitting or not', async () => {
+    const { repo, write, snapshots } = fixture(); const later = () => new Promise((resolve) => setTimeout(resolve, 5)); await snapshots.started(agent, repo); await snapshots.started(other, repo); await later();
+    await snapshots.turnStarting(agent, repo); write('src/edit.txt', 'agent edit\n'); await snapshots.turnEnded(agent, repo); await later(); await snapshots.turnStarting(other, repo); await snapshots.turnEnded(other, repo);
+    expect(await snapshots.turnChanged(agent, repo, 0)).toBeNull(); expect(await snapshots.turnChanged(agent, repo, 0, true)).toBeNull(); expect(await snapshots.turnChanged(other, repo, 0, true)).toBe(false);
   });
 
   it('knows when a channel is mid-turn', () => {

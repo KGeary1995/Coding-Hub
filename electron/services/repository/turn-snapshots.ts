@@ -360,14 +360,19 @@ export class TurnSnapshots {
    * quick answer in the next is still this channel's change. Null when it cannot be told: no Git, no such turn, one's
    * end not snapshotted (yet), its start not known (`unsure`), or another channel in the repository snapshotted or at
    * work since the first began, since snapshots hold the whole folder and that agent's changes would look like this one's.
+   * `landed` (Trace is quitting): an end still being snapshotted is waited for, and who is at work is read before anything
+   * is waited for, as the quit stops the channels meanwhile and a stopped one no longer looks at work.
    */
-  async turnChanged(channel: SnapshotChannel, folder: string, since?: number): Promise<boolean | null> {
+  async turnChanged(channel: SnapshotChannel, folder: string, since?: number, landed = false): Promise<boolean | null> {
+    const atWork = (id: string) => this.open.has(id) || this.working.has(id) || this.timers.has(id) || Boolean(this.turns.get(id)?.ending) || Boolean(this.deps.midTurn?.(id));
+    const before = new Set(landed ? [...this.recorded.values()].flatMap((channels) => [...channels.keys()]).filter(atWork) : []);
+    if (landed) for (let landing = this.landing.get(channel.id); landing; landing = this.landing.get(channel.id)) await landing;
     const last = this.turns.get(channel.id); if (!snapshotsFor(channel) || !last) return null;
     const turns = since === undefined ? [last] : [...(this.earlier.get(channel.id) ?? []), last].filter((turn) => turn.ended !== undefined && turn.ended >= since);
     if (!turns.length || turns.some((turn) => turn.ending || turn.unsure || turn.end === undefined)) return null;
     const root = await snapshotRoot(folder); if (!root) return null;
     const from = turns[0].from; const others = [...(this.recorded.get(root) ?? [])].filter(([id]) => id !== channel.id);
-    if (others.some(([id, at]) => at >= from || this.open.has(id) || this.working.has(id) || this.timers.has(id) || this.turns.get(id)?.ending || this.deps.midTurn?.(id))) return null;
+    if (others.some(([id, at]) => at >= from || before.has(id) || atWork(id))) return null;
     return turns.some((turn) => turn.end !== turn.start);
   }
   private async statusOf(repo: Repo, sessionId: string): Promise<UndoStatus> {

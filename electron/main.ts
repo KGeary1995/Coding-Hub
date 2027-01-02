@@ -422,7 +422,7 @@ const autoChecks = new AutoChecks({
   // For the next start, as Trace closes. A quit before the workspace loaded leaves the last list, which was not read yet.
   save: (due) => { if (workspaceLoaded) try { saveDueChecks(storageRoot, due); } catch { hostHealth?.record('due-checks-failed'); } },
   // Where channels share a folder, which one's turn changed the files: told by Undo's snapshots before and after it.
-  turnChanged: async (sessionId, folder, since) => { const own = workspaceChannels().find((session) => session.id === sessionId); return own ? turnSnapshots.turnChanged(own, folder, since) : null; },
+  turnChanged: async (sessionId, folder, since, landed) => { const own = workspaceChannels().find((session) => session.id === sessionId); return own ? turnSnapshots.turnChanged(own, folder, since, landed) : null; },
 });
 /**
  * App preview (1.39.0): dev-server addresses any channel prints (Claude Code, Codex, Gemini or a terminal), and the page

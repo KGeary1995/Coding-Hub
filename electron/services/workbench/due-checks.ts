@@ -10,13 +10,14 @@ import { load, save } from './local-store';
  * they run (AutoChecks.restore).
  */
 const FILE = 'due-checks.json'; const MAX = 64;
-const schema = z.object({ checks: z.array(z.object({ folder: z.string().min(1).max(4096), sessions: z.array(z.string().min(1).max(100)).min(1).max(MAX), baseline: z.string().min(1).max(200).nullable(), fixes: z.number().int().min(0).max(100) }).strict()).max(MAX), savedAt: z.iso.datetime() }).strict();
+const schema = z.object({ checks: z.array(z.object({ folder: z.string().min(1).max(4096), sessions: z.array(z.string().min(1).max(100)).min(1).max(MAX), baseline: z.string().min(1).max(200).nullable(), fixes: z.number().int().min(0).max(100), owner: z.string().min(1).max(100).nullable().optional() }).strict()).max(MAX), savedAt: z.iso.datetime() }).strict();
 /**
- * `sessions`: the channels whose turns ended there since the last check, the one a failure goes to last. `baseline`: what
+ * `sessions`: the channels whose turns ended there since the last check, the one whose turn ended or was shown last, last. `baseline`: what
  * the files were at that check (repositoryState; null when unknown), as after the restart the changed files are all there
- * is to see. `fixes`: failures already sent in a row.
+ * is to see. `fixes`: failures already sent in a row. `owner`: the channel a failure goes to, null when no agent's turn
+ * changed the files; left out when that is the last of `sessions`, or could not be told (then it goes there too).
  */
-export interface DueCheck { folder: string; sessions: string[]; baseline: string | null; fixes: number }
+export interface DueCheck { folder: string; sessions: string[]; baseline: string | null; fixes: number; owner?: string | null }
 
 export function saveDueChecks(root: string, checks: DueCheck[]) {
   if (!checks.length) { fs.rmSync(path.join(root, FILE), { force: true }); return; }
