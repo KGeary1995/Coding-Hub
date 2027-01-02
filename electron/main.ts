@@ -138,7 +138,7 @@ import { UpdateRestart } from './services/updates/update-restart';
 import { dropControlNote, dropStartNote, saveControlNote, takeControlNote } from './services/remote/trace-control-note';
 import { hiddenStartWindow, relaunchArgs } from './relaunch-args';
 import { closingQuits, holdsQuit, neverHeldBack, quitOutcome } from './quit-plan';
-import { shownWatch } from './window-shown';
+import { FirstOpening, shownWatch } from './window-shown';
 import { CHANNEL_TOOL_SECONDS, codexChannelToolsArgs } from './services/hub/channel-address';
 import { ScreenShare } from './services/remote/screen-share';
 import { MAX_DISPLAYS, SCREEN_PORT, SCREEN_SERVICE_PATH, SCREEN_SERVICE_PORT, type TraceStartStatus } from '../shared/screen';
@@ -1564,8 +1564,10 @@ async function quitFromTrace(stopChannels = false) {
  * but is never shown, brought forward or put in the Dock or the menu bar, so a smoke test does not open Trace over their work.
  */
 const TEST_HIDDEN = process.env.CODING_HUB_TEST_HIDDEN === '1';
+/** After a quiet start (startedHidden), the automatic checks the last quit stopped wait for the window. */
+const firstOpening = new FirstOpening(() => autoChecks.release());
 /** Tells the window whether it can be seen. */
-const shownWindow = shownWatch(TEST_HIDDEN, (shown) => { sendToRenderer(IPC_CHANNELS.windowShown, shown); });
+const shownWindow = shownWatch(TEST_HIDDEN, (shown) => { sendToRenderer(IPC_CHANNELS.windowShown, shown); firstOpening.shown(shown); });
 // As early as it can be: a background app from the start, with no Dock icon even for a moment, never made the active app.
 if (TEST_HIDDEN && process.platform === 'darwin') { try { app.dock?.hide(); app.setActivationPolicy?.('accessory'); } catch { /* Set again once ready. */ } }
 // Nor does it open the person's browser: a link it would open is only noted (a test that checks one replaces this itself).
@@ -1593,7 +1595,7 @@ function startedHidden() {
   // the tray off (then minimized on the taskbar, hiddenStartWindow), and the quit's channels are not started again: their
   // list is used up here, before the workspace loads, and the window says so once opened.
   if (updated === 'quiet') {
-    quietStart = true; const left = takeResume(storageRoot); const listed = left.sessions.length;
+    quietStart = true; firstOpening.quietly(); const left = takeResume(storageRoot); const listed = left.sessions.length;
     if (listed && !controlNotice) notStarted = left;
     if (listed) controlNotice ??= `Trace was updated to ${app.getVersion()} when you quit. ${listed === 1 ? 'Its channel was' : `Its ${listed} channels were`} not started again.`;
     return true;
@@ -2867,9 +2869,10 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     const saved = workspaceLoaded || !workspace ? { sessions: [], interrupted: [] } : takeResume(storageRoot);
     const resume = saved.sessions.filter((id) => !kept.includes(id)); // One the runner kept is asked to go on only if it could not be taken up (resumeChannels): otherwise its reply never stopped.
     const interrupted = saved.interrupted.filter((id) => resume.includes(id) || kept.includes(id));
-    // The automatic checks the last quit or update stopped run once now that Trace is back.
-    if (!workspaceLoaded) autoChecks.restore(takeDueChecks(storageRoot));
-    workspaceLoaded = true;
+    // The automatic checks the last quit or update stopped run once now that Trace is back, or once its window is opened.
+    // Loaded first, as those that wait are saved again at once (autoChecks' save).
+    const first = !workspaceLoaded; workspaceLoaded = true;
+    if (first) autoChecks.restore(takeDueChecks(storageRoot), firstOpening.waiting);
     // Only 1.20's hidden Gemini seats were saved (migrateWorkspace dropped them): no workspace is left, but its project folder is kept.
     return { workspace, info: database.info, ...(removedChannels ? { removedChannels } : {}), ...(!workspace && rootDirectory ? { rootDirectory } : {}), ...(resume.length ? { resume } : {}), ...(interrupted.length ? { interrupted } : {}), ...(kept.length ? { kept } : {}) };
   });

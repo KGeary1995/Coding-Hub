@@ -205,12 +205,12 @@ describe('automatic checks after a turn', () => {
 
 describe('automatic checks when Trace restarts or quits', () => {
   /** Checks that run until released or stopped (the signal), and what is saved for the next start. */
-  function held(options: { enabled?: () => boolean } = {}) {
-    const folder = project({ 'package.json': pkg({ test: 'vitest' }) }); const statuses: AutoCheckStatus[] = []; const sent: string[] = []; const to: string[] = []; const saves: DueCheck[][] = []; const runs: { end(passed: boolean): void; stopped: boolean }[] = []; const asked: string[] = [];
+  function held(options: { enabled?: () => boolean; changed?: Record<string, boolean | null> } = {}) {
+    const folder = project({ 'package.json': pkg({ test: 'vitest' }) }); const statuses: AutoCheckStatus[] = []; const sent: string[] = []; const to: string[] = []; const saves: DueCheck[][] = []; const runs: { end(passed: boolean): void; stopped: boolean }[] = []; const asked: string[] = []; const since: number[] = [];
     const make = () => new AutoChecks({ enabled: options.enabled ?? (() => true), canMessage: () => true, send: async (id, text) => { to.push(id); sent.push(text); }, publish: (status) => { statuses.push(status); }, save: (due) => { saves.push(structuredClone(due)); },
-      turnChanged: async (id) => { asked.push(id); return id === 's1'; },
+      turnChanged: async (id, _folder, from) => { asked.push(id); since.push(from); return options.changed ? options.changed[id] ?? null : id === 's1'; },
       run: (_check, _folder, signal) => new Promise((resolve) => { const run = { stopped: false, end: (passed: boolean) => resolve({ passed, output: 'output' }) }; runs.push(run); signal.addEventListener('abort', () => { run.stopped = true; setTimeout(() => run.end(false), 1000); }); }) });
-    return { folder, checks: make(), again: make, statuses, sent, to, saves, runs, asked };
+    return { folder, checks: make(), again: make, statuses, sent, to, saves, runs, asked, since };
   }
   const settle = () => vi.advanceTimersByTimeAsync(6000);
   const due = (folder: string, more: Partial<DueCheck> = {}): DueCheck => ({ folder, sessions: ['s1'], baseline: 'before', fixes: 0, ...more });
@@ -231,7 +231,9 @@ describe('automatic checks when Trace restarts or quits', () => {
   });
   it('runs once after the restart, though the files are already changed when the channel starts again, and a failure still goes to its agent', async () => {
     vi.useFakeTimers(); const { folder, again, to, runs, asked } = held(); files.state = 'after'; const next = again();
-    next.restore([due(folder, { fixes: 1 })]); await next.started(folder); await vi.advanceTimersByTimeAsync(31_000); expect(runs).toHaveLength(1);
+    next.restore([due(folder, { fixes: 1 })]); await next.started(folder);
+    // Channels start again first: none at 29 seconds, one at 31.
+    await vi.advanceTimersByTimeAsync(29_000); expect(runs).toHaveLength(0); await vi.advanceTimersByTimeAsync(2000); expect(runs).toHaveLength(1);
     // The snapshots of the turns before the restart are gone, so the saved channel is taken at its word.
     runs[0].end(false); await vi.advanceTimersByTimeAsync(0); expect(to).toEqual(['s1']); expect(asked).toEqual([]);
     await vi.advanceTimersByTimeAsync(120_000); expect(runs).toHaveLength(1);
@@ -250,11 +252,52 @@ describe('automatic checks when Trace restarts or quits', () => {
     vi.useFakeTimers(); const { folder, checks, runs } = held(); files.state = 'after'; checks.restore([due(folder)]);
     checks.turnEnded('s1', folder); await settle(); expect(runs).toHaveLength(1); runs[0].end(true); await vi.advanceTimersByTimeAsync(60_000); expect(runs).toHaveLength(1);
   });
+  it('with a turn of another channel since the restart, a failure goes to that one only when it changed the files, or when that cannot be told', async () => {
+    for (const [changed, goesTo] of [[{ s2: true }, 's2'], [{ s2: false }, 's1'], [{ s2: null }, 's2']] as const) {
+      vi.useFakeTimers(); const { folder, checks, to, runs, asked } = held({ changed }); files.state = 'after'; checks.restore([due(folder)]); checks.turnEnded('s2', folder); await settle();
+      expect(asked).toEqual(['s2']); runs[0].end(false); await vi.advanceTimersByTimeAsync(0); expect(to).toEqual([goesTo]);
+    }
+  });
+  it('the saved channel’s own quick answer since the restart does not take the failure from it', async () => {
+    vi.useFakeTimers(); const { folder, checks, to, runs } = held({ changed: { s1: false, s2: false } }); files.state = 'after'; checks.restore([due(folder, { sessions: ['s3', 's1'] })]);
+    checks.turnEnded('s2', folder); checks.turnEnded('s1', folder); await settle(); runs[0].end(false); await vi.advanceTimersByTimeAsync(0); expect(to).toEqual(['s1']);
+  });
+  it('a saved check stopped once more, and run again here, still goes to the saved channel', async () => {
+    vi.useFakeTimers(); const { folder, checks, to, saves, runs, asked } = held({ changed: { s2: false } }); files.state = 'after'; checks.restore([due(folder)]); checks.turnEnded('s2', folder); await settle();
+    const pausing = checks.pause(); await vi.advanceTimersByTimeAsync(1000); await pausing; expect(saves.at(-1)).toEqual([due(folder, { sessions: ['s2', 's1'] })]);
+    checks.resume(); await settle(); expect(asked).toEqual(['s2', 's2']); runs[1].end(false); await vi.advanceTimersByTimeAsync(0); expect(to).toEqual(['s1']);
+    // That run is over: the next turn is asked about as any other.
+    files.state = 'later'; checks.turnEnded('s2', folder); await settle(); runs[2].end(false); await vi.advanceTimersByTimeAsync(0); expect(to).toEqual(['s1']);
+  });
+  it('after a start nobody saw it waits for the window to be opened, then runs once', async () => {
+    vi.useFakeTimers(); const { folder, checks, saves, runs } = held(); files.state = 'after'; checks.restore([due(folder)], true);
+    // Written back at once: Windows may end Trace without a quit.
+    expect(saves).toEqual([[due(folder)]]); await checks.started(folder); await vi.advanceTimersByTimeAsync(3_600_000); expect(runs).toHaveLength(0);
+    checks.release(); expect(saves.at(-1)).toEqual([]); await vi.advanceTimersByTimeAsync(29_000); expect(runs).toHaveLength(0); await vi.advanceTimersByTimeAsync(2000); expect(runs).toHaveLength(1);
+    runs[0].end(true); await vi.advanceTimersByTimeAsync(0); checks.release(); await vi.advanceTimersByTimeAsync(120_000); expect(runs).toHaveLength(1);
+  });
+  it('a quit before that keeps the list, and one called off leaves it waiting', async () => {
+    vi.useFakeTimers(); const { folder, checks, saves, runs } = held(); files.state = 'after'; checks.restore([due(folder)], true);
+    await checks.pause(); expect(saves.at(-1)).toEqual([due(folder)]);
+    checks.resume(); expect(saves.at(-1)).toEqual([due(folder)]); await vi.advanceTimersByTimeAsync(3_600_000); expect(runs).toHaveLength(0);
+    checks.release(); await vi.advanceTimersByTimeAsync(31_000); expect(runs).toHaveLength(1);
+  });
+  it('a window opened while Trace is closing starts none, and it runs if Trace stays open', async () => {
+    vi.useFakeTimers(); const { folder, checks, saves, runs } = held(); files.state = 'after'; checks.restore([due(folder)], true);
+    await checks.pause(); checks.release(); expect(saves.at(-1)).toEqual([due(folder)]); await vi.advanceTimersByTimeAsync(60_000); expect(runs).toHaveLength(0);
+    checks.resume(); expect(saves.at(-1)).toEqual([]); await vi.advanceTimersByTimeAsync(31_000); expect(runs).toHaveLength(1);
+  });
+  it('a turn that ends there before the window is opened runs it with its own, and it is not run again', async () => {
+    vi.useFakeTimers(); const { folder, checks, saves, runs } = held(); files.state = 'after'; checks.restore([due(folder)], true); checks.turnEnded('s1', folder); expect(saves.at(-1)).toEqual([]);
+    await settle(); expect(runs).toHaveLength(1); runs[0].end(true); await vi.advanceTimersByTimeAsync(0); checks.release(); await vi.advanceTimersByTimeAsync(60_000); expect(runs).toHaveLength(1);
+  });
   it('runs again here when the restart does not come, its channel still the one a failure goes to, and the saved list goes', async () => {
-    vi.useFakeTimers(); const { folder, checks, to, saves, runs } = held(); files.state = 'before'; await checks.started(folder); files.state = 'after';
+    vi.useFakeTimers(); const { folder, checks, to, saves, runs, asked, since } = held(); files.state = 'before'; await checks.started(folder); files.state = 'after';
     checks.turnEnded('s1', folder); await vi.advanceTimersByTimeAsync(1000); checks.turnEnded('s2', folder); await settle();
     const pausing = checks.pause(); await vi.advanceTimersByTimeAsync(1000); await pausing; checks.resume(); expect(saves.at(-1)).toEqual([]);
     await settle(); expect(runs).toHaveLength(2); runs[1].end(false); await vi.advanceTimersByTimeAsync(0); expect(to).toEqual(['s1']);
+    // Both times about the same turns: every one since the last run that gave a result.
+    expect(asked).toEqual(['s1', 's2', 's2', 's1']); expect(new Set(since)).toEqual(new Set([0]));
     // Not paused: nothing to take back, so a list saved by another quit is left alone.
     const before = saves.length; checks.resume(); expect(saves).toHaveLength(before);
   });

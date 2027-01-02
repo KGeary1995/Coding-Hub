@@ -6,7 +6,8 @@ import { load, save } from './local-store';
 /**
  * The automatic checks (auto-checks.ts) a quit or an update's restart stopped, or that were due, so the next start runs
  * each once. Written as Trace closes and read once, as the resume list is (storage/resume-list.ts): a start after a
- * crash, which never wrote it, runs none.
+ * crash, which never wrote it, runs none. Those that wait for the window after a start nobody saw are written back until
+ * they run (AutoChecks.restore).
  */
 const FILE = 'due-checks.json'; const MAX = 64;
 const schema = z.object({ checks: z.array(z.object({ folder: z.string().min(1).max(4096), sessions: z.array(z.string().min(1).max(100)).min(1).max(MAX), baseline: z.string().min(1).max(200).nullable(), fixes: z.number().int().min(0).max(100) }).strict()).max(MAX), savedAt: z.iso.datetime() }).strict();

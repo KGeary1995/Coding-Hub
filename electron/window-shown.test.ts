@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { IPC_CHANNELS } from '../shared/ipc';
-import { countsAsShown, shownWatch } from './window-shown';
+import { countsAsShown, FirstOpening, shownWatch } from './window-shown';
 
 class FakeWindow extends EventEmitter {
   visible = true; minimized = false; destroyed = false; webContents = new EventEmitter();
@@ -26,6 +26,17 @@ describe('what the window is told of being seen', () => {
     const next = new FakeWindow(); watch.window(next); next.webContents.emit('did-finish-load'); expect(since()).toEqual([false]); power.emit('unlock-screen'); expect(since(), 'once, for the window open now').toEqual([true]);
   });
   it('takes a check’s hidden window for seen, but not on a locked computer', () => { const { window, power, since } = setup(true); window.visible = false; window.emit('hide'); expect(since()).toEqual([true]); power.emit('lock-screen'); expect(since()).toEqual([false]); });
+});
+
+describe('what waits for the window after a start nobody saw', () => {
+  const setup = () => { let opened = 0; const first = new FirstOpening(() => { opened++; }); const power = new EventEmitter(); const watch = shownWatch(false, (shown) => { first.shown(shown); }); watch.power(power); const window = new FakeWindow(); window.visible = false; watch.window(window); return { first, power, window, opened: () => opened }; };
+  it('waits while the window is in the tray, minimized or behind the lock, and is told once when it is opened', () => {
+    const { first, power, window, opened } = setup(); first.quietly(); expect(first.waiting).toBe(true); window.webContents.emit('did-finish-load');
+    window.visible = true; window.minimized = true; window.emit('minimize'); power.emit('lock-screen'); window.minimized = false; window.emit('restore'); expect(opened()).toBe(0); expect(first.waiting).toBe(true);
+    power.emit('unlock-screen'); expect(opened()).toBe(1); expect(first.waiting).toBe(false);
+    window.visible = false; window.emit('hide'); window.visible = true; window.emit('show'); expect(opened()).toBe(1);
+  });
+  it('waits for nothing after any other start, hidden or not', () => { const { first, window, opened } = setup(); window.webContents.emit('did-finish-load'); expect(first.waiting).toBe(false); window.visible = true; window.emit('show'); expect(opened()).toBe(0); });
 });
 
 describe('whether the window counts as seen', () => {

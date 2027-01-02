@@ -758,7 +758,7 @@ const WATCHDOG_MS = 8 * 60000;
     for (let i = 0; i < 600 && !(await runs()).length; i++) await new Promise((resolve) => setTimeout(resolve, 100));
     const [checkPid, ...more] = await runs(); assert.ok(checkPid > 1, 'The automatic check saved by the last quit did not run'); assert.deepEqual(more, [], 'It ran more than once'); process.kill(checkPid, 0); assert.equal(existsSync(dueList), false, 'The list was not taken');
     await app.close();
-    assert.throws(() => process.kill(checkPid, 0), 'The automatic check outlived Trace'); assert.deepEqual(JSON.parse(await readFile(dueList, 'utf8')).checks, [{ folder: checked, sessions: ['smoke'], baseline: null, fixes: 1 }]);
+    assert.throws(() => process.kill(checkPid, 0), 'The automatic check outlived Trace'); assert.deepEqual(await runs(), [checkPid], 'It ran again before Trace had quit'); assert.deepEqual(JSON.parse(await readFile(dueList, 'utf8')).checks, [{ folder: checked, sessions: ['smoke'], baseline: null, fixes: 1 }]);
     const blockedStorage = path.join(root, 'not-a-directory');
     await writeFile(blockedStorage, 'Preserve this existing file.');
     app = await _electron.launch({ executablePath: require('electron'), args, env: { ...env, CODING_HUB_STORAGE_DIR: blockedStorage } });
