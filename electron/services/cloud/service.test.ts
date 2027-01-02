@@ -139,6 +139,21 @@ describe('a Claude Code cloud session', () => {
     const file = path.join(root, 'cloud-sessions.json'); const old = JSON.parse(fs.readFileSync(file, 'utf8')) as { sessions: { items: Record<string, unknown>[] }[] }; delete old.sessions[0].items[2].ended; fs.writeFileSync(file, JSON.stringify(old));
     const after = (await check(`${calls('E')}\n[tool output ${AT}]\n  e`, 5)).items; expect(after[2]).not.toHaveProperty('output'); expect(after.at(-1)).toMatchObject({ name: 'E', output: 'e' });
   });
+  it('ends a call of an earlier page when the page after it began with the end of its turn, also while the session works again and after Trace started again', async () => {
+    const calls = (name: string) => `[Claude calls ${name} ${AT}]\n  {}`; const on = `[message to Claude ${AT}]\n  Go on\n${calls('B')}\n[tool output ${AT}]\n  b\n${calls('C')}`;
+    for (const end of ['turn ended', 'turn stopped or failed']) for (const [name, pages] of [['on the page after', [`[${end} ${AT}]\n${on}`, calls('A')]], ['on a page with nothing else', [on, `[${end} ${AT}]`, calls('A')]], ['after its own words', [`[message to Claude ${AT}]\n  Wait\n[${end} ${AT}]\n${on}`, calls('A')]], ['with nothing after it yet', [`[${end} ${AT}]`, calls('A')]]] as [string, string[]][]) {
+      const cloud = service(); const id = await added(cloud); let items: unknown[] = [];
+      for (const [at, page] of pages.entries()) { answers = [reads(`${page}\n[${at < pages.length - 1 ? '' : 'no '}more pages · first f-${at} · last l-${at}]`)]; items = (await service().request({ action: at ? 'cloud-earlier' : 'cloud-check', id })).cloud[0].items; }
+      if (name === 'with nothing after it yet') { answers = [reads(`${on}\n[no more pages · first g-1 · last g-2]`)]; items = (await service().request({ action: 'cloud-check', id })).cloud[0].items; }
+      expect(items[0], `${end}, ${name}`).toMatchObject({ name: 'A', ended: true }); expect(items.slice(-2), `${end}, ${name}`).toMatchObject([{ name: 'B', output: 'b' }, { name: 'C' }]); expect(items.at(-1)).not.toHaveProperty('ended');
+      await cloud.request({ action: 'cloud-remove', id }); await service().request({ action: 'cloud-remove', id }).catch(() => {});
+    }
+  });
+  it('keeps the end of a turn that a read found before anything else, for the pages read back later', async () => {
+    const id = await added(service()); const now = async (action: 'cloud-check' | 'cloud-earlier', page: string) => { answers = [reads(page)]; return (await service().request({ action, id })).cloud[0].items; };
+    await now('cloud-check', `[turn stopped or failed ${AT}]\n[more pages · first b-1 · last b-1]`); await now('cloud-check', `[message to Claude ${AT}]\n  Go on\n[Claude calls B ${AT}]\n  {}\n[tool output ${AT}]\n  b\n[no more pages · first c-1 · last c-3]`);
+    expect(await now('cloud-earlier', `[Claude calls A ${AT}]\n  {}\n[no more pages · first a-1 · last a-1]`)).toMatchObject([{ name: 'A', ended: true }, { text: 'Go on' }, { name: 'B', output: 'b' }]);
+  });
   it('keeps, after Trace started again, that a note is word of something in the background, and of what', async () => {
     const id = await added(service()); answers = [reads(`[Claude calls Bash ${AT}]\n  {"run_in_background":true}\n[tool output ${AT}]\n  Command running in background with ID: b1.\n[message to Claude ${AT}]\n  <task-notification>\n  <task-id>b1</task-id>\n  <summary>It finished</summary>\n[Claude ${AT}]\n  Done.\n[turn ended ${AT}]\n[no more pages · first a-1 · last b-1]`)];
     await service().request({ action: 'cloud-check', id }); const [session] = (await service().request({ action: 'cloud-list' })).cloud; expect(session.items[1]).toEqual({ kind: 'note', text: 'It finished', at: '2027-01-01T22:22:00.000Z', told: true, task: 'b1' }); expect(session.items[0]).toMatchObject({ output: 'Command running in background with ID: b1.' });

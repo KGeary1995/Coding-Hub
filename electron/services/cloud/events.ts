@@ -1,7 +1,7 @@
-import { CLOUD_REST, type CloudItem, type CloudState } from '../../../shared/cloud-sessions';
+import { CLOUD_REST, type CloudEnd, type CloudItem, type CloudState } from '../../../shared/cloud-sessions';
 
 /** One page of a session's events, as Claude Code's own tool writes them (events.test.ts has real ones). */
-export interface CloudPage { items: CloudItem[]; first?: string; last?: string; more: boolean; state?: CloudState; /** What Claude Code answered to commands, in order, and the commands it has not answered yet. */ changes?: CloudChange[]; waiting?: string[]; /** For the calls still open before this page: their results, in order, and whether their turn ended, so that the rest get none any more. */ answers?: CloudAnswer[]; over?: true; /** The turn of the page before ended before anything else came. */ closed?: true }
+export interface CloudPage { items: CloudItem[]; first?: string; last?: string; more: boolean; state?: CloudState; /** What Claude Code answered to commands, in order, and the commands it has not answered yet. */ changes?: CloudChange[]; waiting?: string[]; /** For the calls still open before this page: their results, in order, and whether their turn ended, so that the rest get none any more. */ answers?: CloudAnswer[]; over?: true; /** The turn of the page before ended before anything else came. */ closed?: CloudEnd }
 interface CloudAnswer { output?: string; failed?: true; together?: true }
 export interface CloudChange { kind: 'model' | 'effort'; value: string; ok: boolean }
 /** `, start only`: a long event, of which the tool gives no more (seen 2027-01-01). */
@@ -27,6 +27,8 @@ const guess = (items: readonly CloudItem[]) => { for (const item of items) if (i
 /** Marks where a turn of Claude's ended; the answer to a change of model is a note, and no such turn. */
 const close = (item?: CloudItem) => { if (item?.kind === 'assistant' || item?.kind === 'tool') item.last = true; };
 const end = (items: readonly CloudItem[]) => { for (const item of items) if (isOpen(item)) item.ended = true; };
+/** The same, and where the first turn of these ended also when `last` cannot say it: a call of a page read later may have been of that turn. */
+const mark = (items: readonly CloudItem[], how: CloudEnd) => { const item = items.at(-1); if (!item) return; if (how === 'done') close(item); const first = items.find((one) => one.last || one.turn); if (!item.last && (!first || first === item)) item.turn = item.turn === 'done' ? 'done' : how; };
 
 /**
  * Reads a page. A block's first line is at the margin, in brackets, and what it holds is indented two spaces, so nothing a
@@ -48,8 +50,8 @@ export function readEvents(output: string, waiting: readonly string[] = [], call
   for (const { label, at, start, body } of blocks) {
     const text = body.join('\n').trim(); const call = /^Claude calls (.+)$/.exec(label); const kept = (limit: number, whole = text) => `${cut(whole, limit)}${start ? `\n${CLOUD_REST}` : ''}`;
     if (label === 'no messages on this page') continue;
-    if (label === 'turn ended') { page.state = 'done'; over(); if (items.length) close(items.at(-1)); else page.closed = true; continue; }
-    if (label === 'turn stopped or failed') { page.state = 'failed'; over(); continue; }
+    if (label === 'turn ended') { page.state = 'done'; over(); if (items.length) mark(items, 'done'); else page.closed = 'done'; continue; }
+    if (label === 'turn stopped or failed') { page.state = 'failed'; over(); if (items.length) mark(items, 'failed'); else page.closed ??= 'failed'; continue; }
     page.state = 'working'; const message = label === 'message to Claude' || label === EITHER;
     if (call) items.push({ kind: 'tool', name: call[1].slice(0, 120), input: kept(TOOL_LIMIT), at });
     else if (message && STOP.test(text)) { page.state = 'failed'; over(); items.push({ kind: 'note', text: STOPPED, at }); }
@@ -75,23 +77,28 @@ export function readEvents(output: string, waiting: readonly string[] = [], call
   return { ...page, ...(changes.length ? { changes } : {}), ...(open.length ? { waiting: open } : {}) };
 }
 
+/** How a turn ended before the first item of what was read, once an earlier page is read too: one with no items passes on what came after it. */
+export const closedBefore = (page: Pick<CloudPage, 'items' | 'closed'>, later?: CloudEnd): CloudEnd | undefined => page.items.length ? page.closed : page.closed === 'done' ? 'done' : later ?? page.closed;
+
 /**
- * Joins two pages: a result whose call was on the page before goes to that call (`answers`; `over`: what is still open then gets
+ * Joins two pages: a result whose call was on the page before goes to that call (`answers`; `over`: all that is still open gets
  * none any more). `after` may also have been read knowing nothing of the calls before it (Show earlier messages), and gave its own
- * calls the results of those: each then moves on by one.
+ * calls the results of those. So its results are given out again in their order, each to the first call open, until the turn ends
+ * that `before` was in the middle of: `closed`, or after the first item that says so.
  */
-export function joinItems(before: readonly CloudItem[], after: readonly CloudItem[], { answers = [], over = false, closed = false }: Pick<CloudPage, 'answers'> & { over?: boolean; closed?: boolean } = {}): CloudItem[] {
-  const items: CloudItem[] = before.map((item) => ({ ...item })); let stopped = false;
-  if (closed) close(items.at(-1));
+export function joinItems(before: readonly CloudItem[], after: readonly CloudItem[], { answers = [], over = false, closed }: Pick<CloudPage, 'answers' | 'closed'> & { over?: boolean } = {}): CloudItem[] {
+  const items: CloudItem[] = before.map((item) => ({ ...item })); let ended = false; const stop = () => { ended = true; end(items); };
   for (const answer of answers) { if (answer.together) guess(items); const call = items.find(isOpen); if (call) Object.assign(call, answer); }
-  for (const item of after) {
-    if (item.kind === 'note' && item.text === STOPPED) stopped = true;
-    let result: CloudAnswer | null = item.kind === 'tool' ? item.name === 'Result' && !item.input ? { output: item.output, failed: item.failed } : null : item.unsure ? { output: item.text, failed: undefined } : null;
-    const first = result && !stopped ? items.findIndex(isOpen) : -1; if (!result || first < 0) { items.push({ ...item }); continue; }
-    // From the first open call on, each answered one gives its result to the one before it, and the last takes this one.
-    const chain = items.slice(first).filter((other, at): other is Tool => other.kind === 'tool' && (at === 0 || other.output !== undefined));
-    if (chain.length > 1 || items.filter(isOpen).length > 1) { guess(items); for (const call of chain) call.together = true; }
-    for (const call of chain.reverse()) { const had = { output: call.output, failed: call.failed }; call.output = result.output; if (result.failed) call.failed = true; else delete call.failed; result = had; }
+  if (closed) { mark(items, closed); stop(); }
+  for (const given of after) {
+    const item = { ...given }; if (ended) { items.push(item); continue; }
+    const result: CloudAnswer | null = item.kind === 'tool' ? item.output === undefined ? null : { output: item.output, ...(item.failed ? { failed: true } : {}) } : item.unsure ? { output: item.text } : null;
+    // The result of a call of an earlier page is no item of its own; a call stays, without what it was given.
+    const own = !result || item.kind === 'tool' && !(item.name === 'Result' && !item.input); const waits = items.some(isOpen);
+    if (!waits || own) items.push(item);
+    if (waits && result) { if (own && item.kind === 'tool') { delete item.output; delete item.failed; } if (items.filter(isOpen).length > 1) guess(items); Object.assign(items.find(isOpen)!, result); }
+    if (item.last || item.turn) { mark(items, item.last ? 'done' : item.turn!); stop(); }
+    else if (item.kind === 'tool' ? item.ended : item.kind === 'note' && item.text === STOPPED) stop();
   }
-  if (over || stopped) end(items.slice(0, before.length)); return items;
+  if (over && !ended) end(items); return items;
 }

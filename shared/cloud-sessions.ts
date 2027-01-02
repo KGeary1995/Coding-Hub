@@ -13,9 +13,11 @@ export const CLOUD_LEVEL_HELP: Record<CloudLevel, string> = {
 /** Gemini's remote agents take no Auto. */
 export const cloudLevelsFor = (engine: string) => engine === 'claude' ? CLOUD_LEVELS : engine === 'gemini' ? CLOUD_LEVELS.filter((level) => level !== 'auto') : [];
 
+/** How a turn ended: by itself, or stopped or failed. */
+export type CloudEnd = 'done' | 'failed';
 export type CloudItem =
-  | { kind: 'user' | 'assistant' | 'note'; text: string; at: string | null; failed?: true; /** The turn ended after it. */ last?: true; /** Word of something in the background that is done. */ told?: true; /** Its ID, as the result of the call that started it names it. */ task?: string; /** Claude Code did not say whether it is a message or a tool's result, and no call was open. */ unsure?: true }
-  | { kind: 'tool'; name: string; input: string; output?: string; failed?: true; /** Its turn ended before it gave anything. */ ended?: true; /** Others were open when a result came, and Claude Code does not say whose it was: they may be swapped. */ together?: true; last?: true; at: string | null };
+  | { kind: 'user' | 'assistant' | 'note'; text: string; at: string | null; failed?: true; /** The turn ended after it. */ last?: true; /** So did the first turn of what was read, where `last` does not say it. */ turn?: CloudEnd;/** Word of something in the background that is done. */ told?: true; /** Its ID, as the result of the call that started it names it. */ task?: string; /** Claude Code did not say whether it is a message or a tool's result, and no call was open. */ unsure?: true }
+  | { kind: 'tool'; name: string; input: string; output?: string; failed?: true; /** Its turn ended before it gave anything. */ ended?: true; /** Others were open when a result came, and Claude Code does not say whose it was: they may be swapped. */ together?: true; last?: true; turn?: CloudEnd; at: string | null };
 /** Said where only the start of something was given. */
 export const CLOUD_REST = '… The rest is on claude.ai.';
 /** Whether a message as it was read back is this one: Claude Code may give only its start, and may put a backslash in it. */
@@ -76,7 +78,7 @@ export interface CloudSession {
   directory: string; profileId?: string; title: string; createdAt: string;
   state: CloudState; /** When Trace last read it. */ checkedAt: string | null; /** A reply came that the person has not opened. */ unread: boolean; /** Claude: a reply was read before its turn ended, so its end still makes it unread. */ replied?: true;
   items: CloudItem[]; /** Claude: the task Trace started it with, while the messages before the first page are not all read. */ task?: CloudItem;
-  /** Claude: the first and last event read, and whether there are earlier ones. */ first?: string; last?: string; earlier?: boolean;
+  /** Claude: the first and last event read, and whether there are earlier ones. */ first?: string; last?: string; earlier?: boolean; /** Claude: a turn ended before the first item, and how: a call of an earlier page gets nothing from here. */ closed?: CloudEnd;
   /** Claude: what it runs on as Trace set it (none: the account's own default), and a change it has not confirmed yet. */
   model?: string; effort?: string; asked?: { model?: string; effort?: string }; /** Its commands read without their answers yet. */ waiting?: string[]; /** What it was started with. */ level?: CloudLevel;
   /** Codex: where it runs, and what it changed. */ environment?: string; diff?: string; diffCut?: boolean;
