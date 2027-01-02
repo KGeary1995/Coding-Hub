@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { askedQuestions, toolSummary, type ChatEvent, type ChatImage } from '../../../../shared/chat';
-import { approvalMinutes, APPROVAL_TEXT, BUTTON_STYLE, CATCH_UP_MAX, COMPONENT, discordCommand, discordLevel, discordLevelWords, discordMarker, DISCORD_TURNS_PER_DAY, imageHostAllowed, imageType, INTERACTION, INTERACTION_TOKEN, keptName, LATE_COMMAND_MS, laterId, MAX_BUTTONS, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LABEL, MESSAGE_FLAGS, refusedFile, sentAt, takesDiscord, talksFromDiscord, withDiscordFiles, type DiscordBotSettings, type DiscordCommand, type DiscordLevel } from '../../../../shared/bot-discord';
+import { askedQuestions, STOP_SAID, toolSummary, type ChatEvent, type ChatImage } from '../../../../shared/chat';
+import { approvalMinutes, APPROVAL_TEXT, BUTTON_STYLE, CATCH_UP_MAX, COMPONENT, discordCommand, discordLevel, discordLevelWords, discordMarker, DISCORD_TURNS_PER_DAY, imageHostAllowed, imageType, INTERACTION, INTERACTION_TOKEN, keptName, LATE_COMMAND_MS, laterId, MAX_BUTTONS, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LABEL, MESSAGE_FLAGS, refusedFile, sentAt, takesDiscord, talksFromDiscord, wholeWords, withDiscordFiles, writingMessage, type DiscordBotSettings, type DiscordCommand, type DiscordLevel } from '../../../../shared/bot-discord';
 import { FILE_LIMIT, MAX_FILES, nameable } from '../../../../shared/attached-files';
 import { pausedWorkWords } from '../../../../shared/bot-teams';
 import { AwakeTimer } from '../../../../shared/awake-time';
@@ -8,7 +8,7 @@ import type { BotView } from '../../../../shared/bots';
 import { HubError } from '../../cli/engine-adapter';
 import { STRICT_REFUSED } from '../../chat/claude-stream';
 import { redactSecrets } from '../threats';
-import type { DiscordRest } from './rest';
+import { DiscordError, type DiscordRest } from './rest';
 
 /**
  * Talking to bots from Discord (docs/bots.md, section 19; the owner's decisions of 2026-12-09). An owner's message in a bot's
@@ -50,17 +50,24 @@ export interface TalkHost {
   /** Keeps a file that came with a message where files sent for a chat are kept (chat/attachments.ts), and says where. */
   keep?(name: string, bytes: Uint8Array): Promise<string>;
   /** Tests: a picture's or file's download, and shorter waits (a busy bot's retry; an approval's minutes as milliseconds). */
-  download?: (url: string, max: number, ms: number) => Promise<Uint8Array>; timing?: { retryMs?: number; failedMs?: number; approvalMs?: (minutes: number) => number };
+  download?: (url: string, max: number, ms: number) => Promise<Uint8Array>; timing?: { retryMs?: number; failedMs?: number; liveMs?: number; approvalMs?: (minutes: number) => number };
 }
 /** An approval message posted in Discord, kept in discord.json so a restart can say it is no longer answered there. */
 export interface PendingApproval { channel: string; message: string; content: string }
+/**
+ * The message that showed a reply while it was written, for that reply: it becomes its first part (`done`), or, when something
+ * came below it since (`anew`) or it cannot be edited, the reply is posted and it is taken away (`remove`).
+ */
+export interface LiveMessage { message: string; anew: boolean; done(): void; remove(): Promise<void> }
 /** What talking needs of Discord itself (DiscordService). */
 export interface TalkPort {
   rest: DiscordRest; bots(): TalkBot[]; now(): Date;
   /** The bot's channel's id, the locked server's id, the owners now. */
   channel(botId: string): string | null; guild(): string | null; owners(): { id: string; name: string }[];
-  /** A message in the bot's channel (split as posts are, after its other posts); whether it went. */
-  reply(botId: string, text: string): Promise<boolean>;
+  /** A message in the bot's channel (split as posts are, after its other posts), in place of the one that showed it so far; whether it went. */
+  reply(botId: string, text: string, into?: LiveMessage): Promise<boolean>;
+  /** Messages that show a reply still being written (discord.json), and changing that list. */
+  live(): { channel: string; message: string }[]; setLive(change: (list: { channel: string; message: string }[]) => { channel: string; message: string }[]): void;
   /** The newest owner message taken in a channel, and setting it (kept in discord.json). */
   seen(channelId: string): string | null; setSeen(channelId: string, id: string): void;
   /** Today's turns from Discord of a bot, and counting a turn or an approval answered. */
@@ -76,17 +83,26 @@ interface Waiting { text: string; images: ChatImage[]; author: string; late: boo
  * A turn from Discord under way: `seen` once the chat said it took the message (its first line), so the next `done` is its end;
  * `stopped`: Discord's stop came before the chat took it, so it is stopped when it does and nothing is posted. Its timers start once it is sent.
  */
-interface Turn { botId: string; sessionId: string; marker: string; late: boolean; seen: boolean; stopped?: boolean; /** An error ended a reply before the chat took this message: how it is said if the chat never does (arm). */ failed?: string; reply: string; problem?: string; typing: ReturnType<typeof setInterval> | null; limit: AwakeTimer | null }
+interface Turn { botId: string; sessionId: string; marker: string; late: boolean; seen: boolean; stopped?: boolean; /** An error ended a reply before the chat took this message: how it is said if the chat never does (arm). */ failed?: string; reply: string; problem?: string; typing: ReturnType<typeof setInterval> | null; limit: AwakeTimer | null; live: Live }
+/**
+ * A turn's reply as it is shown while it is written: the text so far of its newest part (`part`: whose deltas these are; `whole`
+ * once that part is complete), the message showing it, and the request under way. `moved`: something was posted below it,
+ * so it is shown anew there. `off`: shown no more in this turn (Discord refused it, or the message was deleted there).
+ */
+interface Live { text: string; part: string | null; whole: boolean; channel: string; message: string | null; shown: string; since: number | null; timer: ReturnType<typeof setTimeout> | null; work: Promise<void> | null; moved: boolean; off: boolean; /** Text came since it was last shown, or that did not go. */ more: boolean }
 /** An approval posted in Discord: what answers it, the message that shows it, who may answer, and when it counts as No. */
 interface Approval { botId: string; bot: string; sessionId: string; runId: string; requestId: string; channelId: string; messageId: string | null; content: string; what: string; minutes: number; options: string[] | null; question: string | null; timer: AwakeTimer | null; settled: boolean; /** Whether "Yes, and allow edits for this chat" was offered: a press of `e` counts only then. */ edits: boolean }
 /** How long a message waits while its bot is busy, how often it is tried again, and how often the typing indicator is sent (Discord's lasts 10 s). */
 export const WAIT_LIMIT_MS = 30 * 60_000; export const RETRY_MS = 30_000; export const FAILED_MS = 30_000; export const TYPING_MS = 8_000;
+/** How often a reply being written is shown at most: first this long after it began, so a short one is posted once; then this long after the last time. */
+export const LIVE_MS = 2_000;
 /** How long one picture may take to download, and all the other files of a message together. */
 const PICTURE_MS = 15_000; const FILES_MS = 120_000;
 /** Messages that may wait for one bot at a time; pages a catch-up reads per channel at most. */
 export const MAX_WAITING = 5; const CATCH_UP_PAGES = 20;
 const CUSTOM_ID = /^ap:([0-9a-f]{32}):(y|n|e|[0-4])$/;
 const AWAY = '(sent while Trace was away)';
+const CUT_OFF = 'This reply was cut off here: Trace restarted or reconnected to Discord. Read it in Trace.';
 /** Markdown's marks in a name. */
 const plain = (text: string) => text.replace(/[\\*_~`|>]/g, '\\$&');
 /** A code block that its text cannot close. */
@@ -109,6 +125,8 @@ export class DiscordTalk {
   private stale: PendingApproval[];
   /** Approval messages let go by close() (Try again, Replace token): their buttons no longer answer, said at the next connection. */
   private dropped: PendingApproval[] = [];
+  /** Turns that ended and whose reply is on its way: their message is not one a restart left behind. */
+  private ending = new Set<Turn>();
   constructor(private port: TalkPort, private host: TalkHost) { try { this.stale = port.pending(); } catch { this.stale = []; } }
   private bot(botId: string) { return this.port.bots().find((item) => item.id === botId) ?? null; }
 
@@ -118,7 +136,7 @@ export class DiscordTalk {
     for (const approval of this.approvals.values()) { approval.timer?.clear(); if (approval.messageId) this.dropped.push({ channel: approval.channelId, message: approval.messageId, content: approval.content }); }
     this.turns.clear(); this.retries.clear(); this.waiting.clear(); this.approvals.clear(); this.byRequest.clear(); this.sending.clear(); this.rejected.clear();
   }
-  private quiet(turn: Turn) { if (turn.typing) clearInterval(turn.typing); if (turn.limit) turn.limit.clear(); turn.typing = turn.limit = null; }
+  private quiet(turn: Turn) { if (turn.typing) clearInterval(turn.typing); if (turn.limit) turn.limit.clear(); turn.typing = turn.limit = null; if (turn.live.timer) clearTimeout(turn.live.timer); turn.live.timer = null; turn.live.off = true; }
   /** A turn let go with nothing posted: it was not sent, or it was stopped from Discord. */
   private drop(turn: Turn) { if (this.turns.get(turn.botId) === turn) this.turns.delete(turn.botId); this.quiet(turn); }
 
@@ -127,7 +145,7 @@ export class DiscordTalk {
    * not after the messages before it (a turn waiting for its chat can take minutes); its place in the lane only notes it.
    */
   inbound(botId: string, message: InboundMessage, author: { id: string; name: string }, late = false): Promise<void> {
-    const bot = this.bot(botId);
+    const bot = this.bot(botId); this.below(botId);
     if (!late && bot && discordCommand(message.content ?? '', bot.routines ?? [])?.kind === 'stop' && laterId(message.id, this.port.seen(message.channel_id)) && !this.handled.has(message.id)) {
       this.handled.add(message.id); void this.port.reply(botId, this.stop(author.name)).catch(() => false);
     }
@@ -225,7 +243,7 @@ export class DiscordTalk {
     const marker = discordMarker(next.author); const level = discordLevel(bot.discord, bot.permissions ?? 'ask');
     const text = `${marker}${next.late ? ` ${AWAY}` : ''}\n${next.text}`;
     // The turn is known before it is sent: a chat that is running says it took the message (its 'user' event) before turn() answers.
-    const turn: Turn = { botId, sessionId: bot.chatSessionId!, marker, late: next.late, seen: false, reply: '', typing: null, limit: null };
+    const turn: Turn = { botId, sessionId: bot.chatSessionId!, marker, late: next.late, seen: false, reply: '', typing: null, limit: null, live: { text: '', part: null, whole: false, channel: '', message: null, shown: '', since: null, timer: null, work: null, moved: false, off: false, more: false } };
     this.sending.add(botId); this.turns.set(botId, turn); let answer: 'sent' | 'held' | 'busy';
     try { answer = await this.host.turn(botId, text, next.images, level, marker); }
     catch (error) { list!.shift(); this.sending.delete(botId); this.drop(turn); if (!turn.stopped) await this.port.reply(botId, `This was not sent to ${plain(bot.name)}: ${why(error)}`); return this.pump(botId); }
@@ -259,7 +277,57 @@ export class DiscordTalk {
     if (this.turns.get(turn.botId) !== turn) return; this.drop(turn);
     const said = redactSecrets(turn.reply).text.trim(); const note = turn.problem ?? problem;
     const parts = [turn.late ? AWAY : '', said || (note ? '' : '(It ended without an answer.)'), note ?? ''].filter(Boolean);
-    await this.port.reply(turn.botId, parts.join('\n\n')).catch(() => false); await this.pump(turn.botId);
+    // What showed it so far becomes the reply, once any edit of it under way is over.
+    const { live } = turn; this.ending.add(turn);
+    try { await live.work; await this.port.reply(turn.botId, parts.join('\n\n'), live.message ? { message: live.message, anew: live.moved, done: () => this.unlisted(live.message!), remove: () => this.takeAway(live.channel, live.message!) } : undefined).catch(() => false); } finally { this.ending.delete(turn); }
+    await this.pump(turn.botId);
+  }
+
+  // ---- A reply shown while it is written ----
+  /** More of a reply under way: a piece of a part, or (`part` null) a part now whole. Shown at most every LIVE_MS. */
+  private write(turn: Turn, part: string | null, text: string) {
+    const { live } = turn; if (live.off) return; live.text = part !== null && part === live.part ? live.text + text : text; live.part = part; live.whole = part === null; live.more = true; this.soon(turn);
+  }
+  private soon(turn: Turn) {
+    const { live } = turn; if (live.off || live.timer || live.work) return; live.since ??= Date.now();
+    live.timer = setTimeout(() => { live.timer = null; live.more = false; live.work = this.show(turn).catch(() => {}).finally(() => { live.work = null; live.since = Date.now(); if (live.more) this.soon(turn); }); }, Math.max(0, live.since + (this.host.timing?.liveMs ?? LIVE_MS) - Date.now())); live.timer.unref?.();
+  }
+  /** What is shown of a reply now: keys masked, and while a part is being written only up to its last whole word, as the rest may be half a key. */
+  private writing({ live, late }: Turn) { const text = redactSecrets(live.whole ? live.text : wholeWords(live.text)).text.trim(); return text ? writingMessage(text, late ? AWAY : '') : live.shown; }
+  /** Posts or edits the message that shows a reply so far. Tried once each time: what comes next says more, and the reply waits for this. */
+  private async show(turn: Turn) {
+    const { live } = turn; const bot = this.bot(turn.botId); const content = this.writing(turn); const channel = this.port.channel(turn.botId);
+    if (content === live.shown || !channel || !this.port.owners().length || !talksFromDiscord(bot?.discord) || bot!.discord!.live === false) return;
+    const body = { content, allowed_mentions: { parse: [] }, flags: MESSAGE_FLAGS.SUPPRESS_EMBEDS };
+    if (live.message && !live.moved) {
+      try { await this.port.rest.request('PATCH', `/channels/${live.channel}/messages/${live.message}`, body, true); live.shown = content; }
+      catch (error) { const status = error instanceof DiscordError ? error.status : 0; if (status >= 400 && status < 500 && status !== 429) live.off = true; else live.more = true; if (status === 404) { this.unlisted(live.message); live.message = null; } }
+      return;
+    }
+    const before = live.message; live.moved = false;
+    try {
+      const made = await this.port.rest.request<{ id: string }>('POST', `/channels/${channel}/messages`, body, true);
+      live.message = made.id; live.channel = channel; live.shown = content; try { this.port.setLive((list) => [...list, { channel, message: made.id }]); } catch { /* Not kept: a restart leaves it, saying it is being written. */ }
+    } catch { live.off = true; live.moved = Boolean(before); return; }
+    if (before) await this.takeAway(channel, before);
+    // Let go (close) while it was being posted: nothing would ever finish it.
+    if (this.turns.get(turn.botId) !== turn && !this.ending.has(turn)) await this.takeAway(channel, live.message);
+  }
+  /** Something is posted below the message that shows a bot's reply: the reply goes on below that. */
+  private below(botId: string) { const live = this.turns.get(botId)?.live; if (live && (live.message || live.work)) live.moved = true; }
+  private unlisted(message: string) { try { this.port.setLive((list) => list.filter((item) => item.message !== message)); } catch { /* Said at the next start instead. */ } }
+  private async takeAway(channel: string, message: string) {
+    try { await this.port.rest.request('DELETE', `/channels/${channel}/messages/${message}`); } catch (error) { if (!(error instanceof DiscordError && error.status === 404)) return; }
+    this.unlisted(message);
+  }
+  /** At a connection: messages an earlier Trace, or the connection before, left showing half a reply are said to be cut off. */
+  private async cutOff() {
+    const used = new Set([...this.turns.values(), ...this.ending].map((turn) => turn.live.message));
+    for (const { channel, message } of this.port.live()) {
+      if (used.has(message)) continue;
+      try { await this.port.rest.request('PATCH', `/channels/${channel}/messages/${message}`, { content: CUT_OFF, allowed_mentions: { parse: [] } }); } catch (error) { if (!(error instanceof DiscordError && error.status === 404)) continue; }
+      this.unlisted(message);
+    }
   }
 
   /** A chat's event (main.ts onChat): a turn from Discord taken, its text, its end; approvals asked and answered; Claude refusing to ask. */
@@ -271,14 +339,15 @@ export class DiscordTalk {
       if (turn.stopped) { this.drop(turn); try { this.host.interrupt(sessionId); } catch { /* Ended already. */ } void this.pump(turn.botId).catch(() => {}); return; }
       turn.seen = true; if (turn.failed && turn.limit) this.arm(turn); return;
     }
-    if (event.type === 'assistant') { if (turn?.seen) { const text = event.blocks.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n\n'); if (text.trim()) turn.reply = text; } return; }
+    if (event.type === 'delta') { if (turn?.seen) this.write(turn, event.messageId, event.text); return; }
+    if (event.type === 'assistant') { if (turn?.seen) { const text = event.blocks.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n\n'); if (text.trim()) { turn.reply = text; this.write(turn, null, text); } } return; }
     // Claude refused a lowering for this turn (Ask's default mode, or accept edits), and the chat stopped it (claude-stream): said with its reply.
     if (event.type === 'notice') { if (turn?.seen && event.text === STRICT_REFUSED) turn.problem = 'Claude refused to lower its permissions for this turn (to ask before edits and commands, or to edit files only), so Trace stopped it. Talk to it in Trace, or check its permission settings.'; return; }
     if (event.type === 'done') {
-      const problem = event.isError ? `The reply ended with an error${event.error ? `: ${redactSecrets(event.error.slice(0, 300)).text}` : '.'}` : undefined;
+      const problem = event.stopped ? STOP_SAID[event.stopped] : event.isError ? `The reply ended with an error${event.error ? `: ${redactSecrets(event.error.slice(0, 300)).text}` : '.'}` : undefined;
       if (turn?.seen) void this.finish(turn, problem).catch(() => {});
       // Not taken yet: while it is being sent this is only noted (it may not go at all); once sent, its wait is shortened.
-      else if (turn && problem) { turn.failed = problem; if (turn.limit) this.arm(turn); }
+      else if (turn && problem && event.isError) { turn.failed = problem; if (turn.limit) this.arm(turn); }
       return;
     }
     if (event.type === 'permission') { void this.ask(sessionId, runId, event, Boolean(turn?.seen)).catch(() => {}); return; }
@@ -298,7 +367,7 @@ export class DiscordTalk {
     if (this.byRequest.has(`${sessionId}:${event.requestId}`)) return;
     const bot = this.port.bots().find((item) => item.chatSessionId === sessionId); if (!bot || !talksFromDiscord(bot.discord)) return;
     if (!discordTurn && !this.host.routineIn(sessionId)) return;
-    const channelId = this.port.channel(bot.id); if (!channelId || !this.port.owners().length) return;
+    const channelId = this.port.channel(bot.id); if (!channelId || !this.port.owners().length) return; this.below(bot.id);
     const questions = askedQuestions(event.toolName, event.input);
     const question = questions?.length === 1 && !questions[0].multiSelect && questions[0].options.length >= 1 && questions[0].options.length <= MAX_BUTTONS && questions[0].options.every((option) => option.label.trim()) ? questions[0] : null;
     const name = plain(bot.name);
@@ -426,6 +495,7 @@ export class DiscordTalk {
     const stale = [...this.stale.splice(0).map((item) => ({ item, said: 'Trace restarted' })), ...this.dropped.splice(0).map((item) => ({ item, said: 'Trace reconnected to Discord' }))];
     for (const { item, said } of stale) await this.port.rest.request('PATCH', `/channels/${item.channel}/messages/${item.message}`, { content: `${item.content}\n\n${said}: answer in Trace.`, components: [], allowed_mentions: { parse: [] } }).catch(() => {});
     if (stale.length) { const gone = new Set(stale.map(({ item }) => item.message)); try { this.port.setPending((list) => list.filter((item) => !gone.has(item.message))); } catch { /* Edited already; said again at the next start. */ } }
+    await this.cutOff();
     for (const bot of this.port.bots()) {
       if (!talksFromDiscord(bot.discord)) continue; const channelId = this.port.channel(bot.id); if (!channelId) continue;
       // In the channel's lane, so a live message that comes meanwhile is taken after these (and one among them only once).

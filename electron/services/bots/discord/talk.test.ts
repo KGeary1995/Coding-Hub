@@ -35,6 +35,8 @@ let during: ((text: string) => void) | null;
 let approvalWait = 60_000;
 /** How long a turn waits once its chat failed before taking the message. */
 let failedWait = 60_000;
+/** How often a reply under way is shown. Long, so only the tests about live replies see one; they set their own. */
+let liveWait = 60_000;
 /** How long the computer slept, as Trace would say; how often a turn was tried. */
 let slept: (since: number) => number = () => 0; let tries = 0;
 /** What a file's address answers with, by its name; the files Trace was given to keep, and whether it cannot. */
@@ -52,7 +54,7 @@ function talkHost(): TalkHost {
     notify: (title, body) => told.push({ title, body }),
     keep: async (name, bytes) => { if (keepFails) throw new Error('ENOSPC /Users/kim'); kept.push({ name, bytes }); return `/kept/${name}`; },
     download: async (url) => { downloads.push(url); const found = contents[decodeURIComponent(url.split('/').at(-1)!)]; if (found) return found; if (url.includes('big')) return new Uint8Array(6 * 1024 * 1024); if (url.includes('text')) return Uint8Array.from([104, 105]); return PNG; },
-    timing: { retryMs: 50, failedMs: failedWait, approvalMs: () => approvalWait },
+    timing: { retryMs: 50, failedMs: failedWait, liveMs: liveWait, approvalMs: () => approvalWait },
   };
 }
 beforeEach(async () => {
@@ -61,7 +63,7 @@ beforeEach(async () => {
   bots = [{ id: OPS, name: 'Ops', team: HUB, discord: {}, engine: 'claude', permissions: 'full', chatSessionId: OPS_CHAT, routines: ['Morning check', 'Broken', 'Leaky'], minutesPerRun: 30 },
     { id: CODEX, name: 'Coder', team: HUB, discord: {}, engine: 'codex', permissions: 'edits', chatSessionId: '55555555-5555-4555-8555-555555555555', routines: [], minutesPerRun: 30 }];
   contents = {}; kept = []; keepFails = false;
-  slept = () => 0; tries = 0; pausedView = undefined; turns = []; answer = 'sent'; answers = []; approvalWait = 60_000; failedWait = 60_000; did = []; notes = []; routineIn = false; downloads = []; pausedState = null; hold = null; during = null; now = new Date('2026-12-09T10:00:00');
+  slept = () => 0; tries = 0; pausedView = undefined; turns = []; answer = 'sent'; answers = []; approvalWait = 60_000; failedWait = 60_000; liveWait = 60_000; did = []; notes = []; routineIn = false; downloads = []; pausedState = null; hold = null; during = null; now = new Date('2026-12-09T10:00:00');
   fake.members.set(PERSON.id, { username: PERSON.username, global_name: PERSON.global_name });
   service = make();
 });
@@ -534,6 +536,108 @@ describe('Discord: the release review’s fixes', () => {
     await paired(); const state = JSON.parse(fs.readFileSync(path.join(root, STATE_FILE), 'utf8')); expect(state.talkNotice).toBe('seen'); expect(service.view().talkNotice).toBe(false);
     delete state.talkNotice; fs.writeFileSync(path.join(root, STATE_FILE), JSON.stringify(state)); service.close(); service = make();
     expect(service.view().talkNotice).toBe(true); expect((await service.execute({ action: 'discord-talk-notice' })).talkNotice).toBe(false);
+  });
+});
+
+describe('Discord: a reply shown while it is written', () => {
+  const KEY = 'sk-ant-api03-' + 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const delta = (text: string, messageId = 'm1', session = OPS_CHAT) => chat({ type: 'delta', messageId, text }, session);
+  const said = (text: string, messageId = 'm1') => chat({ type: 'assistant', messageId, blocks: [{ type: 'text', text }] });
+  const done = () => chat({ type: 'done', isError: false, error: null });
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const WRITING = /\*Writing…\*$/;
+  /** What the channel's own messages were asked to say, in order: posts and edits. */
+  const shown = (channel: string) => fake.requests.filter((item) => ['POST', 'PATCH'].includes(item.method) && item.path.startsWith(`/channels/${channel}/messages`)).map((item) => ({ method: item.method, ...(item.body as { content: string; allowed_mentions?: unknown; flags?: number }) }));
+  const begin = async (ms = 30) => {
+    liveWait = ms; service.close(); service = make(); await paired(); const ops = channelOf('ops'); fake.say(PERSON, 'go', ops, GUILD); await until(() => turns.length === 1); await until(() => fake.typing.includes(ops)); fake.requests.length = 0; fake.messages = [];
+    chat({ type: 'user', text: turns[0].text, images: 0 }); return ops;
+  };
+  const kept = () => (JSON.parse(fs.readFileSync(path.join(root, STATE_FILE), 'utf8')) as { live?: unknown[] }).live ?? [];
+
+  it('one message shows the text so far, is edited, and becomes the reply; it pings no one and shows no preview', async () => {
+    const ops = await begin(); delta('Looking at '); await until(() => posts(ops).length === 1); expect(last(ops)!.content).toMatch(/^Looking at/); expect(last(ops)!.content).toMatch(WRITING); const { id } = last(ops)!; expect(kept()).toHaveLength(1);
+    delta('the build now. '); await until(() => /the build now\./.test(last(ops)!.content)); expect(last(ops)!.content).toMatch(WRITING);
+    said('Looking at the build now. It passed.'); done(); await until(() => last(ops)!.content === 'Looking at the build now. It passed.');
+    expect(posts(ops)).toHaveLength(1); expect(last(ops)!.id).toBe(id); await until(() => kept().length === 0);
+    for (const item of shown(ops)) { expect(item.allowed_mentions).toEqual({ parse: [] }); expect(item.flags).toBe(1 << 2); }
+    await wait(80); expect(last(ops)!.content).toBe('Looking at the build now. It passed.');
+  });
+
+  it('a short reply is one message, never edited', async () => {
+    const ops = await begin(400); delta('Yes'); delta('. '); said('Yes.'); done(); await until(() => last(ops)?.content === 'Yes.'); await wait(500); expect(shown(ops)).toHaveLength(1);
+  });
+
+  it('edits no more often than it may, whatever comes', async () => {
+    const ops = await begin(200); const from = Date.now(); while (Date.now() - from < 1100) { delta('word '); await wait(10); }
+    expect(shown(ops).length).toBeGreaterThan(1); expect(shown(ops).length).toBeLessThanOrEqual(Math.floor((Date.now() - from) / 200)); said('All.'); done(); await until(() => last(ops)!.content === 'All.');
+  });
+
+  it('a key is in no message, also cut in half by the stream', async () => {
+    const ops = await begin(); delta('The key is '); await until(() => posts(ops).length === 1);
+    for (let at = 0; at < KEY.length; at += 6) { delta(KEY.slice(at, at + 6)); await wait(45); } delta(' so change it. '); await until(() => /so change it/.test(last(ops)!.content));
+    said(`The key is ${KEY} so change it.`); done(); await until(() => last(ops)!.content === 'The key is [redacted] so change it.');
+    for (const item of shown(ops)) expect(item.content).not.toMatch(/sk-/);
+  });
+
+  it('shows a new part of the reply in place of the one before, and nothing before the chat took the message', async () => {
+    const ops = await begin(); delta('I will look. ', 'a'); await until(() => posts(ops).length === 1); said('I will look.', 'a'); delta('Found it. ', 'b'); await until(() => /^Found it\./.test(last(ops)!.content)); expect(last(ops)!.content).not.toContain('I will look');
+    said('Found it.', 'b'); done(); await until(() => last(ops)!.content === 'Found it.'); expect(posts(ops)).toHaveLength(1);
+    fake.say(PERSON, 'more', ops, GUILD); await until(() => turns.length === 2); delta('Somebody else’s words. ', 'c'); await wait(100); expect(posts(ops)).toHaveLength(1);
+  });
+
+  it('a long one shows its end, and ends split as any reply is', async () => {
+    const ops = await begin(); const long = Array.from({ length: 400 }, (_, index) => `line ${index}`).join('\n'); delta(`${long}\n`); await until(() => posts(ops).length === 1);
+    expect(last(ops)!.content.length).toBeLessThanOrEqual(2000); expect(last(ops)!.content).toContain('line 399'); expect(last(ops)!.content).toMatch(/^…/); const { id } = last(ops)!;
+    said(long); done(); await until(() => posts(ops).length > 1 && /line 399$/.test(last(ops)!.content)); expect(posts(ops)[0].id).toBe(id); expect(posts(ops)[0].content).toMatch(/^line 0\n/); expect(posts(ops).some((message) => WRITING.test(message.content))).toBe(false);
+  });
+
+  it('a code block still open does not swallow what says it is being written', async () => {
+    const ops = await begin(); delta('```js\nconst a = 1;\n'); await until(() => posts(ops).length === 1); expect(last(ops)!.content).toMatch(/\n```\n\n\*Writing…\*$/);
+  });
+
+  it('a failed edit, a failed first post or a message deleted there never loses the reply', async () => {
+    const ops = await begin(); delta('One moment. '); await until(() => posts(ops).length === 1); fake.forbid.add(`PATCH /channels/${ops}/messages`); delta('More. '); await until(() => shown(ops).length > 1); said('Done.'); done();
+    await until(() => last(ops)?.content === 'Done.'); await until(() => posts(ops).length === 1); await until(() => kept().length === 0); fake.forbid.clear();
+    await service.execute({ action: 'discord-retry' }); await until(() => service.view().state === 'connected');
+    // Deleted in Discord meanwhile.
+    fake.say(PERSON, 'two', ops, GUILD); await until(() => turns.length === 2); chat({ type: 'user', text: turns[1].text, images: 0 }); delta('Second try. ', 'n'); await until(() => /Second try/.test(last(ops)!.content)); fake.messages = []; delta('And on. ', 'n'); await wait(100); said('Second.', 'n'); done(); await until(() => last(ops)?.content === 'Second.'); await until(() => kept().length === 0);
+    fake.say(PERSON, 'three', ops, GUILD); await until(() => turns.length === 3); await wait(50); chat({ type: 'user', text: turns[2].text, images: 0 }); fake.postsLeft = 0; delta('Third. ', 'o'); await until(() => shown(ops).some((item) => /^Third\./.test(item.content))); await wait(50); fake.postsLeft = null; said('Third.', 'o'); done(); await until(() => last(ops)?.content === 'Third.');
+  });
+
+  it('an approval in the middle: the reply comes below it, and what was written above it goes', async () => {
+    const ops = await begin(); delta('I will delete it. '); await until(() => posts(ops).length === 1); const { id } = last(ops)!;
+    chat({ type: 'permission', requestId: 'r1', toolName: 'Bash', description: '', input: { command: 'rm notes.txt' }, canAllowEdits: true }); await until(() => /wants to use/.test(last(ops)!.content));
+    said('Deleted it.', 'z'); done(); await until(() => last(ops)!.content === 'Deleted it.'); await until(() => posts(ops).every((message) => message.id !== id)); expect(posts(ops)).toHaveLength(2); expect(kept()).toHaveLength(0);
+  });
+
+  it('an owner’s message in the middle moves it below', async () => {
+    const ops = await begin(); delta('Part one. '); await until(() => posts(ops).length === 1); const { id } = last(ops)!; fake.say(PERSON, 'status', ops, GUILD); await until(() => /is idle/.test(last(ops)!.content));
+    delta('Part two. '); await until(() => /Part two/.test(last(ops)!.content)); expect(last(ops)!.content).toMatch(WRITING); await until(() => posts(ops).every((message) => message.id !== id)); said('Both parts.'); done(); await until(() => last(ops)!.content === 'Both parts.'); expect(posts(ops)).toHaveLength(2);
+  });
+
+  it('a reply stopped says so, and no longer looks as if it were being written', async () => {
+    const ops = await begin(); said('First I will look.', 'a'); delta('Then I ', 'b'); await until(() => posts(ops).length === 1); chat({ type: 'done', isError: false, error: null, stopped: 'you' });
+    await until(() => /^(?:First I will look\.\n\n)Stopped by you\.$/.test(last(ops)!.content)); expect(posts(ops)).toHaveLength(1);
+  });
+
+  it('one that gives up says so in the same message', async () => {
+    const ops = await begin(); delta('Still '); await until(() => posts(ops).length === 1); chat({ type: 'done', isError: true, error: 'The connection was lost.' }); await until(() => /ended with an error: The connection was lost\.$/.test(last(ops)!.content)); expect(posts(ops)).toHaveLength(1); expect(last(ops)!.content).not.toMatch(WRITING);
+  });
+
+  it('a restart leaves none half written; a reply still under way at a new connection is let be', async () => {
+    const ops = await begin(); delta('Half a '); await until(() => kept().length === 1);
+    fake.last.drop(); fake.refuseResume = true; await until(() => fake.live.length === 1 && service.view().state === 'connected'); await wait(200); expect(last(ops)!.content).toMatch(/^Half a/); delta('thing '); await until(() => /Half a thing/.test(last(ops)!.content));
+    service.close(); service = make(); service.start(); await until(() => service.view().state === 'connected'); await until(() => /^This reply was cut off/.test(last(ops)!.content)); expect(last(ops)!.content).not.toContain('Half a'); await until(() => kept().length === 0);
+  });
+
+  it('is not shown for a bot whose choice is off', async () => {
+    bots = bots.map((bot) => bot.id === OPS ? { ...bot, discord: { live: false } } : bot);
+    const ops = await begin(); delta('Word. '); await wait(120); expect(shown(ops)).toEqual([]); said('Word.'); done(); await until(() => last(ops)?.content === 'Word.'); expect(shown(ops)).toHaveLength(1);
+  });
+
+  it('a Codex bot’s the same', async () => {
+    await begin(); const coder = channelOf('coder'); const session = bots[1].chatSessionId!; fake.say(PERSON, 'go', coder, GUILD); await until(() => turns.length === 2); chat({ type: 'user', text: turns[1].text, images: 0 }, session);
+    delta('Reading it. ', 'i1', session); await until(() => /^Reading it\./.test(last(coder)?.content ?? '')); chat({ type: 'assistant', messageId: 'i1', blocks: [{ type: 'text', text: 'Read it.' }] }, session); chat({ type: 'done', isError: false, error: null }, session); await until(() => last(coder)!.content === 'Read it.'); expect(posts(coder).filter((message) => /Read/.test(message.content))).toHaveLength(1);
   });
 });
 

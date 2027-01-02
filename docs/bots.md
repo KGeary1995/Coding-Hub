@@ -1848,7 +1848,22 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
   counts only after the chat's `user` event carrying the marker, so an earlier turn's end is never taken for it. No reply
   within the bot's minutes a run: Trace says so. One whose chat fails before it takes the message is given 30 seconds
   instead (`FAILED_MS`), then Trace posts the error. While it works, `POST /channels/{id}/typing` every 8 seconds (Discord's
-  indicator lasts 10). Steps are not streamed.
+  indicator lasts 10).
+- **The reply while it is written** (after 1.132.1; on unless **Show its reply while it writes** is off): one message shows
+  the newest part of the reply so far and ends with *Writing…*, so none is taken for a finished one (`writingMessage`; its
+  last 2,000 characters when it is longer). It is posted 2 seconds after the text began, so a short reply is posted once, and
+  edited at most once 2 seconds after the last time (`LIVE_MS`), one request at a time, with Discord's rate-limit headers
+  waited out (`rest.ts`). Steps are not shown, only text. No mentions, no previews.
+  - **Keys:** the text so far is masked each time, and only up to its last space or line end (`wholeWords`): the rest may be
+    half a key. So text with no spaces (Japanese, say) shows a line at a time.
+  - **Its end:** the message is edited to the reply's first part, and the rest follows. When that edit fails, or something was
+    posted below it (an approval, an owner's message), the reply is posted whole and then that message is deleted. Discord
+    notifies of a new message, not of an edit: a phone shows the first words, not the end.
+  - **Refused or deleted there:** nothing more is shown in that turn; the reply comes at its end as before.
+  - **Stopped:** the reply ends with who stopped it (`STOP_SAID`), shown while written or not.
+  - **A restart:** these messages are in `discord.json` `live` (channel and message, no text; at most 50). One that no turn
+    here is writing is edited at the next connection to "This reply was cut off here … Read it in Trace.". One whose post
+    was never answered (the connection broke) is not known, and stays with *Writing…*.
 - **Pictures:** only attachments whose address is https on `cdn.discordapp.com` or `media.discordapp.net` (no port, user
   or password), at most 4, at most 5 MB each (Discord's `size` and the bytes read), downloaded with no Trace credential, no
   redirect followed and 15 seconds, and kept only when their first bytes are a PNG, JPEG, GIF or WebP. What was left out
@@ -1937,10 +1952,10 @@ message during the catch-up comes after it and none is taken twice.
 the safe commands, and how to keep a bot one way; **Got it** (`discord-talk-notice`) marks it seen. Connecting afresh marks
 it seen at once. Talk on by default stays: the owner chose it, and approvals go to Discord only while it is on.
 
-`bots-extra.json` `bots.<id>.discord` gains `talk: false` (Talk off), `level: 'edits'` and `minutes` (only what differs
-from on, Ask and 15 is kept; `level` cannot be `full`: the schema has only `ask` and `edits`). A bot's settings show
-**Talk to this bot from Discord**, **From Discord it may** (Allow edits disabled while its chat may only ask) and **An
-approval waits (minutes)**, for a Codex bot with its own words; a custom agent or Gemini CLI bot is told why it takes no messages. The card says "you can
+`bots-extra.json` `bots.<id>.discord` gains `talk: false` (Talk off), `level: 'edits'`, `minutes` and `live: false` (only
+what differs from on, Ask, 15 and shown while written is kept; `level` cannot be `full`: the schema has only `ask` and `edits`). A bot's settings show
+**Talk to this bot from Discord**, **From Discord it may** (Allow edits disabled while its chat may only ask), **An
+approval waits (minutes)** and **Show its reply while it writes** (changing it restarts no chat), for a Codex bot with its own words; a custom agent or Gemini CLI bot is told why it takes no messages. The card says "you can
 write to it there". Settings → Discord shows **Messages to bots today** and **Approvals from Discord today**, and setup's
 step 3 says to leave the app's **Interactions Endpoint URL** empty: with one set, Discord sends interactions there and not
 over the Gateway. An older Trace drops the new keys (a later Trace's keys are dropped, section 14.5).
@@ -1974,7 +1989,8 @@ reply masked, typing; a `done` before the message was taken; Allow edits only wh
 webhooks ignored; one at a time, busy said once and tried again; 60 a day; pictures by host, size, count and bytes; other
 files kept, refused, too large or not kept, and the download's rules; a Codex bot taking messages, with Yes and No only and its late answers as turns; a custom agent and a Gemini CLI bot refused, their commands working; every command; Yes, No, Allow edits, a used nonce, a non-owner's
 ephemeral refusal; answered in Trace; no answer counting as No; question buttons, and Answer in Trace past 5; a routine's
-approvals posted and the person's own not; catch-up after a restart, late, once), `service.test.ts` (the settings kept in
+approvals posted and the person's own not; catch-up after a restart, late, once; a reply shown while it is written: how often, a key
+cut in half, parts, a long one, failed edits and posts, an approval or a message in the middle, stopped, a restart, off), `service.test.ts` (the settings kept in
 `bots-extra.json` only when they differ, Full access refused; `discordTurn` never above Allow edits or the bot's level, not
 a run, busy during a routine or while Trace holds runs, Codex strict, custom agents and Gemini CLI refused; `stopAll` naming who, `discordStatus`; `run` of a
 Full access routine refused; Talk restarting the chat), `talk.test.ts`'s release-review block (the command shown with no
@@ -1991,7 +2007,7 @@ levels, markers, picture types and hosts, snowflakes), `rest.test.ts` (one route
 kept), `BotsPanel.test.tsx` (the new fields).
 
 Not tried against the real Discord: buttons drawn and pressed in a real client, the 3-second answer over a real
-connection, editing with `components: []`, a picture from a phone, catch-up after a real gap, and a real Claude Code
+connection, editing with `components: []`, a reply edited every 2 seconds (how it looks, and Discord's own limit on edits), a picture or file from a phone, catch-up after a real gap, and a real Claude Code
 turn's approvals. With a real Codex (codex-cli 0.172, its app server alone, in an empty Git folder) an edit asked and named
 its file, an accepted edit and `touch` worked from the read-only sandbox, a declined one did not run, and `cat` asked. Not
 tried with it: Trace accepting a read, and whether an earlier "for this session" still counts there. The owner's first live run is the first real check.

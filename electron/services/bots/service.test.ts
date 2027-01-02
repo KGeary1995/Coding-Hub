@@ -1287,7 +1287,7 @@ describe('Discord (section 18)', () => {
 
   it('keeps Post to Discord in bots-extra.json, shows the channel, and tells Discord the bots changed', async () => {
     const env = withDiscord(); const saved = await env.service.execute({ action: 'bot-save', bot: botInput(), discord: { full: true } }) as BotData;
-    expect(saved.bots[0].discord).toEqual({ on: true, full: true, handoffs: false, channel: 'ops', note: null, talk: true, level: 'ask', minutes: 15 }); expect(saved.discord).toEqual({ state: 'connected', server: 'Kim’s server' });
+    expect(saved.bots[0].discord).toEqual({ on: true, full: true, handoffs: false, channel: 'ops', note: null, talk: true, level: 'ask', minutes: 15, live: true }); expect(saved.discord).toEqual({ state: 'connected', server: 'Kim’s server' });
     expect(JSON.parse(fs.readFileSync(path.join(env.root, 'bots-extra.json'), 'utf8')).bots[saved.bots[0].id]).toEqual({ discord: { full: true } }); expect(env.changed()).toBeGreaterThan(0);
     // bots.json stays as an older Trace reads it.
     expect(fs.readFileSync(path.join(env.root, 'bots.json'), 'utf8')).not.toContain('discord');
@@ -1331,6 +1331,10 @@ describe('Discord (section 18)', () => {
     const back = await env.service.execute({ action: 'bot-save', bot: { ...botInput(), id: saved.bots[0].id }, discord: { talk: true, level: 'ask', minutes: 15 } }) as BotData;
     expect(JSON.parse(fs.readFileSync(path.join(env.root, 'bots-extra.json'), 'utf8')).bots[back.bots[0].id]).toEqual({ discord: {} });
     await expect(env.service.execute({ action: 'bot-save', bot: { ...botInput(), id: saved.bots[0].id }, discord: { level: 'full' } })).rejects.toThrow();
+    // Replies shown while they are written: on unless turned off, and turning it off restarts no chat.
+    expect(back.bots[0].discord!.live).toBe(true); const stopped: string[] = []; env.host.stopChat = (id) => { stopped.push(id); };
+    const still = await env.service.execute({ action: 'bot-save', bot: { ...botInput(), id: saved.bots[0].id }, discord: { live: false } }) as BotData; expect(still.bots[0].discord!.live).toBe(false); expect(stopped).toEqual([]);
+    expect(JSON.parse(fs.readFileSync(path.join(env.root, 'bots-extra.json'), 'utf8')).bots[back.bots[0].id]).toEqual({ discord: { live: false } });
     await expect(env.service.execute({ action: 'bot-save', bot: { ...botInput(), id: saved.bots[0].id }, discord: { minutes: 61 } })).rejects.toThrow();
   });
 

@@ -599,7 +599,7 @@ export class BotService {
   private discordOf(botId: string, settings: DiscordBotSettings | undefined): Pick<BotView, 'discord'> {
     let shown: { channel: string | null; note: string | null } = { channel: null, note: null }; try { shown = this.host.discord?.channelOf(botId) ?? shown; } catch { /* Shown without its channel. */ }
     if (!settings && !shown.note) return {};
-    return { discord: { on: Boolean(settings), full: settings?.full === true, handoffs: settings?.handoffs === true, channel: settings ? shown.channel : null, note: settings ? null : shown.note, talk: settings?.talk !== false, level: settings?.level === 'edits' ? 'edits' : 'ask', minutes: approvalMinutes(settings) } };
+    return { discord: { on: Boolean(settings), full: settings?.full === true, handoffs: settings?.handoffs === true, channel: settings ? shown.channel : null, note: settings ? null : shown.note, talk: settings?.talk !== false, level: settings?.level === 'edits' ? 'edits' : 'ask', minutes: approvalMinutes(settings), live: settings?.live !== false } };
   }
   /** bots-extra.json, or as if empty while it cannot be read (the Bots page still opens). */
   private extraData() { try { return this.extra.data(); } catch { return { routines: {}, quiet: null, bots: {}, webhooks: { routines: {}, bots: {} } }; } }

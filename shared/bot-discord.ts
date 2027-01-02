@@ -155,6 +155,15 @@ export function discordMessages(text: string, max = DISCORD_MAX): { messages: st
   const parts = splitMessage(text, max);
   return parts.length <= MAX_PARTS ? { messages: parts } : { messages: [parts[0], parts[1], 'The rest is too long for a message, so the whole text is in the attached file.'], file: text };
 }
+/** What ends a message that shows a reply still being written, so that none is taken for a finished one. */
+export const WRITING = '*Writing…*';
+/** How a reply still being written is shown in one message: its end when it is longer than one (a code block open there closed), and that it goes on. */
+export function writingMessage(text: string, before = ''): string {
+  const head = before ? `${before}\n\n` : ''; const parts = splitMessage(text, DISCORD_MAX - head.length - WRITING.length - 4);
+  return parts.length ? `${head}${parts.length > 1 ? '…\n' : ''}${parts.at(-1)!.trimEnd()}\n\n${WRITING}` : '';
+}
+/** As much of a text still being written as can be checked for keys: to its last space or line end, as what comes after may be half a key. */
+export function wholeWords(text: string): string { let at = text.length; while (at && !/\s/.test(text[at - 1])) at--; return text.slice(0, at); }
 /** A pairing code as Settings shows it, in two halves. */
 export const shownCode = (code: string) => code.replace(/^(\d{3})/, '$1 ');
 /**
@@ -171,7 +180,7 @@ export const codesIn = (text: string) => [...text.matchAll(/(?<!\d)\d{6}(?!\d)|(
  * answers counts as No after `minutes` (15 unless set).
  */
 export interface DiscordBotSettings { /** Each finished run's whole answer, not only its alerts. */ full?: boolean; /** "↪ from <bot>" when another bot hands it a job. */ handoffs?: boolean;
-  /** False: the owners' messages in its channel are not sent to it. */ talk?: boolean; /** Its turns from Discord: Ask unless 'edits'. */ level?: DiscordLevel; /** Minutes an approval waits in Discord before it counts as No. */ minutes?: number }
+  /** False: the owners' messages in its channel are not sent to it. */ talk?: boolean; /** Its turns from Discord: Ask unless 'edits'. */ level?: DiscordLevel; /** Minutes an approval waits in Discord before it counts as No. */ minutes?: number; /** False: its replies there come only once they are whole, not shown while they are written. */ live?: boolean }
 
 // ---- Talking to bots from Discord (release 4, docs/bots.md section 19) ----
 /** The most a turn from Discord may do (the owner's decision of 2026-12-09): edit files at most, asking before commands. */

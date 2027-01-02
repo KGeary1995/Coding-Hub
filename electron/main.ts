@@ -680,7 +680,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // A message went into a chat: a Team room turn stopped before its message was in is stopped now (docs/bots.md, section 23.8).
   if (envelope.event.type === 'user') try { bots?.chatEvent(envelope.sessionId, 'user', false, envelope.event.text); } catch { hostHealth?.record('bots-event-failed'); }
   // Turns from Discord end with their reply there, and bots' approvals go to Discord and back (docs/bots.md, section 19).
-  if (['user', 'assistant', 'done', 'permission', 'permission-done', 'notice'].includes(envelope.event.type)) try { discord?.chatEvent(envelope.sessionId, envelope.runId, envelope.event); } catch { hostHealth?.record('discord-event-failed'); }
+  if (['user', 'delta', 'assistant', 'done', 'permission', 'permission-done', 'notice'].includes(envelope.event.type)) try { discord?.chatEvent(envelope.sessionId, envelope.runId, envelope.event); } catch { hostHealth?.record('discord-event-failed'); }
   // Its text, for the routine run's summary and its lessons (docs/bots.md, section 12): only a bot's chat or a task routine's channel keeps it.
   if (envelope.event.type === 'assistant') try { bots?.chatEvent(envelope.sessionId, 'assistant', false, envelope.event.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n\n')); } catch { hostHealth?.record('bots-event-failed'); }
   if (envelope.event.type === 'done') hookEvent(envelope.event.isError ? 'failed' : 'turn-ended', envelope.sessionId, envelope.event.isError ? envelope.event.error ?? 'The turn ended with an error.' : 'The agent ended its turn.');

@@ -141,7 +141,7 @@ export class FakeDiscord {
       if (this.postsLeft !== null) { if (this.postsLeft <= 0) return reply(400, { message: 'Cannot send an empty message', code: 50006 }); this.postsLeft--; }
       const input = body as { content: string; flags?: number; allowed_mentions?: unknown; file?: string }; const message = { id: snowflake(), channel_id: match[1], ...input }; this.messages.push(message); return reply(200, message);
     }
-    if ((match = /^\/channels\/(\d+)\/messages\/(\d+)$/.exec(path)) && method === 'DELETE') return reply(204);
+    if ((match = /^\/channels\/(\d+)\/messages\/(\d+)$/.exec(path)) && method === 'DELETE') { this.messages = this.messages.filter((item) => item.id !== match![2]); return reply(204); }
     if ((match = /^\/channels\/(\d+)\/messages\/(\d+)$/.exec(path)) && method === 'PATCH') { const message = this.messages.find((item) => item.id === match![2]); if (!message) return reply(404, { message: 'Unknown Message', code: 10008 }); Object.assign(message, body as object); return reply(200, message); }
     if ((match = /^\/channels\/(\d+)\/messages(?:\?(.*))?$/.exec(path)) && method === 'GET') {
       const query = new URLSearchParams(match[2] ?? ''); const after = query.get('after'); const limit = Number(query.get('limit') ?? 50);

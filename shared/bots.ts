@@ -130,7 +130,7 @@ export interface BotView extends Bot { memoryKey: string; /** The folder its cha
   webhook?: import('./bot-webhook').WebhookView; webhooks?: Record<string, import('./bot-webhook').WebhookView>;
   /** Post to Discord (bots-extra.json; docs/bots.md, section 18): its choices and its channel once made; or, off, why Trace turned it off. */
   discord?: { on: boolean; full: boolean; handoffs: boolean; channel: string | null; note: string | null;
-    /** Talking to it from Discord (section 19): on, its turns' level, and how many minutes an approval waits there. */ talk: boolean; level: import('./bot-discord').DiscordLevel; minutes: number };
+    /** Talking to it from Discord (section 19): on, its turns' level, how many minutes an approval waits there, and its replies shown while they are written (none from an older computer: on). */ talk: boolean; level: import('./bot-discord').DiscordLevel; minutes: number; live?: boolean };
   /** Webhook routines whose secret is kept but cannot be read on this computer (its keychain is gone): make a new secret. */
   secretLost?: string[] }
 export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: boolean;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { splitFiles } from './attached-files';
-import { approvalMinutes, channelNames, channelSlug, type ChannelBot, codesIn, discordCommand, discordLevel, discordMarker, imageHostAllowed, imageType, keptName, laterId, refusedFile, talksFromDiscord, withDiscordFiles, DISCORD_INTENTS, DISCORD_MAX, DISCORD_PERMISSIONS, discordMessages, gatewayAllowed, inviteUrl, MEMBER_ALLOW, MESSAGE_FLAGS, PERMISSIONS, shownCode, splitMessage, TOKEN_SHAPE } from './bot-discord';
+import { approvalMinutes, channelNames, channelSlug, type ChannelBot, codesIn, discordCommand, discordLevel, discordMarker, imageHostAllowed, imageType, keptName, laterId, refusedFile, talksFromDiscord, withDiscordFiles, DISCORD_INTENTS, DISCORD_MAX, DISCORD_PERMISSIONS, discordMessages, gatewayAllowed, inviteUrl, MEMBER_ALLOW, MESSAGE_FLAGS, PERMISSIONS, shownCode, splitMessage, TOKEN_SHAPE, wholeWords, WRITING, writingMessage } from './bot-discord';
 
 describe('Discord numbers', () => {
   it('asks for the four intents and the eight permissions, as Discord numbers them', () => {
@@ -145,6 +145,17 @@ describe('splitting never passes the limit', () => {
       // With no fence, the parts are the text again (cuts at line ends drop only that newline).
       if (!/```|~~~/.test(text)) expect(parts.join('').replace(/\n/g, '')).toBe(text.replace(/\n/g, '').replace(/^\s*$/, ''));
     }
+  });
+});
+
+describe('a reply shown while it is written', () => {
+  it('fits one message, shows its end, closes an open code block and always says that it goes on', () => {
+    expect(writingMessage('Hello')).toBe(`Hello\n\n${WRITING}`); expect(writingMessage('Hello', '(late)')).toBe(`(late)\n\nHello\n\n${WRITING}`); expect(writingMessage(' \n')).toBe('');
+    for (const size of [1900, 1980, 1990, 2000, 2001, 9000]) for (const text of ['x'.repeat(size), `\`\`\`ts\n${'y'.repeat(size)}`, 'word '.repeat(size / 5)]) { const said = writingMessage(text, '(sent while Trace was away)'); expect(said.length).toBeLessThanOrEqual(DISCORD_MAX); expect(said.endsWith(WRITING)).toBe(true); expect((said.match(/```/g) ?? []).length % 2).toBe(0); }
+  });
+  it('goes to the last whole word only', () => {
+    expect(wholeWords('the key is sk-ab')).toBe('the key is '); expect(wholeWords('done.\n')).toBe('done.\n'); expect(wholeWords('sk-ab')).toBe(''); expect(wholeWords('')).toBe('');
+    const from = Date.now(); expect(wholeWords(`${'a'.repeat(300_000)} b`)).toHaveLength(300_001); expect(Date.now() - from).toBeLessThan(1000);
   });
 });
 

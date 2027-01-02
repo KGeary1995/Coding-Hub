@@ -24,9 +24,9 @@ export const handoffSchema = z.object({ acceptsFrom: z.array(z.uuid()).max(MAX_B
 /**
  * Post to Discord (docs/bots.md, section 18): the entry means on; keys a later Trace adds are dropped. Talking from Discord
  * (section 19): `talk` false turns it off, `level` is Ask or Allow edits (never Full access: not a value it may take), `minutes`
- * how long an approval waits there.
+ * how long an approval waits there, `live` false shows no reply there before it is whole.
  */
-export const discordSchema = z.object({ full: z.boolean().optional(), handoffs: z.boolean().optional(), talk: z.boolean().optional(), level: z.enum(['ask', 'edits']).optional(), minutes: z.number().int().min(APPROVAL_MIN).max(APPROVAL_MAX).optional() }).strip();
+export const discordSchema = z.object({ full: z.boolean().optional(), handoffs: z.boolean().optional(), talk: z.boolean().optional(), level: z.enum(['ask', 'edits']).optional(), minutes: z.number().int().min(APPROVAL_MIN).max(APPROVAL_MAX).optional(), live: z.boolean().optional() }).strip();
 const MAX_ENTRIES = MAX_BOTS * MAX_ROUTINES;
 /** Where a routine's (or a bot's) results also go (docs/bots.md, section 17); its secret is kept apart, encrypted (send.ts). */
 export const webhookInputSchema = z.object({ url: z.string().trim().min(1).max(MAX_WEBHOOK_URL).optional(), send: z.enum(SEND_POLICIES as [SendPolicy, ...SendPolicy[]]), local: z.boolean() }).strict();
@@ -46,8 +46,8 @@ const extraSchema = z.object({
   webhooks: z.object({ routines: z.record(z.uuid(), destinationSchema).refine((value) => Object.keys(value).length <= MAX_ENTRIES, 'Too many web addresses.'), bots: z.record(z.uuid(), destinationSchema).refine((value) => Object.keys(value).length <= MAX_BOTS, 'Too many web addresses.') }).strip().default({ routines: {}, bots: {} }),
 }).strip();
 type Extra = z.infer<typeof extraSchema>;
-/** Only what differs from the default is kept: whole answers, hand-offs, Talk off, Allow edits, another wait than 15 minutes. */
-const discordEntry = (value: DiscordBotSettings): DiscordBotSettings => ({ ...(value.full ? { full: true } : {}), ...(value.handoffs ? { handoffs: true } : {}), ...(value.talk === false ? { talk: false } : {}), ...(value.level === 'edits' ? { level: 'edits' as const } : {}), ...(value.minutes !== undefined && value.minutes !== APPROVAL_MINUTES ? { minutes: value.minutes } : {}) });
+/** Only what differs from the default is kept: whole answers, hand-offs, Talk off, Allow edits, another wait than 15 minutes, replies not shown while they are written. */
+const discordEntry = (value: DiscordBotSettings): DiscordBotSettings => ({ ...(value.full ? { full: true } : {}), ...(value.handoffs ? { handoffs: true } : {}), ...(value.talk === false ? { talk: false } : {}), ...(value.level === 'edits' ? { level: 'edits' as const } : {}), ...(value.minutes !== undefined && value.minutes !== APPROVAL_MINUTES ? { minutes: value.minutes } : {}), ...(value.live === false ? { live: false } : {}) });
 const EMPTY = (): Extra => ({ routines: {}, quiet: null, bots: {}, webhooks: { routines: {}, bots: {} } });
 
 export class BotExtra {
