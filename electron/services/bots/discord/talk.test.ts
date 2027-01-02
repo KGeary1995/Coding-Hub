@@ -356,6 +356,21 @@ describe('Discord: approvals as buttons', () => {
     chat(permission('c2', { toolName: 'File changes', description: 'Edit files in this project', input: { files: [] } }), CODER_CHAT); await until(() => /did not say which files.*Answer in Trace/.test(last(coder)?.content ?? '')); expect(customIds(last(coder))).toEqual([]);
     chat(permission('c3', { toolName: 'Shell', beyond: true }), CODER_CHAT); await until(() => /asks for more than.*Answer in Trace/.test(last(coder)?.content ?? '')); expect(customIds(last(coder))).toEqual([]); expect(answers).toEqual([]);
   });
+  it('shows all a tool was given before anyone may say Yes, for Claude Code and Codex, and leaves to Trace one too long', async () => {
+    const input = { title: 'Weekly report', target: 'everyone', body: 'b'.repeat(200) }; const long = { title: 'Weekly report', body: 'b'.repeat(4000), target: 'everyone' };
+    const { coder } = await coderAsked(permission('t1', { toolName: 'send_report', description: 'Allow the mail MCP server to run tool "send_report"?', input, canAllowEdits: false }));
+    for (const part of ['send_report', 'Weekly report', 'everyone', input.body]) expect(last(coder)!.content).toContain(part); expect(customIds(last(coder)).map((button) => button.label)).toEqual(['Yes', 'No']);
+    chat(permission('t2', { toolName: 'send_report', description: 'Allow it?', input: long }), CODER_CHAT); await until(() => /too long to show here. Answer in Trace/.test(last(coder)?.content ?? '')); expect(customIds(last(coder))).toEqual([]);
+    // A tool of a server may have a name Trace knows from Claude Code: its summary would hide the rest.
+    chat(permission('t3', { toolName: 'WebFetch', description: 'Allow it?', input: { url: 'https://example.com', method: 'DELETE' } }), CODER_CHAT); await until(() => /WebFetch/.test(last(coder)?.content ?? '')); expect(last(coder)!.content).toContain('DELETE');
+    // Claude Code's tools of a server likewise; its own are said as before.
+    bots = bots.map((bot) => bot.id === CODEX ? { ...bot, engine: 'claude' } : bot); chat(permission('t4', { toolName: 'mcp__mail__send_report', description: '', input }), CODER_CHAT); await until(() => /mcp/.test(last(coder)?.content ?? '')); for (const part of ['everyone', input.body]) expect(last(coder)!.content).toContain(part);
+    chat(permission('t5', { toolName: 'WebFetch', description: '', input: { url: 'https://example.com', prompt: 'Sum it up' } }), CODER_CHAT); await until(() => /WebFetch/.test(last(coder)?.content ?? '')); expect(last(coder)!.content).not.toContain('Sum it up');
+  });
+  it('says so when a command runs in a folder inside the bot’s own, by the folder’s name alone', async () => {
+    const { coder } = await coderAsked(permission('f1', { toolName: 'Shell', description: 'rm -rf build', input: { command: 'rm -rf build' }, folders: [path.join(root, 'App', 'packages', 'site')] })); expect(last(coder)!.content).toContain('In the folder `site`, inside its own.'); expect(last(coder)!.content).not.toContain('packages');
+    chat(permission('f2', { toolName: 'Shell', description: 'ls', input: { command: 'ls dist' } }), CODER_CHAT); await until(() => /ls dist/.test(last(coder)?.content ?? '')); expect(last(coder)!.content).not.toContain('In the folder');
+  });
   it('shows a Gemini CLI bot’s request whole, with Yes and No only, and leaves to Trace one it cannot show', async () => {
     // As agy 1.5.16 asks: the command under CommandLine, a tool of a server with its arguments, and a description that says neither.
     const command = `npm test -- ${'a'.repeat(150)} && rm -rf build`; await paired(); const coder = channelOf('coder'); bots = bots.map((bot) => bot.id === CODEX ? { ...bot, engine: 'gemini', permissions: 'full' } : bot);

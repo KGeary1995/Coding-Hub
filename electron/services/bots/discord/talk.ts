@@ -1,5 +1,6 @@
+import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { askedQuestions, STOP_SAID, toolSummary, type ChatEvent, type ChatImage } from '../../../../shared/chat';
+import { askedQuestions, STOP_SAID, toolRequest, type ChatEvent, type ChatImage } from '../../../../shared/chat';
 import { approvalMinutes, APPROVAL_TEXT, BUTTON_STYLE, CATCH_UP_MAX, COMPONENT, discordCommand, discordLevel, discordLevelWords, discordMarker, DISCORD_TURNS_PER_DAY, imageHostAllowed, imageType, INTERACTION, INTERACTION_TOKEN, keptName, LATE_COMMAND_MS, laterId, MAX_BUTTONS, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LABEL, MESSAGE_FLAGS, refusedFile, sentAt, takesDiscord, talksFromDiscord, wholeWords, withDiscordFiles, writingMessage, type DiscordBotSettings, type DiscordCommand, type DiscordLevel } from '../../../../shared/bot-discord';
 import { FILE_LIMIT, MAX_FILES, nameable } from '../../../../shared/attached-files';
 import { pausedWorkWords } from '../../../../shared/bot-teams';
@@ -358,7 +359,7 @@ export class DiscordTalk {
   // ---- Approvals ----
   /**
    * An approval asked in a bot's chat whose bot talks from Discord (Post to Discord on, Talk not off), during a turn from
-   * Discord or a routine's run there (never the person's own turns): the command itself (toolSummary: a Bash request's whole
+   * Discord or a routine's run there (never the person's own turns): the command itself (toolRequest: a Bash request's whole
    * command, which its description may not say) with the description second, and Yes, No and, for a bot whose chat may edit,
    * "Yes, and allow edits for this chat". One too long to show whole is left to Trace: nobody approves what they cannot read.
    * A question with one choice of up to 5 options gets one button each; any other says to answer in Trace.
@@ -374,14 +375,16 @@ export class DiscordTalk {
     const name = plain(bot.name);
     if (questions && !question) { const asked = redactSecrets(questions[0].question).text; await this.post(channelId, `**${name}** asks:\n${block(asked.length > APPROVAL_TEXT ? `${asked.slice(0, APPROVAL_TEXT)}…` : asked)}\nAnswer in Trace: this question’s choices can’t be shown as buttons.`, []).catch(() => null); return; }
     const tool = event.tool ?? event.toolName;
-    // Gemini's other tools (agy's `call_mcp_tool`: a server, a tool and its arguments) are shown with all they were given: the summary is only its first words.
-    const whole = bot.engine !== 'gemini' || question ? toolSummary(tool, event.input) : event.toolName === 'Shell' && (event.input.command || event.input.CommandLine) ? toolSummary('Shell', event.input) : Object.keys(event.input).length ? JSON.stringify(event.input, null, 1) : '';
+    // All it was given (toolRequest): a summary could leave out the very part that matters. agy's tools of a server are its `call_mcp_tool`, with the server, the tool and its arguments.
+    const whole = question ? '' : toolRequest(bot.engine === 'claude' ? tool : event.toolName, event.input, bot.engine === 'claude');
     // Codex's and Gemini's that the message could not show whole: an edit whose files it did not name, a request for more than it names, or one that names nothing.
-    const unsaid = !(bot.engine === 'codex' || bot.engine === 'gemini') || question ? null : event.beyond ? 'asks for more than one command or edit in its folder (another folder, the network or other access)' : event.toolName === 'File changes' && !toolSummary(event.toolName, event.input) ? 'wants to edit files, but did not say which files' : bot.engine === 'gemini' && !whole ? `wants to use **${plain(event.toolName)}**, but did not say what for` : null;
+    const unsaid = !(bot.engine === 'codex' || bot.engine === 'gemini') || question ? null : event.beyond ? 'asks for more than one command or edit in its folder (another folder, the network or other access)' : event.toolName === 'File changes' && !whole ? 'wants to edit files, but did not say which files' : bot.engine === 'gemini' && !whole ? `wants to use **${plain(event.toolName)}**, but did not say what for` : null;
     if (unsaid) { await this.post(channelId, `**${name}** ${unsaid}. Answer in Trace.`, []).catch(() => null); return; }
     const summary = redactSecrets(question ? question.question : whole || event.description).text; const described = question ? '' : redactSecrets(event.description).text.trim();
     if (summary.length > APPROVAL_TEXT) { await this.post(channelId, `**${name}** wants to use **${plain(event.toolName)}**, with ${summary.length.toLocaleString('en')} characters that are too long to show here. Answer in Trace.`, []).catch(() => null); return; }
-    const content = question ? `**${name}** asks:\n${block(summary)}` : `**${name}** wants to use **${plain(event.toolName)}**:\n${block(summary)}${described && described !== summary ? `\n${described.slice(0, 300)}` : ''}`;
+    // By its name alone, as Discord is told no path; one outside the bot's own is `beyond`, above.
+    const where = question || !event.folders?.length ? '' : `\nIn the folder ${event.folders.map((folder) => `\`${path.basename(folder).replaceAll('`', '')}\``).join(', ')}, inside its own.`;
+    const content = question ? `**${name}** asks:\n${block(summary)}` : `**${name}** wants to use **${plain(event.toolName)}**:\n${block(summary)}${described && described !== summary ? `\n${described.slice(0, 300)}` : ''}${where}`;
     const nonce = randomBytes(16).toString('hex'); const id = (choice: string) => `ap:${nonce}:${choice}`;
     // Claude's alone: Codex's would be "this command, for the session", so it would run unasked in later turns from here; Gemini stays at Ask.
     const edits = event.canAllowEdits && bot.engine !== 'codex' && bot.engine !== 'gemini' && bot.permissions !== undefined && bot.permissions !== 'ask';

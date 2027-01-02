@@ -3,7 +3,7 @@ import { createContext, Fragment, memo, useCallback, useContext, useEffect, useL
 import { ArrowLeftRight, Asterisk, Bot, ChevronDown, ChevronRight, FileText, RotateCcw, Settings2, Sparkle, Square, TerminalSquare, TriangleAlert, User, X } from 'lucide-react';
 import type { Finding } from '../../../shared/findings';
 import { fileName, splitFiles } from '../../../shared/attached-files';
-import { askedQuestions, isTracePrompt, late, MAX_ANSWER_TEXT, MAX_FINAL_ROUNDS, toolSummary, waitingImageCount, type ChatBlock, type ChatImage, type ChatQuestion, type PlanChallenge, type RoundTableState, type SubagentStep } from '../../../shared/chat';
+import { askedQuestions, isTracePrompt, late, MAX_ANSWER_TEXT, MAX_FINAL_ROUNDS, toolRequest, toolSummary, waitingImageCount, type ChatBlock, type ChatImage, type ChatQuestion, type PlanChallenge, type RoundTableState, type SubagentStep } from '../../../shared/chat';
 import type { ChatItem, ChatSuggestion, ChatThread, SubagentActivity, ToolResult } from '../../state/chat-store';
 import type { SeatEngine, Session } from '../../../shared/types';
 import { Markdown } from './Markdown';
@@ -21,6 +21,8 @@ import { HERMES_ID } from '../../../shared/hermes';
  * a Round Table's bar. They draw what they are given and report what the person does; sending it is the caller's.
  */
 export const EMPTY: ChatThread = { runId: null, items: [], results: {}, busy: false, model: null };
+/** What an edit is given, all of which toolChanges and the file's name show. */
+const EDIT_KEYS = ['file_path', 'old_string', 'new_string', 'replace_all', 'edits', 'content'];
 /**
  * What a file tool will change, in full: an edit as the text removed and the text added (each edit of a MultiEdit), a
  * new file as its content. Read from the input's shape, as a tool may be shown under another name (Claude's display
@@ -157,9 +159,9 @@ export function Permission({ item, agent, engine, answer, quiet = false }: { ite
   const watching = useContext(WatchOnly);
   const questions = askedQuestions(item.toolName, item.input);
   if (questions) return <Questions item={item} questions={questions} agent={agent} answer={answer} quiet={quiet} />;
-  const summary = toolSummary(item.toolName, item.input);
-  // An edit is approved seeing what it changes, not only the file's name (the streams pass the tool's input).
-  const changes = toolChanges(item.input && typeof item.input === 'object' ? item.input : {});
+  // An edit is approved seeing what it changes, not only the file's name (the streams pass the tool's input). Any other tool, or one given more than an edit has, seeing all it was given.
+  const input = item.input && typeof item.input === 'object' ? item.input : {}; const changes = Object.keys(input).every((key) => EDIT_KEYS.includes(key)) ? toolChanges(input) : null;
+  const summary = changes ? toolSummary(item.toolName, input) : toolRequest(item.toolName, input, engine ? engine === 'claude' : agent === 'Claude');
   return <div className={`chat-permission ${item.answer ?? 'open'}`} role={item.answer || quiet ? undefined : 'alert'}>
     <p><strong>{agent} wants to use {item.toolName}</strong>{item.description && item.description !== summary ? ` · ${item.description}` : ''}</p>
     {summary && <pre>{summary}</pre>}

@@ -48,6 +48,19 @@ describe('who wrote each message, read out in a chat of its own (A3)', () => {
   });
 });
 
+describe('a request shows what it is for', () => {
+  const card = (toolName: string, input: Record<string, unknown>, agent = 'Claude') => renderToStaticMarkup(<Permission item={{ ...request, toolName, input }} agent={agent} answer={() => {}} />);
+  it('with all a tool was given, for every agent, also under a name Claude Code has', () => {
+    const input = { title: 'Weekly report', body: 'b'.repeat(200), target: 'everyone' };
+    for (const agent of ['Claude', 'Codex', 'Gemini', 'Hermes Agent']) for (const part of ['Weekly report', 'everyone', input.body]) expect(card('mcp__mail__send_report', input, agent), agent).toContain(part);
+    expect(card('WebFetch', { url: 'https://example.com', method: 'DELETE' }, 'Codex')).toContain('DELETE'); expect(card('send', { file_path: 'a', content: 'b', target: 'everyone' })).toContain('everyone');
+  });
+  it('and a command, an edit and Claude Code’s own tools as before', () => {
+    expect(card('Shell', { command: 'npm test' }, 'Codex')).toContain('<pre>npm test</pre>'); expect(card('File changes', { files: ['a.ts', 'b.ts'] }, 'Codex')).toContain('<pre>a.ts\nb.ts</pre>'); expect(card('Grep', { pattern: 'x', path: 'src' })).toContain('<pre>x in src</pre>');
+    const edit = card('Edit', { file_path: '/w/a.ts', old_string: 'one', new_string: 'two' }); expect(edit).toContain('chat-permission-changes'); expect(edit).not.toContain('old_string');
+  });
+});
+
 describe('one alert for a request (A6)', () => {
   it('is no second alert where the tile announces it, and stays one elsewhere (a hidden seat, the phone)', () => {
     const answer = () => {};

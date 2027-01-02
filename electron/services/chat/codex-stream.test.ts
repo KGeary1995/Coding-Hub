@@ -415,6 +415,8 @@ describe('Codex chat protocol', () => {
       { type: 'permission', requestId: 'codex-0', toolName: 'add_task', description: 'Allow the trace-channels MCP server to run tool "add_task"?', input: { title: 'Probe' }, canAllowEdits: false },
       { type: 'permission', requestId: 'codex-1', toolName: 'update_task', description: 'Allow the trace-channels MCP server to run tool "update_task"?', input: { title: 'Probe' }, canAllowEdits: false },
     ]);
+    // One named as Trace names Codex's own requests, or a question, is not read as one: a command Trace accepts by itself, files it names.
+    for (const [index, name] of ['Shell', 'Bash', 'File changes', 'AskUserQuestion'].entries()) { ask(20 + index, name); expect(events.at(-1), name).toMatchObject({ type: 'permission', toolName: 'MCP tool', input: { title: 'Probe' } }); }
     expect(stream.answer('codex-0', true)).toBe(true); expect(sent.at(-1)).toEqual({ id: 0, result: { action: 'accept', content: {} } });
     expect(stream.answer('codex-1', false)).toBe(true); expect(sent.at(-1)).toEqual({ id: 1, result: { action: 'decline', content: null } });
     stream.push(JSON.stringify({ id: 9, method: 'mcpServer/elicitation/request', params: { threadId: 't', serverName: 'x', mode: 'form', message: 'Your name?', requestedSchema: { type: 'object', properties: { name: { type: 'string' } } } } }) + '\n');

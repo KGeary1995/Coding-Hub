@@ -325,6 +325,19 @@ export function toolSummary(name: string, given: unknown) {
   if (name === 'TodoWrite') return 'updates the task list';
   return Object.values(input).find((item): item is string => typeof item === 'string')?.slice(0, 120) ?? '';
 }
+/** Claude Code's own tools whose summary says what matters of them (an edit's changes are drawn beside it). */
+const SUMMARIZED = ['Read', 'Edit', 'Write', 'MultiEdit', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'Task', 'Agent', 'TodoWrite'];
+/**
+ * What a request to approve is for, in full: nobody says yes to what they were not shown. A command and the files of an
+ * edit as they are, Claude Code's own tools by their summary, and any other (a server's, above all) with everything it was
+ * given. `claude`: the tool is Claude Code's; another agent's of the same name may be anything.
+ */
+export function toolRequest(name: string, given: unknown, claude: boolean) {
+  const input: Record<string, unknown> = given && typeof given === 'object' ? given as Record<string, unknown> : {};
+  const command = name === 'Bash' || name === 'Shell' ? input.command || input.CommandLine : undefined;
+  if ((typeof command === 'string' && command) || (name === 'File changes' && Array.isArray(input.files)) || (claude && SUMMARIZED.includes(name))) return toolSummary(name, input);
+  return Object.keys(input).length ? JSON.stringify(input, null, 1) : '';
+}
 
 /** An interactive agent question: its options, and whether several may be chosen. */
 export interface ChatQuestion { question: string; header: string; options: { label: string; description: string }[]; multiSelect: boolean; other?: false }

@@ -113,10 +113,10 @@
 .chat-permission { position: relative; padding: 12px 16px; border: 1px solid var(--tr-st-waiting); border-radius: var(--tr-r-panel); background: var(--tr-card); box-shadow: var(--tr-shadow-card), var(--tr-glow-waiting); }
 .chat-permission p { margin: 0 0 8px; }
 .chat-permission p strong { color: var(--tr-fg-strong); }
-.chat-permission pre { margin: 0 0 12px; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); font: 400 12px/18px var(--tr-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-permission pre { max-height: 320px; margin: 0 0 12px; overflow: auto; padding: 8px 12px; border: 1px solid transparent; border-radius: var(--tr-r-inset); background: var(--tr-well); font: 400 12px/18px var(--tr-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* What an edit changes, scrolled within the card when long so its buttons stay near; answered, it folds away. */
 .chat-permission-changes { max-height: 320px; margin: 0 0 12px; overflow: auto; border: 1px solid var(--tr-line-faint); border-radius: var(--tr-r-inset); }
-.chat-permission-changes pre { margin: 0; border: 0; border-radius: 0; }
+.chat-permission-changes pre { max-height: none; margin: 0; border: 0; border-radius: 0; }
 :is(.chat-permission.allowed, .chat-permission.denied, .chat-permission.closed) .chat-permission-changes { display: none; }
 .chat-permission-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .chat-permission.allowed, .chat-permission.denied, .chat-permission.closed { border-color: var(--tr-line); box-shadow: var(--tr-shadow-card); }

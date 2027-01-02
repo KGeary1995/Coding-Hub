@@ -15,6 +15,8 @@ const text = (value: unknown) => typeof value === 'string' ? value : '';
 // Windows Codex displays PowerShell with single or doubled path separators.
 // Recognize only the complete wrapper. Keep the original command visible alongside each reviewer.
 const WINDOWS_SHELL = /^"C:\\{1,2}Windows\\{1,2}System32\\{1,2}WindowsPowerShell\\{1,2}v1\.0\\{1,2}powershell\.exe" (?:-NoProfile )?-Command '([^']+)'$/;
+/** What Trace calls Codex's own requests, and a question: a server's tool of such a name is not taken for one (a command Trace may accept by itself). */
+const TRACE_NAMES = ['Shell', 'Bash', 'File changes', 'AskUserQuestion'];
 /** What of a request to run a command says only which command, where and why; anything else asks for more. */
 const COMMAND_KEYS = ['threadId', 'turnId', 'itemId', 'command', 'cwd', 'reason', 'commandActions', 'approvalId', 'kind', 'startedAtMs', 'environmentId', 'availableDecisions', 'proposedExecpolicyAmendment'];
 /** Whether a folder an agent names is the chat's own, however it writes the path (Windows: either slash, any case), or really one in it: a link may lead out. */
@@ -334,7 +336,7 @@ export class CodexStream implements ChatStream {
       } else if (method === 'mcpServer/elicitation/request' && record(params._meta).codex_approval_kind === 'mcp_tool_call') {
         // An MCP tool call to approve (Codex 0.172): answered as an elicitation. Declining it with an error read as "user rejected".
         const meta = record(params._meta); this.approvals.set(requestId, { id: message.id as number | string, method });
-        if (!auto) this.emit({ type: 'permission', requestId, toolName: meta.tool_name === 'AskUserQuestion' ? 'MCP tool' : text(meta.tool_name) || 'MCP tool', description: text(params.message), input: record(meta.tool_params), canAllowEdits: false });
+        if (!auto) this.emit({ type: 'permission', requestId, toolName: TRACE_NAMES.includes(text(meta.tool_name)) ? 'MCP tool' : text(meta.tool_name) || 'MCP tool', description: text(params.message), input: record(meta.tool_params), canAllowEdits: false });
       } else this.line({ id: message.id, error: { code: -32601, message: `Trace does not handle ${method}.` } });
       if (auto && this.approvals.has(requestId)) { this.quiet = true; try { this.answer(requestId, true); } finally { this.quiet = false; } }
       return;
