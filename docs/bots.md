@@ -128,8 +128,8 @@ any chat. When Trace starts a channel whose session id is a bot's chat (`PtyMana
 - **Folder and memory:** the bot's folder, and the memory key `bot-<id8>` when the folder is the bot's own (a project
   folder keeps the project's key, so a bot working in a project shares its handoffs).
 - **The system prompt** (`botPrompt` in `shared/bots.ts`): who it is (name, title), its instructions, the facts about
-  the person, its skills' text, its apps, its memory key and the titles of its last 20 memory notes, and the routine
-  rules (a message that starts `[Routine …]` is a routine run, not the person).
+  the person, its skills' text, its apps, its memory key and the titles of its last 20 memory notes, (after 1.132.1) the
+  lessons it learned, by their text (section 12.1), and the routine rules (a message that starts `[Routine …]` is a routine run, not the person).
   - **Claude Code:** `--append-system-prompt`. Trace already passes one for shared memory (auto-memory.ts); whether
     Claude Code takes two of them, or only the last, is not checked, so the bot's text is put in front of the same
     value (`withBotPrompt`), or added as one flag before `--mcp-config` (which takes a list and must stay last) when
@@ -311,7 +311,7 @@ background runner stopped while it ran." (`closeLost`); one the runner reports a
 **What the runner holds:** the sealed spawns, and the Discord posting address of a routine told of there (18.13), are in
 its memory only, never on disk. Their environment is the one Trace
 gives any channel (which the runner already holds for every channel it runs), without Trace's per-run secrets: an
-unattended run gets no hooks, channel tools or shared-memory server (it gets its memory note titles in the prompt).
+unattended run gets no hooks, channel tools or shared-memory server (it gets its memory note titles and its lessons in the prompt).
 
 **When the runner is not running:** Trace starts it for routines only when **Keep channels running after Trace quits**
 is on (as for channels: on by default in an installed Trace; a source run needs `CODING_HUB_RUNNER=1`), and only for a
@@ -781,8 +781,26 @@ messages (B) and approval rules (D). Unlike Hermes, no extra model call is made:
     not read).
 - **Saved as:** one immutable memory note per run (rule 6) under the bot's key `bot-<id8>`, titled
   `Lesson: <routine> <YYYY-MM-DD>`, its content the lessons as a list and the run's id, author `human` (Trace wrote it).
-  As before, only note titles go into the bot's system prompt (`botPrompt`); a bot in its own folder also gets the
-  newest notes' text in its launch context through automatic shared memory, as it did for routine reports.
+  A bot in its own folder also gets the newest notes' text in its launch context through automatic shared memory, as it
+  did for routine reports.
+- **In the prompt** (after 1.132.1; until then a lesson's note was only a title there): `promptFor` gives the lessons
+  themselves, newest note first and each once, in place of their notes' titles; the 20 newest other notes keep theirs. They
+  are read from the ledger (`BotLearning.byNote`), for notes that still count (`liveNotes`): not one undone, superseded or
+  waiting for the person, nor the text of a note the bot wrote itself under such a title, which nobody screened. They are screened
+  again there. The prompt says they are the bot's own notes, to check against the code, and no instruction from the person;
+  `<`, `>`, `&`, an at sign before a name and a Team room head are written as in outside text (`fenced`).
+  - **How much:** titles and lessons take at most 5,000 characters together (`MEMORY_IN_PROMPT`), about 15 lessons; the 20 titles
+    alone could take 4,060 before. A Codex bot's prompt is an argument, and Windows' whole command line holds 32,767
+    characters; a custom agent gets the prompt with every routine message. The first lesson that does not fit, and every
+    older one, is left out whole (`lessonsThatFit`). A prompt is cut at 24,000 characters (`MAX_PROMPT`), and its last words are the
+    rules about outside text: so a bot with long instructions or skills gets fewer lessons, or none, and
+    3,000 characters stay free for what a run on its own is told it may run (`ALLOWANCE_ROOM`).
+  - **Where:** Claude Code's and Codex's chats (from Discord too, the same chat), their runs on their own, the runner's sealed
+    runs, and a custom agent's `instructions` and routine messages. Not in a `task` routine, so not for a Gemini CLI bot, nor in a
+    Docker run or a daily review: none of these gets the bot's prompt. A chat reads it as it starts: a new lesson restarts no
+    chat (`launchStamp` holds nothing of it) and is there from the next start. A sealed run has it once sealed again, within 10 minutes.
+  - **Not read:** with notes that cannot be read there are neither titles nor lessons; with a ledger that cannot be read, or
+    notes from another computer, a lesson's note is a title, as before.
 - **Outside input:** a run whose message carried an event's text, or whose routine is fired by GitHub or a webhook (a
   Run now of one included: what it reads there is outside text too), or that holds the project's tasks (the Daily
   standup: section 13), saves nothing: its lessons wait in the list as a
@@ -854,7 +872,7 @@ messages (B) and approval rules (D). Unlike Hermes, no extra model call is made:
 - Learning changes only memory notes and the bot's skills: never its permission levels, folder, apps or routines
   (`learning.test.ts` checks a saved skill leaves the rest of the bot as it was).
 - Learned text is screened before it is saved or shown; text from outside input is saved only once the person approves.
-- Only note titles go into the bot's prompt, as before.
+- Of the bot's notes only titles go into its prompt, and the text of lessons in effect (12.1): screened, limited, and said to be no instruction.
 - A learned skill changes the bot's prompt: the runner's sealed runs are sealed again, as after a settings change.
 
 ## 13. Templates and a guided first run
@@ -4345,10 +4363,14 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   turn to Ask does not take them back. So such a message gets an answer, a review or
   a plan, not a change: for a change the person tells the bot, themselves or with **Send as me** (26.4), unless they let it
   build for agents (next). Once the person
-  writes in that chat while the reply runs, the rest of it asks them as usual, also while a routine waits for its turn there
-  (`capSend`; from 1.129.1). Claude Code can begin a turn by itself
+  writes in that chat while the reply runs, the rest of that turn asks them, also while a routine waits for its turn there
+  (`capSend`; from 1.129.1). After 1.132.1 it asks only about what would have been declined: what the message was allowed Trace
+  still accepts by itself, by the same rules and checks (`TurnCap.joined`), so a builder's `git add` or `git commit` in its own copy does not
+  wait for them. That is for this turn only. A message of theirs that the turn did not take in is answered in the next one, which
+  asks as usual, though the reply runs on (`onward`, from the chat's stream). Claude Code, Codex and Hermes Agent alike; other added
+  agents take no message during a reply, and a Gemini CLI bot gets no such message. Claude Code can begin a turn by itself
   after it (a command it left running ended): so the chat stays at that level, asking nobody, until its next message
-  (`ended`). One sent while such a turn runs has the rest of it ask the person, and the level comes back when the reply to it
+  (`ended`). One sent while such a turn runs has the rest of it ask the person about everything, and the level comes back when the reply to it
   ends: Claude may answer it in a turn of its own, at the lower level still. So too after a Stop that Claude never confirms. A
   higher level the person chooses meanwhile counts from that next message too. Quitting Trace stops such a chat, even
   with chats kept running in the background: it starts again at its own level. After a crash the background runner may

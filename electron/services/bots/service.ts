@@ -29,13 +29,13 @@ import type { FiredRun, RoutineStop, RunnerRoutine } from '../runner/routines';
 import { checkInstruction, projectRequest, LeadFileReviews, type Reference, type ReviewContext } from './lead-files';
 import type { FileRequest } from '../chat/file-request';
 import { Objectives, type ObjectiveHost } from './objectives';
-import { dailyArgs, freshArgs, readFresh, type FreshResult, type OwnOnly } from './fresh';
+import { ALLOWANCE_ROOM, dailyArgs, freshArgs, MAX_PROMPT, readFresh, type FreshResult, type OwnOnly } from './fresh';
 import type { GhCheck, RunGhCheck } from './gh-check';
 import { claudeOwnSettings, codexOwnConfig } from './isolate';
 import { botInputSchema, botSkillSchema, BotStore, routineInputSchema } from './store';
 import { WebhookGate, type WebhookVerdict } from './webhook';
 import { BotLearning } from './learning';
-import type { BotLearningView } from '../../../shared/bot-learning';
+import { lessonsThatFit, MEMORY_IN_PROMPT, type BotLearningView, type LiveNote } from '../../../shared/bot-learning';
 import { taskSignal } from '../../../shared/task-signal';
 import { readsBoard, routineAllowance } from '../../../shared/bot-templates';
 import { BOARD_UNREAD, boardText } from '../../../shared/bot-board';
@@ -122,7 +122,8 @@ export interface BotHost {
   /** The background runner, when it is on. */
   /** `cancelRoutines`: stops these bots' runs going in it (a pause); their records once ended, false from an earlier runner that cannot, null when it cannot say. */
   runner(): { setRoutines(table: RunnerRoutine[], start: boolean, stop?: boolean): Promise<boolean>; firedRoutines(): Promise<{ runs: FiredRun[]; forget(ids: string[]): void }>; cancelRoutines?(stops: RoutineStop[]): Promise<FiredRun[] | null | false> } | null;
-  memoryTitles(key: string): string[];
+  /** The notes that still count (liveNotes), newest first. */
+  memoryTitles(key: string): LiveNote[];
   /** What a bot is told of the skill Trace gives every agent (hub/skills.ts); null when it is off. Its own skills are the only others it has. */
   skill?(): string | null;
   /** A new memory note (immutable: rule 6); `supersedes`: the note it replaces. Its id, when it was written. */
@@ -929,8 +930,15 @@ export class BotService {
     if (cost === undefined && bot.engine.engine === 'codex' && bot.engine.model) try { cost = this.host.usage()?.price('codex', bot.engine.model, { input, output, cached: result.cached ?? 0 }, at) ?? undefined; } catch { /* Its tokens are kept. */ }
     return { usage: { input, output, ...(cost ? { costUsd: cost } : {}) } };
   }
-  /** `tools`: its chat starts with Trace's own tools, of which a team's lead has two that look at its team (section 21.4). */
-  promptFor(bot: Bot, tools = false): string { const key = botMemoryKey(bot.id); let titles: string[] = []; try { titles = this.host.memoryTitles(key).slice(0, 20); } catch { /* Unreadable notes: the prompt goes without them. */ } return [this.host.skill?.(), botPrompt(bot, { key, titles }), tools && this.teams.leads(bot) ? LEAD_LOOK : ''].filter(Boolean).join('\n\n'); }
+  /** A bot's system prompt, with its notes: a lesson's by its text, any other by its title (docs/bots.md, sections 3 and 12.1). `tools`: its chat starts with Trace's own tools, of which a team's lead has two that look at its team (section 21.4). */
+  promptFor(bot: Bot, tools = false): string {
+    const key = botMemoryKey(bot.id); let notes: LiveNote[] = []; try { notes = this.host.memoryTitles(key); } catch { /* Unreadable notes: the prompt goes without them. */ }
+    const learned = notes.length ? this.learning.byNote(bot.id) : new Map<string, string[]>(); const titles = notes.filter((note) => !learned.has(note.id)).slice(0, 20).map((note) => note.title);
+    const build = (lessons: string[]) => [this.host.skill?.(), botPrompt(bot, { key, titles, lessons }), tools && this.teams.leads(bot) ? LEAD_LOOK : ''].filter(Boolean).join('\n\n');
+    // A prompt past MAX_PROMPT is cut at its end, where the rules about outside text are, and a run on its own is told what it may run after it (allowanceNote): lessons take only what both leave.
+    const room = Math.min(MEMORY_IN_PROMPT - titles.reduce((sum, title) => sum + title.length + 3, 0), MAX_PROMPT - ALLOWANCE_ROOM - build([]).length);
+    return build(lessonsThatFit(notes.flatMap((note) => learned.get(note.id) ?? []), room, (lesson) => this.learning.shown(lesson)));
+  }
 
   async execute(input: unknown): Promise<BotData | BotSaved | BotRun[] | BotCost | BotLearningView | BotRoomView | BotTeamCopies> {
     // Said as a sentence the room can show, not as the schema's "text: Too big".

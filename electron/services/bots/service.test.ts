@@ -47,7 +47,7 @@ function setup(start = '2026-12-07T12:00:00Z') {
     prepare: async (bot, args, stdin) => { const spawn = { file: 'claude', args: args(info), cwd: service.store.folderOf(bot), env: { PATH: '/bin' }, stdin }; spawns.push({ botId: bot.id, ...spawn }); return spawn; },
     run: () => ({ done: Promise.resolve(output), stop: () => {} }),
     runner: () => useRunner ? runner : null,
-    memoryTitles: () => ['Shipped 1.61.0'], writeMemory: (key, title) => { notes.push({ key, title }); },
+    memoryTitles: () => [{ id: 'n1', title: 'Shipped 1.61.0' }], writeMemory: (key, title) => { notes.push({ key, title }); },
     notify: (title, body) => { alerts.push(`${title}: ${body}`); }, botAlert: (botId, title, body) => { phone.push({ botId, title, body }); return true; }, notice: (_session, text) => { notices.push(text); }, changed: () => {}, usage: () => null,
     tasks: {
       list: () => board.tasks, channelsFull: (replace) => board.full && !replace, channelRunning: (id) => board.running.has(id), task: (id) => board.tasks.find((task) => task.id === id),

@@ -67,6 +67,8 @@ export interface ChatStream {
   awaiting?(): boolean;
   /** Whether the agent is in a turn, one it began by itself too (a command it left running ended). Claude chats only: no other begins one. */
   atWork?(): boolean;
+  /** Set by PtyManager: the reply goes on, with no `done`, in another turn, for a message the turn before did not take in. Claude, Codex and Hermes chats; no other takes one during a reply. */
+  onward?: () => void;
   /** Compacts the conversation as one turn, where the agent can (1.43.0): it ends with `done`, as a message's turn does. False: not now (Gemini before agy lists its command), and nothing was sent. */
   compact?(): void | boolean;
   /**
@@ -263,6 +265,7 @@ export class ClaudeStream implements ChatStream {
   /** A turn is under way, Trace's or one Claude started itself: from its first line, before anything of it is shown, to its result. */
   private running = false;
   atWork() { return this.running || this.agents > 0; }
+  onward?: () => void;
   /** Stop ended the reply itself (its watch went off): a result that still comes for the stopped turn ends nothing more. */
   private stopEnded = false;
   /** Ends Trace's reply: nothing is owed or waiting any more. */
@@ -277,6 +280,8 @@ export class ClaudeStream implements ChatStream {
   send(message: string, images: ChatImage[]) {
     const level = /^\/effort\s+(low|medium|high|xhigh|max|auto)$/i.exec(message.trim())?.[1];
     if (level && !images.length) this.requestedEffort = level.toLowerCase();
+    // The turn is over, or stopped, and only its reply's end is awaited: this message starts the next one.
+    if (this.held || this.lost) this.onward?.();
     // Stop ended the reply itself just now: the stopped turn's result may still come, and say Stopped (stopNotice). A Stop
     // while nothing was owed stopped no reply of Trace's: it is not carried into the next one (1.72 review).
     this.watch(null); this.ending = null; this.stopNotice ||= (this.stopped && this.owed > 0) || this.stopEnded; this.stopEnded = false; this.stopped = false; if (this.refused && this.mustAsk()) this.setMode(this.mode()); this.owed++; const uuid = this.ids(); this.waiting.add(uuid);
@@ -470,6 +475,8 @@ export class ClaudeStream implements ChatStream {
       }
       // The messages this result answered (2.1.339 lists them) were taken in, echoed or not.
       if (Array.isArray(message.user_message_uuids)) for (const uuid of message.user_message_uuids) this.waiting.delete(text(uuid));
+      // Whatever this turn's end means for the reply, one still waiting is answered in a later turn.
+      if (this.waiting.size) this.onward?.();
       const notified = (message.origin as { kind?: unknown } | undefined)?.kind === 'task-notification';
       // The result of a turn Stop already ended (it came late): nothing more ends, the display is told it settled.
       if (this.stopEnded && this.owed === 0) { this.stopEnded = false; this.stopped = false; this.stopNotice = false; this.emit({ type: 'settled', ...this.stillOpen() }); return; }

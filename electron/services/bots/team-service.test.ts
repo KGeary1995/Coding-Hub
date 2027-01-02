@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { liveTitles } from '../../../shared/bot-learning';
+import { liveNotes, liveTitles } from '../../../shared/bot-learning';
 import { MAX_BOTS, REMOVE_UNDO_MS, type BotData, type BotInput, type BotSaved, type RoutineInput } from '../../../shared/bots';
 import { botDoing, botTeams, teamPausedWords } from '../../../shared/bot-teams';
 import type { EngineInfo } from '../../../shared/ipc';
@@ -52,7 +52,7 @@ function setup(start = '2026-12-15T12:00:00Z') {
       fresh.end = (output) => finish({ exitCode: 0, output, stderr: '', timedOut: false });
       return { done, stop: () => { fresh.stops += 1; finish({ exitCode: 143, output: '{"type":"result","result":"Half an answer.\\nLesson: learned from a stopped run","is_error":false}', stderr: '', timedOut: false }); } }; },
     runner: () => useRunner ? { setRoutines: async (table: RunnerRoutine[]) => { runner.table = table; return true; }, firedRoutines: async () => ({ runs: [...fired], forget: (ids: string[]) => { forgotten.push(...ids); for (const id of ids) { const at = fired.findIndex((run) => run.id === id); if (at >= 0) fired.splice(at, 1); } } }) } : null,
-    memoryTitles: (key) => liveTitles(notes.filter((note) => note.key === key)),
+    memoryTitles: (key) => liveNotes(notes.filter((note) => note.key === key)),
     writeMemory: (key, title, content, supersedes) => { const id = randomUUID(); notes.push({ id, key, title, content, createdAt: clock.now.toISOString(), ...(supersedes ? { supersedes } : {}) }); return id; },
     notify: (title, body) => { alerts.push(`${title}: ${body}`); }, notice: (sessionId, text) => { notices.push({ sessionId, text }); }, changed: () => {}, usage: () => null,
     interruptChat: (sessionId, by) => { interrupted.push(sessionId); stoppedBy.push(by ?? 'discord'); }, stopChat: (sessionId) => { stopped.push(sessionId); },

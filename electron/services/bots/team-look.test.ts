@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -5,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { BotData, BotInput } from '../../../shared/bots';
 import { localTime } from '../../../shared/bot-team-look';
 import type { EngineInfo } from '../../../shared/ipc';
+import { ALLOWANCE_ROOM, MAX_PROMPT } from './fresh';
 import { BotService, type BotHost } from './service';
 
 /** What a team's bots are doing (docs/bots.md, sections 19.2 and 21.4): for Discord's `team`, and for the team's lead. */
@@ -95,6 +97,14 @@ describe('the lead’s look at its team', () => {
       await env.service.execute({ action: 'bot-run-now', botId: env.scout.id, routineId: routine.id }); await flush(); env.mates(); if (reads) env.service.teammate(env.scout.chatSessionId, 'Bram');
       env.end(env.scout, 'Looked.\n\nLesson: Ask Bram first.'); await flush(); expect(env.service.data().bots.find((bot) => bot.id === env.scout.id)!.learning?.pending ?? 0, String(reads)).toBe(reads ? 1 : 0);
     }
+  });
+  it('is in the prompt together with the lead’s lessons, which give way to it where the prompt is nearly full', async () => {
+    const env = await setup(); const { service } = env; const notes: { id: string; title: string }[] = []; Object.assign(env.host, { memoryTitles: () => notes, writeMemory: (_key: string, title: string) => { const id = randomUUID(); notes.unshift({ id, title }); return id; } });
+    const saved = await service.execute({ action: 'bot-routine-save', botId: env.scout.id, routine: { name: 'Look', instruction: 'Look.', trigger: { kind: 'schedule', cron: '0 8 * * *', timezone: 'UTC' }, target: 'chat', paused: false } }) as BotData; await service.execute({ action: 'bot-run-now', botId: env.scout.id, routineId: saved.bots.find((bot) => bot.id === env.scout.id)!.routines[0].id }); await flush();
+    env.end(env.scout, 'Looked.\n\nLesson: Name the branch.'); await flush(); const prompt = (tools: boolean) => service.promptFor(service.store.bot(env.scout.id), tools); const both = prompt(true); expect(both).toContain('- Name the branch.'); expect(both).toContain('list_bots');
+    // Room for the lesson without the lead's words, and none with them.
+    const look = both.length - prompt(false).length; const filled = MAX_PROMPT - ALLOWANCE_ROOM - prompt(false).length - Math.floor(look / 2); service.store.change(env.scout.id, (bot) => ({ ...bot, instructions: 'i'.repeat(filled - 'Your instructions:\n\n\n'.length) }));
+    expect(prompt(false)).toContain('- Name the branch.'); expect(prompt(true)).not.toContain('- Name the branch.'); expect(prompt(true)).toContain('list_bots'); expect(prompt(true).length).toBeLessThanOrEqual(MAX_PROMPT);
   });
   it('comes and goes with the lead: its chat starts again, as the tools are listed when a chat starts, and only its prompt names them', async () => {
     const env = await setup(); const { service } = env; const stamp = (id: string) => service.launchStamp(service.store.bot(id)); const [scout, bram, tess] = [env.scout.id, env.bram.id, env.tess.id].map(stamp);
