@@ -38,7 +38,7 @@ or a CLI's configuration is written. At most 50 bots (20 until bot teams, stage 
 | `id` | UUID | |
 | `name`, `title` | "Ops", "Release manager" | GrokBot's `name` and `title` |
 | `avatar` | `{ kind: 'initial', color }` or `{ kind: 'image', data }` | The initial is the name's first letter. `color` is one of `BOT_COLORS` (`shared/bots.ts`), saved as an identifier and drawn by its token `--tr-avatar-<index>` under a dark initial (4.5:1 or more); a colour not in the list is drawn as the first. An image is a PNG, JPEG or WebP data URL of at most 96 KB, checked by its header bytes, drawn only as an `<img>` (the window's CSP allows `data:` images) |
-| `engine` | `{ engine: 'claude' \| 'codex' \| 'gemini', model }` or `{ engine: 'custom', agent, model }` | Claude Code chat, Codex chat, or a custom agent's ACP chat; Hermes is the custom agent `hermes` ([hermes.md](hermes.md)), its model one of the `provider:model` IDs it lists. The model is chosen by name (section 6.1) and saved as an ID a channel takes (`modelValue`, `shared/schemas.ts`: letters, digits and `. _ : / [ ] -`, at most 160 characters; the host refuses another on save, while a bot saved before still reads). Trace runs no chat for a Gemini CLI bot (the owner's decision; Trace does have Gemini chats elsewhere, as a Round Table's seats and a Gemini chat channel): a Gemini CLI bot runs only `task` routines (4.1), for the scheduled jobs that ran Gemini (section 10) |
+| `engine` | `{ engine: 'claude' \| 'codex' \| 'gemini', model }` or `{ engine: 'custom', agent, model }` | Claude Code chat, Codex chat, or a custom agent's ACP chat; Hermes is the custom agent `hermes` ([hermes.md](hermes.md)), its model one of the `provider:model` IDs it lists. The model is chosen by name (section 6.1) and saved as an ID a channel takes (`modelValue`, `shared/schemas.ts`: letters, digits and `. _ : / [ ] -`, at most 160 characters; the host refuses another on save, while a bot saved before still reads). A Gemini CLI bot's chat is a Gemini chat over `agy acp`, as a Round Table's Gemini seat is (the owner's decision of 2027-01-02, which replaced an earlier one that it had none); what differs for it is in section 22.12 |
 | `folder` | `{ kind: 'project', directory }` or `{ kind: 'own' }` | The bot's own folder is `<storage>/bots/<id>/home`, made on first use |
 | `instructions` | its role and lasting rules, up to 20,000 characters | given through the engine's system-prompt mechanism (section 3) |
 | `facts` | facts about the person, up to 50 lines | GrokBot's `user_facts`; part of the system prompt |
@@ -2512,7 +2512,6 @@ middle of its page, and **Trace itself runs the chat**, with no channel tile. No
 the roster's first row is still **Team overview**; section 23 since).
 
 Trace runs **up to 8 bot chats alongside 8 workspace channels**. All teams on the computer share the bot chat limit.
-A Gemini CLI bot still has no chat and works through its `task` routines.
 
 ### 22.1 The host owns each bot's chat
 
@@ -2564,8 +2563,9 @@ A Gemini CLI bot still has no chat and works through its `task` routines.
   That is kept in the health record (`bot-chats-unreadable`) and said once, when a window opens.
 - **Read while stopped:** `channel-transcript` (and a phone's `/api/transcript`) falls back, for a session that is no
   channel of the workspace, to the conversation kept for its bot (`BotChats.transcript`, `transcriptSource` in
-  `main.ts`), so the page shows a stopped chat's conversation from the CLI's own transcript. Claude Code and Codex only:
-  Trace reads no transcript of a custom agent's, so a custom agent bot's stopped chat shows only what this window saw.
+  `main.ts`), so the page shows a stopped chat's conversation from the CLI's own transcript: Claude Code's and Codex's, and
+  Gemini CLI's from its conversation file (without its tools' results, `geminiHistory`). Trace reads no transcript of a
+  custom agent's, so a custom agent bot's stopped chat shows only what this window saw.
 - **`/clear`** in a bot's chat is the host's (`bot-chat-new`): refused while it replies; otherwise the chat is stopped,
   the kept conversation is let go of, and the next message starts a new one. A start under way is waited for first, so
   it is that run that is stopped and the old conversation is not written back.
@@ -2816,6 +2816,22 @@ through a quit and taken up at start; a real update with a bot's reply under way
 and then continued on the page; a Codex or custom agent bot's saved conversation while stopped; a turn from Discord and a
 hand-off in the running app (their delivery is unit-tested); the person's event hooks firing for a bot's chat; the page
 at its narrow sizes with a long conversation; a screen reader's reading of it; a Mac.
+
+### 22.12 A Gemini CLI bot's chat: what differs
+
+The owner decided on 2027-01-02 that Gemini CLI bots get a chat as Claude Code and Codex bots have; until then Trace ran
+none for them. It is the Gemini chat a Round Table's seat is (`agy acp`, `gemini-stream.ts`), run by the host like any
+bot's. What is different:
+
+- **One message at a time.** Gemini cannot take a message into a reply under way, so messages that waited for a free chat
+  go one by one, each once the reply before it has ended (`BotChats.drain`), as a custom agent's do.
+- **Earlier messages.** Gemini shows a resumed conversation itself as it opens it (its last 40 messages), so Trace does not
+  read it from the file then. For a window that loaded again, and a stopped chat, Trace reads the conversation file.
+- **A conversation Gemini cannot open again** leaves the chat running with the reason, as Codex's does, and its kept
+  conversation is not let go of: `/clear` starts a new one.
+- **The effort** is part of Gemini's model name, so an effort saved for the bot says nothing of its chat.
+- **Older Traces:** one from before this finds `bot-chats.json` unreadable once a Gemini bot's conversation is in it (it
+  knows no such agent). It leaves the file as it is, and each of its chats starts a new conversation after a restart.
 
 ## 23. Bot teams, stage 4: the Team room
 

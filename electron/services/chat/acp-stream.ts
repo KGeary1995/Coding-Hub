@@ -273,7 +273,7 @@ export class AcpStream implements ChatStream {
         const result = record(created.result); const sessionId = created.error ? '' : text(result.sessionId) || resume || '';
         const earlier = (this.replay ?? []).slice(-REPLAYED); this.replay = null;
         if (sessionId && earlier.length) this.emit({ type: 'history', messages: earlier, results: {} });
-        if (!sessionId) return this.fail(fork ? (busyCopy(created) ? `${name} could not copy this conversation: it copies one only between turns, and the chat was still at work. Ask again once its reply ends.` : `${name} could not copy this conversation (${this.errorText(created)}).`) : resume ? `${name} could not open this conversation again (${this.errorText(created)}). Clear the resume in the channel's settings to start a new one.` : `${name} did not open a session (${this.errorText(created)}).`);
+        if (!sessionId) return this.fail(fork ? (busyCopy(created) ? `${name} could not copy this conversation: it copies one only between turns, and the chat was still at work. Ask again once its reply ends.` : `${name} could not copy this conversation (${this.errorText(created)}).`) : resume ? `${name} could not open this conversation again (${this.errorText(created)}). Clear the resume in the channel's settings (in a bot's chat, send /clear) to start a new one.` : `${name} did not open a session (${this.errorText(created)}).`);
         if (this.agent.strict && !this.agent.strict.ready()) return this.fail(`${name} started without the part that asks before each change, so Trace does not use it. Update ${name}, or Trace, and start the channel again.`);
         this.sessionId = sessionId; this.readConfig(result.configOptions);
         const models = record(result.models);

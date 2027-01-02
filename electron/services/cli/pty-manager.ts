@@ -788,7 +788,8 @@ export class PtyManager {
       if (isAgentConfig(request.config)) this.dependencies.onStarted?.(session as AgentRunningSession, request.config, owner);
       this.send(owner, { type: 'started', ...session });
       const config = request.config;
-      if (chat && isBuiltInAgent(config) && config.resumeId) await this.inOrder(async () => {
+      // Gemini replays a conversation itself as it opens it (AcpStream `replay`): read from its file too, it would be told twice.
+      if (chat && isBuiltInAgent(config) && config.engine !== 'gemini' && config.resumeId) await this.inOrder(async () => {
         let history: Extract<ChatEvent, { type: 'history' }> | null = null; try { history = await this.dependencies.chatHistory?.(config) ?? null; } catch { /* Shown without its earlier messages. */ }
         if (history) try { this.dependencies.onChat?.(owner, { sessionId: session.sessionId, runId: session.runId, event: history }); } catch { this.dependencies.onEventError?.(); }
       }, true);

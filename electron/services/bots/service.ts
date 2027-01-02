@@ -81,7 +81,7 @@ export interface BotHost {
    */
   deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string; /** A turn from Discord: Ask is Claude's default mode, and Codex is read-only and asks at every level (pty-manager strictAsk). */ strict?: boolean; /** A channel's message: nobody is asked, and these are what it may do all the same (PtyManager.capTurn). */ alone?: readonly string[]; /** A turn from Discord, which is no run of a routine's (a quit's recovery of it is BotChats'). */ discord?: true }): Promise<'sent' | 'held' | 'full'>;
   /** Whether a CLI's conversation is in an account's folder (null: the default login's), so a chat on it can resume it. */
-  hasConversation?(engine: 'claude' | 'codex', conversation: string, profile: string | null): boolean;
+  hasConversation?(engine: 'claude' | 'codex' | 'gemini', conversation: string, profile: string | null): boolean;
   /** Stops a bot's chat when it runs (its switch or account changed: it starts again on the new ones). */
   stopChat?(sessionId: string): void;
   /** Whether a bot may change files for this channel's agent now, as far as the assistants that may control it go: Connector.botLimits. Null: none may now. */
@@ -632,7 +632,7 @@ export class BotService {
    * the account it was copied on.
    */
   launchConfig(bot: Bot, config: ChannelConfig): ChannelConfig {
-    if (config.engine === 'shell' || config.engine === 'gemini' || config.engine !== bot.engine.engine || config.forkOf) return config;
+    if (config.engine === 'shell' || config.engine !== bot.engine.engine || ('forkOf' in config && config.forkOf)) return config;
     const profile = this.profileOf(bot); if ((config.accountProfileId ?? null) === profile) return config;
     const { accountProfileId: _was, resumeId, ...rest } = config;
     const kept = resumeId && config.engine !== 'custom' && this.host.hasConversation?.(config.engine, resumeId, profile) ? { resumeId } : {};

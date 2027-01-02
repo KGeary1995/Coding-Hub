@@ -483,6 +483,20 @@ describe('Chat channels', () => {
     expect(asked).toEqual([expect.objectContaining({ resumeId: '11111111-2222-4333-8444-555555555555' })]);
     expect(chats[0]).toEqual({ sessionId: 'chat-resumed', runId: session.runId, event: history });
   });
+  it('lets Gemini show a resumed conversation itself, and reads its file for a window that loaded again', async () => {
+    const chats: ChatEnvelope[] = []; const replays: ChatEnvelope[] = []; const asked: unknown[] = []; const resumeId = '70253404-1a63-473e-8348-dd2f445bd93c'; const pty = Object.assign(new FakePty(), { onStderr: () => {} });
+    const history = { type: 'history' as const, messages: [{ role: 'user' as const, text: 'from its file', images: 0 }], results: {} };
+    const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('gemini'); found.info.supportsResume = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawnChat: () => pty as unknown as IPty, geminiKnown: () => [],
+      onChat: (_owner, envelope) => chats.push(envelope), onReplay: (_owner, envelope) => replays.push(envelope), chatHistory: (config) => { asked.push(config); return history; } });
+    managers.push(manager);
+    await manager.start(HOST_OWNER, { sessionId: 'gem-chat', cwd: process.cwd(), config: { engine: 'gemini', chat: true, model: '', permissions: 'ask', resumeId }, cols: 80, rows: 24 });
+    // agy replays the conversation as it opens it: read from its file too, it would be told to phones twice.
+    expect(asked).toEqual([]);
+    const written = () => pty.write.mock.calls.map(([line]) => JSON.parse(String(line)) as { id: number; method: string }); const reply = (method: string, result: unknown) => pty.data(JSON.stringify({ jsonrpc: '2.0', id: written().find((item) => item.method === method)!.id, result }) + '\n');
+    reply('initialize', {}); reply('session/load', { sessionId: resumeId, configOptions: [{ id: 'model', currentValue: 'gemini-4-argon' }, { id: 'mode', currentValue: 'plan' }] });
+    expect(chats.map((chat) => chat.event.type)).toEqual(['ready']);
+    expect(await manager.replayChat('gem-chat')).toBe(true); expect(asked).toEqual([expect.objectContaining({ engine: 'gemini', resumeId })]); expect(replays.map((chat) => chat.event)).toEqual([history, expect.objectContaining({ type: 'ready', conversationId: resumeId })]);
+  });
   it('ties a one-time bot file decision to the live run, level, engine, folder and pending request', async () => {
     const pty = Object.assign(new FakePty(), { onStderr: () => {} });
     const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('claude'); found.info.supportsPermissions = true; return found; },

@@ -419,6 +419,13 @@ describe('BotService', () => {
     await service.execute({ action: 'bot-save', bot: botInput({ id: bot.id }), outside: true }); expect(stopped).toHaveLength(2);
   });
 
+  it('imposes a Gemini CLI bot’s account on its chat too', async () => {
+    const { service } = setup(); const host = (service as unknown as { host: BotHost }).host; const known = randomUUID(); host.claudeHome = () => path.join(os.tmpdir(), 'profile');
+    const bot = (await service.execute({ action: 'bot-save', bot: botInput({ engine: { engine: 'gemini', model: '' } }), profile: known }) as BotData).bots[0];
+    const chat = { engine: 'gemini' as const, chat: true, model: '', resumeId: randomUUID() }; expect(service.launchConfig(service.store.bot(bot.id), chat)).toEqual({ engine: 'gemini', chat: true, model: '', accountProfileId: known });
+    host.hasConversation = () => true; expect(service.launchConfig(service.store.bot(bot.id), chat)).toEqual({ ...chat, accountProfileId: known });
+  });
+
   it('gives a template’s routine its read-only commands in a run on its own, and no other routine any', async () => {
     const { service } = setup('2026-12-07T13:00:20Z');
     const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];

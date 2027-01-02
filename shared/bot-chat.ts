@@ -61,15 +61,15 @@ export function botChatBase(engine: BotEngine): ChannelConfig {
     : engine.engine === 'codex' ? { engine: 'codex', model: '', reasoningEffort: null } : engine.engine === 'custom' ? { engine: 'custom', agentId: engine.agent, model: '' } : { engine: 'gemini', model: '' };
 }
 /**
- * The bot's chat channel's settings: its engine, model and level, chat on, its memory key when its folder is its own, and
- * a Claude Code bot's account profile. Another profile cannot resume the conversation (each keeps its own), so a changed
+ * The bot's chat channel's settings: its engine, model and level, chat on, its memory key when its folder is its own (not
+ * Gemini's, whose settings hold none), and the bot's account profile. Another profile cannot resume the conversation (each keeps its own), so a changed
  * profile starts the chat afresh, as a channel's account change does.
  */
 export function botChatConfig(request: Pick<BotChatRequest, 'engine' | 'permissions' | 'memoryKey' | 'profile'>, base: ChannelConfig): ChannelConfig {
   const engine = request.engine;
   const shared = { chat: true, permissions: request.permissions, model: engine.model };
   if (engine.engine === 'custom') { const { resumeId, accountProfileId, ...rest } = base as Extract<ChannelConfig, { engine: 'custom' }>; return { ...rest, agentId: engine.agent, ...shared, ...(request.profile ? { accountProfileId: request.profile } : {}), ...(resumeId && accountProfileId === request.profile ? { resumeId } : {}) }; }
-  const config = { ...(base as Extract<ChannelConfig, { engine: 'claude' | 'codex' }>), ...shared, ...(request.memoryKey ? { memoryKey: request.memoryKey } : {}) } as ChannelConfig;
+  const config = { ...(base as Extract<ChannelConfig, { engine: 'claude' | 'codex' }>), ...shared, ...(request.memoryKey && engine.engine !== 'gemini' ? { memoryKey: request.memoryKey } : {}) } as ChannelConfig;
   if (config.engine === 'shell') return config;
   if (config.engine === 'codex') config.reasoningEffort = engine.effort ?? null;
   if (config.engine === 'claude') { if (engine.effort) config.effort = engine.effort; else delete config.effort; }
