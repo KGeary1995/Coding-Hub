@@ -17,7 +17,7 @@ import type { TalkHost } from './services/bots/discord/talk';
 import { LocalHookServer } from './services/bots/local-hook';
 import { BOT_HOOK_PORT, botMemoryKey } from '../shared/bots';
 import { GitHubWatch } from './services/bots/github';
-import { liveTitles } from '../shared/bot-learning';
+import { liveNotes } from '../shared/bot-learning';
 import { SleepWatch, sleepTold, type SleepTold } from '../shared/awake-time';
 import type { MemoryNote, DayUsage as DayUsageTotals, UsageRecord } from '../shared/hub';
 import { phoneTaskFields, remoteBots, remoteObjectives, channelFactsMemo, remoteUsagePeriod, runBotAction, runBotRoom } from './services/remote/phone-data';
@@ -2145,7 +2145,7 @@ else app.whenReady().then(() => {
     ...asleep,
     runner: () => { const held = runner(); return held instanceof BackgroundRunner ? held : null; },
     // A superseded note (a retired lesson) and the retiring note are left out (docs/bots.md, section 12).
-    memoryTitles: (key) => liveTitles(hub?.memory.list(key) ?? []),
+    memoryTitles: (key) => liveNotes(hub?.memory.list(key) ?? []),
     skill: watchNote,
     writeMemory: (key, title, content, supersedes) => { if (!hub) return; refuseDataWrite(); return (hub.execute({ action: 'memory-write', project: key, title: title.slice(0, 200), content: content.slice(0, 60000), author: 'human', ...(supersedes ? { supersedes } : {}) }) as MemoryNote).id; },
     notify: (title, body) => desktopAlert({ title, body, target: { view: 'bots' } }, true),
