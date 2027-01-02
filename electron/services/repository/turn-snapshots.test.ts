@@ -23,7 +23,7 @@ function fixture(commit = true) {
   const published: UndoStatus[] = []; const snapshots = new TurnSnapshots({ publish: (status) => published.push(status), settleMs: 10 });
   return { root, repo, git, write, read, published, snapshots };
 }
-const agent = { id: 'ch-1', engine: 'claude' };
+const agent = { id: 'ch-1', engine: 'claude' }; const other = { id: 'ch-2', engine: 'codex' };
 const refs = (git: (...args: string[]) => string) => git('for-each-ref', '--format=%(refname)', 'refs/trace').split('\n').filter(Boolean);
 
 describe('Undo last turn', () => {
@@ -398,6 +398,67 @@ describe('Undo last turn', () => {
     const later = Date.now() + 1; expect(await snapshots.turnChanged(agent, repo, later)).toBeNull();
     await new Promise((resolve) => setTimeout(resolve, 5)); await snapshots.turnStarting(agent, repo); await snapshots.turnEnded(agent, repo);
     expect(await snapshots.turnChanged(agent, repo, later)).toBe(false);
+  });
+
+  it('as Trace quits, waits for the end of a turn still being snapshotted', async () => {
+    const { repo, write, snapshots } = fixture(); await snapshots.started(agent, repo); await snapshots.turnStarting(agent, repo); write('src/edit.txt', 'agent edit\n'); const ending = snapshots.turnEnded(agent, repo);
+    expect(await snapshots.turnChanged(agent, repo, 0)).toBeNull(); const asked = snapshots.turnChanged(agent, repo, 0, true);
+    // Its channel is stopped meanwhile, which changes nothing.
+    snapshots.activity({ type: 'exit', sessionId: agent.id }); expect(await asked).toBe(true); await ending;
+  });
+  it('as Trace quits, still counts a channel as at work that is stopped before the answer', async () => {
+    for (const work of [(snapshots: TurnSnapshots, repo: string) => snapshots.turnStarting(other, repo), async (snapshots: TurnSnapshots) => { snapshots.activity({ type: 'attention', sessionId: other.id }); }]) {
+      const { repo, write, snapshots } = fixture(); const later = () => new Promise((resolve) => setTimeout(resolve, 5));
+      await snapshots.started(other, repo); await work(snapshots, repo); await later(); await snapshots.started(agent, repo); await snapshots.turnStarting(agent, repo); write('src/edit.txt', 'whose?\n'); await snapshots.turnEnded(agent, repo);
+      const asked = snapshots.turnChanged(agent, repo, 0, true); snapshots.activity({ type: 'exit', sessionId: other.id }); expect(await asked).toBeNull();
+    }
+  });
+  describe('whose change it was, where channels share a repository', () => {
+    const later = () => new Promise((resolve) => setTimeout(resolve, 5));
+    /** Two channels that have started; `turn` is a whole turn, with an edit or only an answer. */
+    async function shared() {
+      const made = fixture(); const { repo, write, snapshots } = made; await snapshots.started(agent, repo); await snapshots.started(other, repo); await later();
+      const turn = async (channel: typeof agent, text?: string) => { await snapshots.turnStarting(channel, repo); await later(); if (text) write('src/edit.txt', text); await snapshots.turnEnded(channel, repo); await later(); };
+      const both = async () => [await snapshots.turnChanged(agent, repo, 0), await snapshots.turnChanged(other, repo, 0)];
+      return { ...made, turn, both };
+    }
+    it('tells turns that followed each other apart, whichever came first, and also while the next is under way', async () => {
+      const { repo, write, snapshots, turn, both } = await shared(); await turn(agent, 'agent edit\n'); await turn(other); expect(await both()).toEqual([true, false]); expect(await snapshots.turnChanged(agent, repo, 0, true)).toBe(true);
+      await turn(other, 'other edit\n'); await turn(agent); expect(await both()).toEqual([true, true]);
+      await snapshots.turnStarting(other, repo); write('keep.txt', 'at work\n'); expect(await snapshots.turnChanged(agent, repo, 0)).toBe(true); expect(await snapshots.turnChanged(agent, repo, 0, true)).toBe(true);
+    });
+    it('cannot tell when the other’s turn began in this one, or this one in the other’s, or before this one’s end was snapshotted', async () => {
+      const inside = await shared(); await inside.snapshots.turnStarting(agent, inside.repo); await later(); await inside.turn(other); await inside.snapshots.turnEnded(agent, inside.repo); expect(await inside.both()).toEqual([null, null]);
+      const gap = await shared(); await gap.snapshots.turnStarting(agent, gap.repo); gap.write('src/edit.txt', 'agent edit\n'); await later();
+      // The end is reported; the other's message goes before its snapshot is taken (settleMs).
+      const ending = gap.snapshots.turnEnded(agent, gap.repo); await gap.snapshots.turnStarting(other, gap.repo); await ending; await later(); await gap.snapshots.turnEnded(other, gap.repo); expect(await gap.both()).toEqual([null, null]);
+    });
+    it('cannot tell when one of its turns overlapped and another did not', async () => {
+      const { repo, snapshots, turn, both } = await shared(); await turn(agent, 'agent edit\n'); await snapshots.turnStarting(agent, repo); await later(); await snapshots.turnStarting(other, repo); await snapshots.turnEnded(other, repo); await snapshots.turnEnded(agent, repo); expect((await both())[0]).toBeNull();
+    });
+    it('still counts a turn cut off in the middle, by a stopped channel, a failed reply or a closed channel', async () => {
+      for (const cut of [(snapshots: TurnSnapshots) => snapshots.activity({ type: 'exit', sessionId: other.id }), (snapshots: TurnSnapshots) => snapshots.chatActivity(other.id, 'done'), (snapshots: TurnSnapshots, repo: string) => snapshots.forget(other.id, repo)]) {
+        const { repo, snapshots, turn } = await shared(); await snapshots.turnStarting(other, repo); await later(); const mine = snapshots.turnStarting(agent, repo); await mine; await later(); await cut(snapshots, repo); await later(); await snapshots.turnEnded(agent, repo);
+        expect(await snapshots.turnChanged(agent, repo, 0)).toBeNull(); const since = Date.now(); await later(); await turn(agent, 'alone\n'); expect(await snapshots.turnChanged(agent, repo, since)).toBe(true);
+      }
+    });
+    it('counts a turn whose start was not seen from the last thing known of its channel', async () => {
+      const { snapshots, repo, turn } = await shared(); await turn(agent, 'agent edit\n'); await snapshots.turnEnded(other, repo); expect(await snapshots.turnChanged(agent, repo, 0)).toBeNull();
+      const late = fixture(); await late.snapshots.started(agent, late.repo); await later(); await late.snapshots.turnStarting(agent, late.repo); late.write('src/edit.txt', 'x\n'); await late.snapshots.turnEnded(agent, late.repo); await late.snapshots.turnEnded(other, late.repo);
+      expect(await late.snapshots.turnChanged(agent, late.repo, 0)).toBeNull();
+    });
+    it('a message another channel refused, or one it only started for, is no turn', async () => {
+      const { snapshots, repo, turn } = await shared(); await snapshots.turnStarting(other, repo); snapshots.turnNotStarted(other.id); await later(); await turn(agent, 'agent edit\n'); expect(await snapshots.turnChanged(agent, repo, 0)).toBe(true);
+      const since = Date.now(); await later(); await snapshots.turnStarting(agent, repo); await snapshots.started(other, repo); await snapshots.turnEnded(agent, repo); expect(await snapshots.turnChanged(agent, repo, since)).toBe(false);
+    });
+    it('is not disturbed by a channel at work in another repository', async () => {
+      const { snapshots, repo, turn } = await shared(); const elsewhere = fixture(); await snapshots.started(other, elsewhere.repo); await snapshots.turnStarting(other, elsewhere.repo); await later(); await turn(agent, 'agent edit\n'); expect(await snapshots.turnChanged(agent, repo, 0)).toBe(true);
+    });
+    it('cannot tell once the other’s turns of that time, or its own, are no longer kept', async () => {
+      const { snapshots, repo, turn } = await shared(); await turn(agent, 'agent edit\n'); const since = Date.now(); await later();
+      for (let count = 0; count < 22; count++) { await snapshots.turnStarting(other, repo); await snapshots.turnEnded(other, repo); } expect(await snapshots.turnChanged(agent, repo, 0)).toBeNull(); expect(await snapshots.turnChanged(other, repo, 0)).toBeNull();
+      await later(); await turn(agent, 'again\n'); expect(await snapshots.turnChanged(agent, repo, since)).toBe(true);
+    });
   });
 
   it('knows when a channel is mid-turn', () => {

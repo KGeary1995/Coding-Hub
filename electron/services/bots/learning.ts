@@ -167,6 +167,15 @@ export class BotLearning {
     return data.entries.filter((item): item is Entry & { after: LessonState } => item.kind === 'lesson' && item.action === 'saved' && !undone.has(item.id) && Boolean((item.after as LessonState | null)?.lessons?.length));
   }
   /**
+   * The lessons in effect by the note that holds them, for the bot's prompt: from the list, not the note's text, as a bot
+   * can write a note itself and only what is listed was screened. None when the list cannot be read.
+   */
+  byNote(botId: string): Map<string, string[]> {
+    try { return new Map(this.live(this.read(botId)).flatMap(({ after }) => after.noteId ? [[after.noteId, after.lessons!]] : [])); } catch { return new Map(); }
+  }
+  /** A listed lesson as the prompt may hold it: screened again, as the list can be changed by hand; null when it may not. */
+  shown(lesson: string): string | null { const screened = screenLearned(lesson); return 'blocked' in screened ? null : screened.text; }
+  /**
    * A copy of a bot takes its lessons in effect (docs/bots.md, section 21): each is written as a NEW memory note under the
    * copy's own key (notes are immutable and belong to one bot), and listed in the copy's ledger as saved. Lessons that
    * wait for the person, were dismissed or were undone stay behind, and so does whether the source learns. How many came.

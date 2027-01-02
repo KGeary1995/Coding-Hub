@@ -98,9 +98,9 @@ describe('the Bots page’s teams', () => {
     expect(draw({ bot: scout, panelOpen: true })).toContain('<div class="bot-teams panel-open">'); expect(draw({ bot: scout, panelOpen: true })).toContain('aria-expanded="true">Details');
     expect(html).toContain('<button type="button" class="bot-scrim" aria-label="Close details" tabindex="-1"></button>');
   });
-  it('says plainly that a Gemini CLI bot has no chat, and what Pause and the one switch hold', () => {
+  it('shows a Gemini CLI bot’s chat as any other’s, and what Pause and the one switch hold', () => {
     const gemini = draw({ team: teams[0], bot: quill });
-    expect(gemini).not.toContain('Open chat'); expect(gemini).toContain('Quill has no chat: Trace runs no chat for a Gemini CLI bot. It works through its routines, each as a task in a new channel.'); expect(gemini).not.toContain('<textarea');
+    expect(gemini).not.toContain('has no chat'); expect(gemini).toContain('data-bot-chat="c"'); expect(gemini).toContain('<textarea');
     expect(gemini).toContain(PAUSED_NOTE); expect(gemini).toContain('Resume</button>'); expect(gemini).toContain('<p>Paused</p>');
     const all = draw({ bot: scout, data: { bots, pausedAll: true } });
     expect(all).toContain(PAUSED_ALL_RUN); expect(all).not.toContain(PAUSED_NOTE); expect(all).toMatch(/aria-label="Run now, Morning check" disabled="" title="Every bot is paused: resume them to run"/);
@@ -146,7 +146,7 @@ describe('the details beside a bot', () => {
   it('shows the team’s file review choice only for its current lead', () => {
     const lead: BotView = { ...scout, lead: true };
     const team = { ...teams[1], lead: lead.id, fileReviewer: lead.id };
-    expect(desk('about', { bot: lead, team })).toMatch(/<input type="checkbox" checked=""\/>Let Scout decide verified file requests/);
+    expect(desk('about', { bot: lead, team })).toMatch(/<label class="ui-check"><input type="checkbox" checked=""\/>Let Scout decide verified file requests/);
     expect(desk('about', { bot: lead, team })).toContain('Let Scout review read-only Git checks');
     expect(desk('about', { bot: lead, team: { ...team, fileReviewer: undefined } })).not.toContain('read-only Git checks');
     expect(desk('about', { bot: lead, team: { ...team, fileReviewer: undefined } })).toContain('<input type="checkbox"/>Let Scout decide');
@@ -187,7 +187,7 @@ describe('the details beside a bot', () => {
     expect(editing).toContain('<label class="ui-field">What should Scout do, in your own words?<textarea id="bot-job" rows="6" maxLength="20000">Lead the team.</textarea></label>'); expect(editing).toContain('>Cancel</button><button class="button primary small">Save</button>'); expect(editing).not.toContain('bot-job-edit');
     const own = panel(desk('about', { team: teams[2], bot: view('d', 'Solo', { folder: { kind: 'own' }, permissions: 'full', routineLevel: 'edits', budgets: { runsPerDay: 1, minutesPerRun: 1 }, engine: { engine: 'codex', model: 'gpt-x' }, discord: { on: true, full: false, handoffs: false, channel: 'solo', note: null, talk: true, level: 'ask', minutes: 15 }, handoff: { acceptsFrom: ['a'], instruction: '', target: 'chat', paused: false, routineId: 'h' } } as Partial<BotView>) }), 'about');
     expect(own).toContain('No job written yet. Edit says what Solo should do.'); expect(own).toContain('<dd>Its own folder, with its own memory</dd>'); expect(own).toContain('<dd>gpt-x</dd>'); expect(own).toContain('Its chat: Full access<small>Its routines: Allow edits</small>'); expect(own).toContain('1 run a day, 1 minute each');
-    expect(own).toContain('Posts to Discord in #solo.'); expect(own).toContain('Takes jobs from Scout.'); expect(own).toContain('No skills yet.');
+    expect(own).toContain('Posts to Discord in #solo; you can write to it there.'); expect(own).toContain('Takes jobs from Scout.'); expect(own).toContain('No skills yet.');
     // Not in a project: no role or lead; Copy to a team, and Remove without "from the team".
     expect(own).toContain('<h4>Not in a project</h4>'); expect(own).toMatch(/<button type="button" class="button secondary small"><svg[^>]*>.*?<\/svg>Copy to a team<\/button>/); expect(own).toContain('>Remove Solo</button>'); expect(own).not.toContain('team lead');
   });
@@ -361,6 +361,11 @@ describe('teams with a record: a pause, a lead, and no bots yet (section 21)', (
     const about = (bot: BotView) => renderToStaticMarkup(<BotDesk bot={bot} team={list[0]} data={{ bots: [lead, reviewer], pausedAll: false }} learned={{ on: true, items: [] }} runs={[]} tab="about" busy={false} started={null} local="UTC" agentName={() => 'Claude Code'} actions={actions} />);
     expect(about(lead)).toContain('<dt>Role</dt><dd>Team lead<small>Scout leads the App team. The lead answers what you ask in the team room, or hands it to the right bot.</small></dd>'); expect(about(lead)).toContain('>Stop leading the team</button>');
     expect(about(reviewer)).toContain('<dt>Role</dt><dd>Reviewer<small>Scout leads the App team. The lead answers what you ask in the team room, or hands it to the right bot.</small></dd>'); expect(about(reviewer)).toContain('>Lead the team instead of Scout</button>');
+  });
+  it('says under About that a Claude Code, Codex or Gemini CLI bot can be written to in its Discord channel, and no other', () => {
+    const about = (engine: BotView['engine']) => renderToStaticMarkup(<BotDesk bot={{ ...scout, engine, discord: { on: true, full: false, handoffs: false, channel: 'scout', note: null, talk: true, level: 'ask', minutes: 15 } } as BotView} team={teams[1]} data={{ bots, pausedAll: false }} learned={{ on: true, items: [] }} runs={[]} tab="about" busy={false} started={null} local="UTC" agentName={() => 'Codex'} actions={actions} />);
+    for (const engine of ['claude', 'codex', 'gemini'] as const) expect(about({ engine, model: '' })).toContain('Posts to Discord in #scout; you can write to it there.');
+    expect(about({ engine: 'custom', agent: 'hermes', model: '' })).toContain('Posts to Discord in #scout.');
   });
   it('keeps Team actions and Add a bot in reach at every width, each with its whole name', () => {
     const css = readFileSync(resolve(__dirname, '../../styles/bots.css'), 'utf8');

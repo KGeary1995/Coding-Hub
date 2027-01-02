@@ -506,9 +506,17 @@ describe('a request with @names', () => {
     expect(await env.notes()).toEqual(['Vera is paused and did not see this.']);
   });
 
-  it('says plainly that a Gemini CLI bot cannot take requests here', async () => {
+  it('asks Gemini CLI bots as any other: by name, as the lead, and for a job the lead hands on', async () => {
+    const env = setup(); const { Scout, Vera } = await env.team(); const gemini = { engine: { engine: 'gemini' as const, model: '' } }; await env.set(Vera.id, { ...gemini, instructions: 'Read the docs first.' }); await env.set(Scout.id, gemini);
+    await env.send('@Vera look'); expect(env.to(Vera.chatSessionId)).toHaveLength(1); expect(await env.notes()).toEqual([]);
+    expect(env.to(Vera.chatSessionId)[0].message).toContain('Your instructions as Vera:'); expect(env.to(Vera.chatSessionId)[0].message).toContain('Read the docs first.'); await env.reply(Vera.chatSessionId, 'Looked.');
+    await env.send('Who checks it?'); expect(env.to(Scout.chatSessionId)).toHaveLength(1); await env.reply(Scout.chatSessionId, 'Vera does.\nHandoff: Vera: check it');
+    expect(env.to(Vera.chatSessionId)).toHaveLength(2); expect(env.to(Vera.chatSessionId)[1].message).toContain('check it'); expect(env.turns.at(-1)!.level).toBe('ask');
+  });
+  it('puts a Gemini CLI bot on a panel, at Ask and strict, and keeps it out of a daily review, which needs runs on their own', async () => {
     const env = setup(); const { Vera } = await env.team(); await env.set(Vera.id, { engine: { engine: 'gemini', model: '' } });
-    await env.send('@Vera look'); expect(env.delivered).toEqual([]); expect(await env.notes()).toEqual(['Vera is a Gemini CLI bot, which has no chat in Trace, so it cannot take requests here.']);
+    await env.send('/panel @Vera @Tess review the change'); expect(env.to(Vera.chatSessionId)).toHaveLength(1); expect(env.turns).toHaveLength(2); expect(env.turns.every((turn) => turn.strict && turn.level === 'ask')).toBe(true);
+    expect(await refused(env.send('/daily 09:00 @Vera @Tess check study.md:1'))).toMatchObject({ code: 'PANEL_TEAM' });
   });
 });
 

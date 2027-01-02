@@ -75,11 +75,13 @@ function outside(word: string, folder: string): boolean {
  * (`w`, `e`, `s///e`), and so could another option (`-i`, `-f`), wherever it stands. A file is inside by its name alone here: a link is
  * for whoever can read the disk (`allowedAlone`'s `mayPrint`). None is standard input (`-`), which would wait, or a variable of PowerShell's (`@name`).
  */
-function printedFiles(words: readonly string[], folder: string): string[] | null {
-  if (!/[^\\/]/.test(folder)) return null; const scripts: string[] = []; let at = 0;
+function printedFiles(words: readonly string[], folder: string): readonly string[] | null {
+  const scripts: string[] = []; let at = 0;
   if (words[0] === '-e') for (; words[at] === '-e'; at += 2) scripts.push(words[at + 1] ?? ''); else scripts.push(words[at++] ?? '');
-  const files = words.slice(at); return scripts.every((script) => /^(?:\d+(?:,(?:\d+|\$))?|\$)p$/.test(script)) && files.length > 0 && files.every((file) => /^[^-@]/.test(file) && !outside(file, folder)) ? files : null;
+  return scripts.every((script) => /^(?:\d+(?:,(?:\d+|\$))?|\$)p$/.test(script)) ? filesInside(words.slice(at), folder) : null;
 }
+/** The words as files inside `folder` by their names, at least one and no option among them, or null. */
+const filesInside = (files: readonly string[], folder: string): readonly string[] | null => /[^\\/]/.test(folder) && files.length > 0 && files.every((file) => /^[^-@]/.test(file) && !outside(file, folder)) ? files : null;
 /**
  * Whether a word of a `gh` command may name another repository than the one it runs in: `-R`, `--repo`, a pull request's or an
  * issue's web address, or a search of a repository, an owner or an organization. The computer's sign-in may read private
@@ -121,7 +123,8 @@ export const toolAsked = (engine: string, tool: string) => engine !== 'claude' &
  */
 export function allowedAlone(rules: readonly string[], tool: string, input: unknown, folder = '', repos: readonly string[] = [], mayPrint: (files: readonly string[]) => boolean = () => false): boolean {
   if (tool !== 'Bash' && tool !== 'Shell') return !tool.startsWith('Bash(') && rules.includes(tool);
-  const asked = input as { command?: unknown; run_in_background?: unknown } | null; const given = asked?.command; if (typeof given !== 'string' || asked!.run_in_background) return false;
+  // Gemini CLI says its command as `CommandLine`; one that says both, and not the same, is `beyond` (acp-stream.ts).
+  const asked = input as { command?: unknown; CommandLine?: unknown; run_in_background?: unknown } | null; const given = asked?.command ?? asked?.CommandLine; if (typeof given !== 'string' || asked!.run_in_background) return false;
   const windows = WINDOWS.exec(given); if (windows && /[^\n\x20-\x7e]/.test(given)) return false;
   // An added agent does not say which shell it uses: on Windows, by the folder, it may be PowerShell. Claude Code's Bash never is.
   const unnamed = tool === 'Shell' && /^(?:[A-Za-z]:|[\\/]{2})/.test(folder);
@@ -133,6 +136,7 @@ export function allowedAlone(rules: readonly string[], tool: string, input: unkn
   const named = rules.filter((rule) => { if (!rule.startsWith('Bash(')) return false; const [name] = allowedCommands([rule]); return starts(name) && (rule.endsWith(':*)') || words.length === name.split(' ').length); });
   if (!named.length) return false; const all = words.map((word) => word.text);
   if (starts('sed')) { const files = starts('sed -n') ? printedFiles(all.slice(2), folder) : null; return files !== null && mayPrint(files); }
+  if (starts('cat')) { const files = filesInside(all.slice(1), folder); return files !== null && mayPrint(files); }
   const build = !named.some((rule) => !BUILD_RULES.includes(rule));
   if (build && starts('git commit')) { const files = commitFiles(all.slice(2)); return files !== null && !files.some((word) => outside(word, folder)); }
   if (all.some((word) => /^--watch/.test(word) && !word.endsWith('=false'))) return false;
@@ -154,6 +158,11 @@ export function allowedAlone(rules: readonly string[], tool: string, input: unkn
 export const BUILD_RULES: readonly string[] = [...safeActionRules(), ...['git switch -c', 'git checkout -b', 'git add', 'git commit'].map((command) => `Bash(${command}:*)`)];
 /** Printing lines of files in the bot's own folder (`printedFiles`), on every such message, as its own tools read those files anyway. A rule of the list, so the bot is told of it, and what else uses `allowedAlone` (gh-check.ts) has none of it. */
 export const PRINT_RULE = 'Bash(sed -n:*)';
+/**
+ * What Trace accepts by itself in a Codex turn from Discord, where Codex asks even to print a file (docs/bots.md, 19.1): printing
+ * files, and these exact commands with nothing added. Few on purpose: an accepted command may run outside Codex's sandbox.
+ */
+export const READ_RULES: readonly string[] = [PRINT_RULE, 'Bash(cat:*)', 'Bash(ls)', 'Bash(pwd)', 'Bash(git status)', 'Bash(git status --short)', 'Bash(git rev-parse HEAD)'];
 /** What the bot is told of it beforehand, with the commands it may run. `builds`: it may change files in its own copy. */
 export function aloneNote(rules: readonly string[], builds = false): string {
   const commands = allowedCommands(rules.filter((rule) => rule.startsWith('Bash(')));

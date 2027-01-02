@@ -86,7 +86,7 @@ Trace restarted and you did not expect it: `host-health.json` also has `update-d
 
 **Fix:** stop what it names, or wait for it. A terminal channel holds an update only when the background runner does not keep it (**Settings → General**, or a copy run from source); a chat only with **Start channels again when Trace opens** off; a Round Table always. Asked for from another computer or a phone, the answer has only the kinds and how many: look at Trace there for the names.
 
-**If an automatic check did not run again after a restart:** it runs about 30 seconds after Trace opens, and not when the files are as they were at the last check, **Check the project after each agent turn** is off, or Trace ended without quitting. `due-checks-failed` in `host-health.json` means the list could not be written.
+**If an automatic check did not run again after a restart:** it runs about 30 seconds after Trace opens (after its window is first opened, when an update installed on quit started Trace out of sight), and not when the files are as they were at the last check, **Check the project after each agent turn** is off, or Trace ended without quitting. `due-checks-failed` in `host-health.json` means the list could not be written.
 
 ### `~/.coding-hub/crash-dumps` fills up
 

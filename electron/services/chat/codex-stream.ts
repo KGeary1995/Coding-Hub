@@ -15,6 +15,8 @@ const text = (value: unknown) => typeof value === 'string' ? value : '';
 // Windows Codex displays PowerShell with single or doubled path separators.
 // Recognize only the complete wrapper. Keep the original command visible alongside each reviewer.
 const WINDOWS_SHELL = /^"C:\\{1,2}Windows\\{1,2}System32\\{1,2}WindowsPowerShell\\{1,2}v1\.0\\{1,2}powershell\.exe" (?:-NoProfile )?-Command '([^']+)'$/;
+/** What Trace calls Codex's own requests, and a question: a server's tool of such a name is not taken for one (a command Trace may accept by itself). */
+const TRACE_NAMES = ['Shell', 'Bash', 'File changes', 'AskUserQuestion'];
 /** What of a request to run a command says only which command, where and why; anything else asks for more. */
 const COMMAND_KEYS = ['threadId', 'turnId', 'itemId', 'command', 'cwd', 'reason', 'commandActions', 'approvalId', 'kind', 'startedAtMs', 'environmentId', 'availableDecisions', 'proposedExecpolicyAmendment'];
 /** Whether a folder an agent names is the chat's own, however it writes the path (Windows: either slash, any case), or really one in it: a link may lead out. */
@@ -64,6 +66,8 @@ export class CodexStream implements ChatStream {
   });
   private approvals = new Map<string, { id: number | string; method: string; file?: FileRequest; item?: string }>();
   private edits = new Map<string, FileRequest>();
+  /** The files of each edit under way, by its item: Codex's request to approve one names only the item. */
+  private changing = new Map<string, string[]>();
   pendingFile(id: string) {
     const pending = this.approvals.get(id);
     return this.active && !this.stopAsked && !this.strict && !this.readOnly && !this.options.forkOf && pending?.item && this.edits.get(pending.item) === pending.file ? pending.file : undefined;
@@ -87,6 +91,7 @@ export class CodexStream implements ChatStream {
   private turning = false;
   /** Also one Codex began by itself, which opens no reply of Trace's. */
   atWork() { return this.turning; }
+  onward?: () => void;
   /**
    * Messages sent while a turn runs, by the id Trace gives each. Checked against codex-cli 0.171 (2026-12-05): turn/steer
    * (threadId, expectedTurnId, clientUserMessageId, input) answers `{ turnId }` and the message joins that turn; Codex
@@ -133,7 +138,7 @@ export class CodexStream implements ChatStream {
    */
   private allowsAll() { return this.level === 'full' && !this.strict && !this.readOnly && !this.options.forkOf; }
   private strict = false;
-  /** A capped review must not inherit a permissive Codex profile, even if the level already says Ask. */
+  /** A capped review, or a turn from Discord, must not inherit a permissive Codex profile, even if the level already says Ask. Its requests offer no "for this session" (canAllowEdits): Codex would keep that past the turn. */
   strictAsk(on: boolean) { this.strict = on; this.policyChanged = true; }
   private asking = false;
   /** At Ask only: read-only, asking for the rest, instead of the person's own settings (or, for a thread started at another level, editing the project unasked). */
@@ -237,13 +242,13 @@ export class CodexStream implements ChatStream {
     // error); one Codex interrupted itself (after a declined request) keeps its own word.
     const stopped = error === 'Interrupted.' ? this.stopAsked : null; this.stopAsked = null;
     if (!this.steered.size) { const open = this.followUps.open; this.emit(stopped ? { type: 'done', isError, error: STOPPED, stopped } : { type: 'done', isError, error, ...(open.length ? { open } : {}) }); return; }
-    for (const message of this.steered.values()) if (message.state === 'joined') message.state = 'waiting';
+    this.onward?.(); for (const message of this.steered.values()) if (message.state === 'joined') message.state = 'waiting';
     if (isError) this.emit({ type: 'notice', text: `${error === 'Interrupted.' ? 'Stopped.' : error} Codex goes on with the message you sent since.` });
     this.next();
   }
   /** The turn has an id (from turn/start's reply or the turn/started notification): a Stop pressed meanwhile applies, and messages sent meanwhile join it. */
   private started(turnId: string) {
-    if (this.turnId === turnId) return; this.edits.clear(); this.turnId = turnId;
+    if (this.turnId === turnId) return; this.edits.clear(); this.changing.clear(); this.turnId = turnId;
     if (this.interruptWanted) { this.interruptWanted = false; this.interrupt(this.stopAsked ?? 'you'); }
     else this.steer();
   }
@@ -271,11 +276,11 @@ export class CodexStream implements ChatStream {
     else { this.stopAsked = null; if (this.queued.length) { this.queued.splice(0); this.emit({ type: 'done', isError: true, error: 'Stopped before Codex had opened the conversation.' }); } }
   }
   close() { this.followUps.close(); this.closeTurn(); }
-  private closeTurn() { this.edits.clear(); this.questions.close(); for (const requestId of this.approvals.keys()) this.emit({ type: 'permission-done', requestId }); this.approvals.clear(); }
+  private closeTurn() { this.edits.clear(); this.changing.clear(); this.questions.close(); for (const requestId of this.approvals.keys()) this.emit({ type: 'permission-done', requestId }); this.approvals.clear(); }
 
   /** As ClaudeStream.save: every field is here or must be empty (chat-tape.test.ts compares them all). */
   save(): StreamState | null {
-    if (!this.threadId || this.failed || this.turning || this.turnId || this.calls.size || this.queued.length || this.steered.size || this.edits.size || this.awaiting()) return null;
+    if (!this.threadId || this.failed || this.turning || this.turnId || this.calls.size || this.queued.length || this.steered.size || this.edits.size || this.changing.size || this.awaiting()) return null;
     const { nextId, approvalNumber, asyncNumber, threadId, active, interruptWanted, stopAsked, readOnly, policyChanged, level, own, applied, strict, asking, choice } = this;
     return { nextId, approvalNumber, asyncNumber, threadId, active, interruptWanted, stopAsked, readOnly, policyChanged, level, own, applied, strict, asking, choice, use: this.use.save() };
   }
@@ -320,18 +325,18 @@ export class CodexStream implements ChatStream {
           (params.availableDecisions == null || (Array.isArray(params.availableDecisions) && params.availableDecisions.includes('accept'))) &&
           Object.entries(params).every(([key, value]) => value == null || COMMAND_KEYS.includes(key)) && panelRead(command);
         const beyond = Boolean(params.cwd && (climbs(text(params.cwd)) || !withinFolder(text(params.cwd), this.options.cwd))) || (params.kind != null && params.kind !== 'command') || (params.environmentId != null && params.environmentId !== 'local') || Object.entries(params).some(([key, value]) => value != null && !COMMAND_KEYS.includes(key));
-        if (!auto) this.emit({ type: 'permission', requestId, toolName: 'Shell', description: text(params.reason) || command, input: { command, ...(groupable ? { panelReadDirectory: this.options.cwd, panelGitRead: groupable } : {}) }, canAllowEdits: true, ...(beyond ? { beyond: true as const } : {}), ...(text(params.cwd) && params.cwd !== this.options.cwd ? { folders: [text(params.cwd)] } : {}) });
+        if (!auto) this.emit({ type: 'permission', requestId, toolName: 'Shell', description: text(params.reason) || command, input: { command, ...(groupable ? { panelReadDirectory: this.options.cwd, panelGitRead: groupable } : {}) }, canAllowEdits: !this.strict, ...(beyond ? { beyond: true as const } : {}), ...(text(params.cwd) && params.cwd !== this.options.cwd ? { folders: [text(params.cwd)] } : {}) });
       } else if (method === 'item/fileChange/requestApproval' || method === 'applyPatchApproval') {
         const exact = method === 'item/fileChange/requestApproval' && this.options.approvalScope && fileApproval.safeParse(params).success &&
           params.threadId === this.threadId && params.turnId === this.turnId;
         const item = exact ? text(params.itemId) : undefined;
         this.approvals.set(requestId, { id: message.id as number | string, method, item, file: item ? this.edits.get(item) : undefined });
-        const files = Object.keys(record(params.fileChanges ?? params.changes));
-        if (!auto) this.emit({ type: 'permission', requestId, toolName: 'File changes', description: text(params.reason) || (files.length ? files.map((file) => file.split(/[\\/]/).pop()).join(', ') : 'Edit files in this project'), input: { files }, canAllowEdits: true });
+        const named = Object.keys(record(params.fileChanges ?? params.changes)); const files = named.length ? named : this.changing.get(text(params.itemId)) ?? [];
+        if (!auto) this.emit({ type: 'permission', requestId, toolName: 'File changes', description: text(params.reason) || (files.length ? files.map((file) => file.split(/[\\/]/).pop()).join(', ') : 'Edit files in this project'), input: { files }, canAllowEdits: !this.strict, ...(params.grantRoot != null ? { beyond: true as const } : {}) });
       } else if (method === 'mcpServer/elicitation/request' && record(params._meta).codex_approval_kind === 'mcp_tool_call') {
         // An MCP tool call to approve (Codex 0.172): answered as an elicitation. Declining it with an error read as "user rejected".
         const meta = record(params._meta); this.approvals.set(requestId, { id: message.id as number | string, method });
-        if (!auto) this.emit({ type: 'permission', requestId, toolName: meta.tool_name === 'AskUserQuestion' ? 'MCP tool' : text(meta.tool_name) || 'MCP tool', description: text(params.message), input: record(meta.tool_params), canAllowEdits: false });
+        if (!auto) this.emit({ type: 'permission', requestId, toolName: TRACE_NAMES.includes(text(meta.tool_name)) ? 'MCP tool' : text(meta.tool_name) || 'MCP tool', description: text(params.message), input: record(meta.tool_params), canAllowEdits: false });
       } else this.line({ id: message.id, error: { code: -32601, message: `Trace does not handle ${method}.` } });
       if (auto && this.approvals.has(requestId)) { this.quiet = true; try { this.answer(requestId, true); } finally { this.quiet = false; } }
       return;
@@ -355,7 +360,8 @@ export class CodexStream implements ChatStream {
     }
     if (method === 'item/started' || method === 'item/completed') {
       const item = record(params.item); const id = text(item.id);
-      this.edits.delete(id);
+      this.edits.delete(id); this.changing.delete(id);
+      if (method === 'item/started' && item.type === 'fileChange' && id && Array.isArray(item.changes)) this.changing.set(id, item.changes.map(record).flatMap((change) => { const kind = record(change.kind); return [text(change.path), text(kind.movePath) || text(kind.move_path)]; }).filter(Boolean));
       if (method === 'item/started' && item.type === 'fileChange' && id && this.turnId && params.turnId === this.turnId && params.threadId === this.threadId) {
         const file = codexFile(item.changes); if (file) this.edits.set(id, file);
       }

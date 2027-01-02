@@ -242,11 +242,15 @@ const OPEN_CHECK_MS = 5000;
  * A channel's last turn: when it started and the files then (its `before` snapshot), and the files at its end once
  * snapshotted. `ending`: its end's snapshot is still to come (or failed). `unsure`: its start is not known: it ended twice
  * with no start between, or its start's snapshot read the files after TurnGate stopped waiting and let the message go.
- * `ended`: when its end was reported.
+ * `ended`: when its end was reported. `landed`: when the files at its end were read. `begun`: a message or Enter started it;
+ * without, it is the channel's start, and a turn only if one ended since. `over`: when its channel stopped working on it
+ * with no end reported (stopped, a failed reply, an Enter that started nothing).
  */
-interface TurnFiles { from: number; start: string; end?: string; ending?: boolean; unsure?: boolean; ended?: number }
-/** How many of a channel's earlier turns are kept for turnChanged's `since`. */
-const TURNS_KEPT = 20;
+interface TurnFiles { root: string; from: number; start: string; end?: string; ending?: boolean; unsure?: boolean; ended?: number; landed?: number; begun?: boolean; over?: number }
+/** When a channel was at work in a repository (turnChanged). */
+interface Span { root: string; from: number; to: number }
+/** How many of a channel's earlier turns are kept for turnChanged, and how many of closed channels'. */
+const TURNS_KEPT = 20; const CLOSED_KEPT = 200;
 interface Deps {
   publish(status: UndoStatus): void; settleMs?: number; /** Tests keep fewer (SNAPSHOT_KEEP). */ keep?: number;
   /** The run's own signals say its agent is mid-turn (PtyManager.midTurn), whether or not the turn started through Trace's gate. */
@@ -267,11 +271,11 @@ export class TurnSnapshots {
   /** By channel, a turn's end whose snapshot is not taken yet (or was let go): `status` waits for it. */ private landing = new Map<string, Promise<void>>();
   private lastOutput = new Map<string, number>(); private working = new Set<string>(); private open = new Set<string>();
   private openChecks = new Map<string, ReturnType<typeof setInterval>>();
-  /** Per repository, when each channel's files were last snapshotted (a turn's start or end): turns that overlapped (turnChanged). */
-  private recorded = new Map<string, Map<string, number>>();
+  /** When channels closed since were at work, and up to when that is no longer kept (turnChanged). */
+  private closed: Span[] = []; private closedBefore = 0;
   /** Each channel's last turn as its snapshots saw it (turnChanged). */
   private turns = new Map<string, TurnFiles>(); /** When each channel's turn start was asked for (turnStarting). */ private asked = new Map<string, number>();
-  /** Each channel's turns before its last, the latest last (turnChanged's `since`). */
+  /** Each channel's turns before its last, the latest last (turnChanged). */
   private earlier = new Map<string, TurnFiles[]>();
   constructor(private deps: Deps) {}
   /** A snapshot, undo or redo is under way (updates and backups wait for it). */
@@ -316,12 +320,17 @@ export class TurnSnapshots {
     clearInterval(this.openChecks.get(sessionId));
     const timer = setInterval(() => {
       if (this.open.has(sessionId) && (this.busy(sessionId) || this.deps.midTurn?.(sessionId))) return;
-      this.open.delete(sessionId); clearInterval(timer); if (this.openChecks.get(sessionId) === timer) this.openChecks.delete(sessionId);
+      this.cut(sessionId); this.open.delete(sessionId); clearInterval(timer); if (this.openChecks.get(sessionId) === timer) this.openChecks.delete(sessionId);
     }, this.deps.openCheckMs ?? OPEN_CHECK_MS);
     timer.unref?.(); this.openChecks.set(sessionId, timer);
   }
   /** The message that was to start a turn was refused (an empty chat message, a stopped channel): the next one starts it. */
-  turnNotStarted(sessionId: string) { this.open.delete(sessionId); }
+  turnNotStarted(sessionId: string) { this.cut(sessionId); this.open.delete(sessionId); }
+  /** The channel is no longer at work, with no turn's end reported (yet): what it did until now still counts (turnChanged). Before its flags go. */
+  private cut(sessionId: string) {
+    const turn = this.turns.get(sessionId); if (!turn) return; const working = this.open.has(sessionId) || this.working.has(sessionId);
+    if (working || (turn.ended === undefined && turn.over === undefined && (turn.begun || this.busy(sessionId)))) turn.over = Date.now();
+  }
   private cancelSettle(sessionId: string) { const pending = this.timers.get(sessionId); if (pending) { clearTimeout(pending.timer); this.timers.delete(sessionId); pending.done(); } }
   /** A turn ended: a snapshot once its last writes have landed (a later end in the same channel replaces this one). */
   turnEnded(channel: SnapshotChannel, folder: string): Promise<void> {
@@ -342,15 +351,17 @@ export class TurnSnapshots {
       await run(repo, ['update-ref', '-d', redoRef(sessionId)]).catch(() => {}); await run(repo, ['update-ref', '-d', redoFromRef(sessionId)]).catch(() => {});
       for (const old of list.slice(0, Math.max(0, list.length + 1 - (this.deps.keep ?? SNAPSHOT_KEEP)))) await run(repo, ['update-ref', '-d', old.ref]);
     }
-    let channels = this.recorded.get(root); if (!channels) this.recorded.set(root, channels = new Map()); channels.set(sessionId, at);
     const turn = this.turns.get(sessionId); const asked = this.asked.get(sessionId); this.asked.delete(sessionId);
     const late = asked !== undefined && read - asked > TURN_WAIT_MS;
     if (kind === 'before') {
       // A pending end-of-turn snapshot is this one (turnStarting): the last turn ended with these files, unless this read was late.
-      if (turn) { if (turn.ending) { turn.end = tree; turn.ending = false; if (late) turn.unsure = true; } this.earlier.set(sessionId, [...(this.earlier.get(sessionId) ?? []), turn].slice(-TURNS_KEPT)); }
-      this.turns.set(sessionId, { from: at, start: tree, ...(late ? { unsure: true } : {}) });
+      if (turn) { if (turn.ending) { turn.end = tree; turn.landed = read; turn.ending = false; if (late) turn.unsure = true; } if (turn.begun && turn.ended === undefined) turn.over ??= at; this.earlier.set(sessionId, [...(this.earlier.get(sessionId) ?? []), turn].slice(-TURNS_KEPT)); }
+      // A late one's message went before this read, so it began when it was asked for; one already over has no later end to wait for.
+      this.turns.set(sessionId, { root, from: late ? asked! : at, start: tree, ...(late ? { unsure: true } : {}), ...(asked !== undefined ? { begun: true, ...(this.open.has(sessionId) ? {} : { over: read }) } : {}) });
     }
-    else if (kind === 'after' && turn) { turn.end = tree; turn.ending = false; }
+    else if (kind === 'after' && turn) { turn.end = tree; turn.landed = read; turn.ending = false; }
+    // Its start was never snapshotted: it may have begun at any time before.
+    else if (kind === 'after') this.turns.set(sessionId, { root, from: 0, start: tree, end: tree, ended: at, landed: read, unsure: true });
     this.deps.publish(await this.statusOf(repo, sessionId));
   }
   /**
@@ -358,17 +369,40 @@ export class TurnSnapshots {
    * turn did): its snapshots before and after that turn differ. With `since`, every turn of the channel whose end was
    * reported then or later counts, as the checks cover all changes since their last run: an edit in one turn and a
    * quick answer in the next is still this channel's change. Null when it cannot be told: no Git, no such turn, one's
-   * end not snapshotted (yet), its start not known (`unsure`), or another channel in the repository snapshotted or at
-   * work since the first began, since snapshots hold the whole folder and that agent's changes would look like this one's.
+   * end not snapshotted (yet), its start not known (`unsure`), or another channel in the repository at work during one of
+   * them (spans), since snapshots hold the whole folder and that agent's changes would look like this one's. A turn lasts
+   * until its end is snapshotted, so one that begins before then overlaps it. Null too when turns of that time may no
+   * longer be kept. `landed` (Trace is quitting): an end still being snapshotted is waited for, and who is at work is read before anything
+   * is waited for, as the quit stops the channels meanwhile and a stopped one no longer looks at work.
    */
-  async turnChanged(channel: SnapshotChannel, folder: string, since?: number): Promise<boolean | null> {
+  async turnChanged(channel: SnapshotChannel, folder: string, since?: number, landed = false): Promise<boolean | null> {
+    const atWork = (id: string) => this.open.has(id) || this.working.has(id) || this.timers.has(id) || Boolean(this.turns.get(id)?.ending) || Boolean(this.deps.midTurn?.(id));
+    const before = new Set(landed ? [...this.turns.keys()].filter(atWork) : []);
+    if (landed) for (let landing = this.landing.get(channel.id); landing; landing = this.landing.get(channel.id)) await landing;
     const last = this.turns.get(channel.id); if (!snapshotsFor(channel) || !last) return null;
-    const turns = since === undefined ? [last] : [...(this.earlier.get(channel.id) ?? []), last].filter((turn) => turn.ended !== undefined && turn.ended >= since);
+    const earlier = this.earlier.get(channel.id) ?? []; const turns = since === undefined ? [last] : [...earlier, last].filter((turn) => turn.ended !== undefined && turn.ended >= since);
     if (!turns.length || turns.some((turn) => turn.ending || turn.unsure || turn.end === undefined)) return null;
+    // Its own turns before the first kept one may have ended since too.
+    if (since !== undefined && earlier.length >= TURNS_KEPT && (earlier[0].ended ?? earlier[0].from) >= since) return null;
     const root = await snapshotRoot(folder); if (!root) return null;
-    const from = turns[0].from; const others = [...(this.recorded.get(root) ?? [])].filter(([id]) => id !== channel.id);
-    if (others.some(([id, at]) => at >= from || this.open.has(id) || this.working.has(id) || this.timers.has(id) || this.turns.get(id)?.ending || this.deps.midTurn?.(id))) return null;
+    const from = turns[0].from; if (from <= this.closedBefore) return null; const others: Span[] = [...this.closed];
+    for (const id of this.turns.keys()) {
+      if (id === channel.id) continue; const spans = this.spans(id, before.has(id) || atWork(id)); others.push(...spans);
+      const kept = this.earlier.get(id) ?? []; if (kept.length >= TURNS_KEPT && kept[0].from > from && spans.some((span) => span.root === root)) return null;
+    }
+    if (others.some((span) => span.root === root && turns.some((turn) => span.from <= turn.landed! && span.to >= turn.from))) return null;
     return turns.some((turn) => turn.end !== turn.start);
+  }
+  /** When a channel was at work, by the turns kept of it; without an end where it still is (`atWork`) or its end is not read yet. A start of the channel with no turn since is none. */
+  private spans(sessionId: string, atWork: boolean): Span[] {
+    const last = this.turns.get(sessionId); if (!last) return [];
+    const spans = [...(this.earlier.get(sessionId) ?? []), last].flatMap((turn) => {
+      const open = turn.ending || (turn === last && atWork && turn.ended === undefined); if (!open && turn.landed === undefined && turn.over === undefined) return [];
+      return [{ root: turn.root, from: turn.from, to: open ? Infinity : Math.max(turn.landed ?? 0, turn.over ?? 0) }];
+    });
+    // At work again with no start snapshotted (yet): since it was asked for, or else at any time since the last turn.
+    if (atWork && last.ended !== undefined) spans.push({ root: last.root, from: this.asked.get(sessionId) ?? last.landed ?? last.from, to: Infinity });
+    return spans;
   }
   private async statusOf(repo: Repo, sessionId: string): Promise<UndoStatus> {
     return { sessionId, available: true, canUndo: (await entries(repo, sessionId)).length >= 2, canRedo: Boolean(await redoCommit(repo, sessionId)) };
@@ -450,10 +484,13 @@ export class TurnSnapshots {
    */
   async forget(sessionId: string, folder: string | null): Promise<void> {
     this.cancelSettle(sessionId); clearInterval(this.openChecks.get(sessionId)); this.openChecks.delete(sessionId);
+    // When it was at work stays: another channel's turn of that time still cannot be told apart.
+    this.cut(sessionId); const now = Date.now(); this.closed.push(...this.spans(sessionId, false).map((span) => ({ ...span, to: Math.min(span.to, now) })));
+    for (const span of this.closed.splice(0, Math.max(0, this.closed.length - CLOSED_KEPT))) this.closedBefore = Math.max(this.closedBefore, span.to);
     for (const kept of [this.lastOutput, this.turns, this.asked, this.earlier]) kept.delete(sessionId); this.working.delete(sessionId); this.open.delete(sessionId);
     const root = folder ? await snapshotRoot(folder).catch(() => null) : null; if (!root) return;
     await this.serial(root, async () => {
-      const repo = await open(root); this.recorded.get(root)?.delete(sessionId);
+      const repo = await open(root);
       for (const entry of await entries(repo, sessionId)) await run(repo, ['update-ref', '-d', entry.ref]);
       await run(repo, ['update-ref', '-d', redoRef(sessionId)]).catch(() => {}); await run(repo, ['update-ref', '-d', redoFromRef(sessionId)]).catch(() => {});
     });
@@ -461,10 +498,10 @@ export class TurnSnapshots {
   activity(event: { type: string; sessionId: string }) {
     if (event.type === 'data') this.lastOutput.set(event.sessionId, Date.now());
     else if (event.type === 'attention') this.working.add(event.sessionId);
-    else if (event.type === 'answered' || event.type === 'started' || event.type === 'exit') { this.working.delete(event.sessionId); if (event.type !== 'answered') this.open.delete(event.sessionId); if (event.type === 'exit') this.lastOutput.delete(event.sessionId); }
+    else if (event.type === 'answered' || event.type === 'started' || event.type === 'exit') { if (event.type !== 'answered') this.cut(event.sessionId); this.working.delete(event.sessionId); if (event.type !== 'answered') this.open.delete(event.sessionId); if (event.type === 'exit') this.lastOutput.delete(event.sessionId); }
   }
   /** A chat's messages: busy from the person's message until the reply is done. */
-  chatActivity(sessionId: string, type: string) { if (type === 'user' || type === 'permission') this.working.add(sessionId); else if (type === 'done' || type === 'settled') { this.working.delete(sessionId); this.open.delete(sessionId); } }
+  chatActivity(sessionId: string, type: string) { if (type === 'user' || type === 'permission') this.working.add(sessionId); else if (type === 'done' || type === 'settled') { this.cut(sessionId); this.working.delete(sessionId); this.open.delete(sessionId); } }
   /** Whether the channel's agent is mid-turn: answering, asking for approval, or its terminal printed just now. */
   busy(sessionId: string) { return this.working.has(sessionId) || Date.now() - (this.lastOutput.get(sessionId) ?? 0) < QUIET_MS; }
 }

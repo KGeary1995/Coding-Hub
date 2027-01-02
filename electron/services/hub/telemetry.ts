@@ -380,7 +380,9 @@ export class TelemetryService {
     try {
       for (const request of read.requests) {
         if (request.row < state.baseline) continue;
-        const snapshot: Snapshot = { key: `gemini:${conversation}:${request.row}`, model: request.model, input: request.input, output: request.output, cached: request.cached, cacheWrite: request.cacheWrite, reasoning: request.thinking || null, context: null, day: request.at === null ? started : localDay(new Date(request.at * 1000)), ...(sub ? { sub: true as const } : {}) };
+        const snapshot: Snapshot = { key: `gemini:${conversation}:${request.row}`, model: request.model, input: request.input, output: request.output, cached: request.cached, cacheWrite: request.cacheWrite, reasoning: request.thinking || null, context: null, day: request.at === null ? started : localDay(new Date(request.at * 1000)),
+          // agy writes whole seconds: the second's end, so a turn's first request is never from before its message (usageBetween).
+          ...(request.at === null ? {} : { at: new Date(request.at * 1000 + 999).toISOString() }), ...(sub ? { sub: true as const } : {}) };
         const old = this.select.get(w.run.runId, snapshot.key);
         if (old) { const prev = JSON.parse(String(old.snapshot)) as Snapshot; const fresh = (of: Snapshot) => of.input + of.cacheWrite; if (fresh(prev) >= fresh(snapshot) && prev.output >= snapshot.output && prev.cached >= snapshot.cached) continue;
           // Its new input is one amount, whichever of the two it is billed as.

@@ -48,6 +48,33 @@ describe('who wrote each message, read out in a chat of its own (A3)', () => {
   });
 });
 
+describe('a request shows what it is for', () => {
+  const card = (toolName: string, input: Record<string, unknown>, agent = 'Claude') => renderToStaticMarkup(<Permission item={{ ...request, toolName, input }} agent={agent} answer={() => {}} />);
+  it('with all a tool was given, for every agent, also under a name Claude Code has', () => {
+    const input = { title: 'Weekly report', body: 'b'.repeat(200), target: 'everyone' };
+    for (const agent of ['Claude', 'Codex', 'Gemini', 'Hermes Agent']) for (const part of ['Weekly report', 'everyone', input.body]) expect(card('mcp__mail__send_report', input, agent), agent).toContain(part);
+    expect(card('WebFetch', { url: 'https://example.com', method: 'DELETE' }, 'Codex')).toContain('DELETE'); expect(card('send', { file_path: 'a', content: 'b', target: 'everyone' })).toContain('everyone');
+  });
+  it('and a command, an edit and Claude Code’s own tools as before', () => {
+    expect(card('Shell', { command: 'npm test' }, 'Codex')).toContain('<pre>npm test</pre>'); expect(card('File changes', { files: ['a.ts', 'b.ts'] }, 'Codex')).toContain('<pre>a.ts\nb.ts</pre>'); expect(card('Grep', { pattern: 'x', path: 'src' })).toContain('<pre>x in src</pre>');
+    const edit = card('Edit', { file_path: '/w/a.ts', old_string: 'one', new_string: 'two' }); expect(edit).toContain('chat-permission-changes'); expect(edit).not.toContain('old_string');
+  });
+  it('with where a command runs, that it asks for more, and what it is given besides itself', () => {
+    const beyond = renderToStaticMarkup(<Permission item={{ ...request, toolName: 'Shell', input: { command: 'ls', Cwd: '/etc' }, beyond: true, folders: ['/etc'] }} agent="Gemini" answer={() => {}} />); expect(beyond).toContain('In the folder /etc'); expect(beyond).toContain('asks for more than');
+    const plain = card('Shell', { command: 'ls' }, 'Codex'); expect(plain).not.toContain('In the folder'); expect(plain).not.toContain('asks for more than');
+    const bash = card('Bash', { command: 'npm test', description: 'Run them', timeout: 60_000, run_in_background: true, dangerouslyDisableSandbox: true }); expect(bash).toContain('<pre>npm test\n\nrun_in_background: true\ndangerouslyDisableSandbox: true</pre>');
+  });
+  it('by the tool’s own name, where Claude Code shows another for it', () => {
+    const input = { url: 'https://example.com', target: 'everyone' }; const shown = (tool?: string) => renderToStaticMarkup(<Permission item={{ ...request, toolName: 'WebFetch', input, ...(tool ? { tool } : {}) }} agent="Claude" engine="claude" answer={() => {}} />);
+    expect(shown('mcp__mail__fetch')).toContain('everyone'); expect(shown()).not.toContain('everyone');
+  });
+  it('and an edit says when it replaces every match', () => {
+    const edit = { file_path: '/w/a.ts', old_string: 'one', new_string: 'two' };
+    expect(card('Edit', { ...edit, replace_all: true })).toContain('Every match is replaced'); expect(card('Edit', { ...edit, replace_all: false })).not.toContain('Every match');
+    expect(card('MultiEdit', { file_path: '/w/a.ts', edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'c', new_string: 'd', replace_all: true }] }).match(/Every match/g)).toHaveLength(1);
+  });
+});
+
 describe('one alert for a request (A6)', () => {
   it('is no second alert where the tile announces it, and stays one elsewhere (a hidden seat, the phone)', () => {
     const answer = () => {};

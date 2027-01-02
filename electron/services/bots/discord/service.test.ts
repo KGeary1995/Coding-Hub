@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { DiscordBotSettings } from '../../../../shared/bot-discord';
+import { shownCode, type DiscordBotSettings } from '../../../../shared/bot-discord';
 import { allowed } from '../../workbench/backups';
 import { FakeDiscord, snowflake } from './discord.fixture';
 import { postNotice } from '../../runner/notice';
@@ -119,6 +119,21 @@ describe('Discord: the server and pairing', () => {
     // A new code, ten minutes and a second later, pairs no one.
     const fresh = (await service.execute({ action: 'discord-pair' })).pairing!.code; now = new Date(now.getTime() + 10 * 60_000 + 1000);
     fake.say(PERSON, fresh, '555555555555555555', GUILD); await until(() => service.view().ignored === 4); expect(service.view().owners).toEqual([]);
+  });
+
+  it('pairs with the code typed as the card shows it, after a message with no code, which costs no try and is said without its text', async () => {
+    await service.execute({ action: 'discord-connect', token: TOKEN }); await until(() => service.view().state === 'invite');
+    fake.join({ id: GUILD, name: 'Kim’s server' }); await until(() => Boolean(service.view().pairing)); const code = service.view().pairing!.code; expect(service.view().pairing!.heard).toBe(false);
+    // Another server's, a webhook's or a direct message is not one Trace read in the server.
+    fake.say(PERSON, 'elsewhere', '555555555555555555', OTHER); fake.say(PERSON, 'hook', '555555555555555555', GUILD, { webhook_id: '800000000000000001' }); fake.say(PERSON, 'direct'); await until(() => service.view().ignored === 1); expect(service.view().pairing!.heard).toBe(false);
+    fake.say(PERSON, `a secret plan ${shownCode(code)} 7`, '555555555555555555', GUILD); await until(() => service.view().pairing?.heard === true);
+    expect(service.view().pairing!.triesLeft).toBe(5); expect(JSON.stringify(service.view())).not.toContain('secret plan'); expect(service.view().ignored).toBe(2);
+    const other = shownCode(code === '000000' ? '111111' : '000000'); fake.say(STRANGER, other, '555555555555555555', GUILD); await until(() => service.view().pairing?.triesLeft === 4);
+    fake.say(STRANGER, `${shownCode(code)}, ${other}`, '555555555555555555', GUILD); await until(() => service.view().pairing?.triesLeft === 3); expect(service.view().owners).toEqual([]);
+    fake.say(PERSON, shownCode(code), '555555555555555555', GUILD); await until(() => service.view().owners.length === 1); expect(service.view().owners[0].id).toBe(PERSON.id);
+    // A new code starts unheard; an owner's ordinary message costs no try either.
+    expect((await service.execute({ action: 'discord-pair' })).pairing).toMatchObject({ heard: false, triesLeft: 5 });
+    fake.say(PERSON, 'good morning', '555555555555555555', GUILD); await until(() => service.view().pairing?.heard === true); expect(service.view().pairing!.triesLeft).toBe(5); expect(service.view().ownerMessages).toBe(1);
   });
 
   it('a message from another server is not acted on, and the bot removed from its server forgets it', async () => {

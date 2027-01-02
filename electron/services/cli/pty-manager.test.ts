@@ -5,7 +5,7 @@ import type { ChatEnvelope, ChatEvent } from '../../../shared/chat';
 import { SUBMIT_DELAY_MS, submitDelay, type ChannelConfig, type CLIEngine } from '../../../shared/types';
 import { spawnChatProcess } from '../chat/chat-process';
 import { MAX_CHANNELS } from '../../../shared/schemas';
-import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
+import { BOT_CHAT_LIMIT, withInstructions } from '../../../shared/bot-chat';
 import { roomDirectMessage, roomHandedMessage, roomHead } from '../../../shared/bot-room';
 import { HERMES_STEER } from '../../../shared/hermes';
 import { exitTail, HIGH_WATER, HOST_OWNER, isWithinDirectory, LOW_WATER, PtyManager, shellProgram, sideDeclined, suspendsAgent, type HeldMeta, type HeldRun, type HeldTerminals, type NotedChat } from './pty-manager';
@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { BUILD_RULES, PRINT_RULE } from '../../../shared/bot-channel';
+import { joinFiles } from '../../../shared/attached-files';
 import type { DiscoveredEngine } from './discovery';
 import { AUTH_TIMED_OUT } from './auth-status';
 import { canSymlink } from '../hub/symlink.fixture';
@@ -482,6 +483,50 @@ describe('Chat channels', () => {
     expect(asked).toEqual([expect.objectContaining({ resumeId: '11111111-2222-4333-8444-555555555555' })]);
     expect(chats[0]).toEqual({ sessionId: 'chat-resumed', runId: session.runId, event: history });
   });
+  it('lets Gemini show a resumed conversation itself, and reads its file for a window that loaded again', async () => {
+    const chats: ChatEnvelope[] = []; const replays: ChatEnvelope[] = []; const asked: unknown[] = []; const resumeId = '70253404-1a63-473e-8348-dd2f445bd93c'; const pty = Object.assign(new FakePty(), { onStderr: () => {} });
+    const history = { type: 'history' as const, messages: [{ role: 'user' as const, text: 'from its file', images: 0 }], results: {} };
+    const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('gemini'); found.info.supportsResume = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawnChat: () => pty as unknown as IPty, geminiKnown: () => [],
+      onChat: (_owner, envelope) => chats.push(envelope), onReplay: (_owner, envelope) => replays.push(envelope), chatHistory: (config) => { asked.push(config); return history; } });
+    managers.push(manager);
+    await manager.start(HOST_OWNER, { sessionId: 'gem-chat', cwd: process.cwd(), config: { engine: 'gemini', chat: true, model: '', permissions: 'ask', resumeId }, cols: 80, rows: 24 });
+    // agy replays the conversation as it opens it: read from its file too, it would be told to phones twice.
+    expect(asked).toEqual([]);
+    const written = () => pty.write.mock.calls.map(([line]) => JSON.parse(String(line)) as { id: number; method: string }); const reply = (method: string, result: unknown) => pty.data(JSON.stringify({ jsonrpc: '2.0', id: written().find((item) => item.method === method)!.id, result }) + '\n');
+    reply('initialize', {}); reply('session/load', { sessionId: resumeId, configOptions: [{ id: 'model', currentValue: 'gemini-4-argon' }, { id: 'mode', currentValue: 'plan' }] });
+    expect(chats.map((chat) => chat.event.type)).toEqual(['ready']);
+    expect(await manager.replayChat('gem-chat')).toBe(true); expect(asked).toEqual([expect.objectContaining({ engine: 'gemini', resumeId })]); expect(replays.map((chat) => chat.event)).toEqual([history, expect.objectContaining({ type: 'ready', conversationId: resumeId })]);
+  });
+  it('gives a Gemini bot’s chat the instructions its launch was prepared with, and shows the person’s message without them', async () => {
+    const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const chats: ChatEnvelope[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => engines('gemini'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawnChat: () => pty as unknown as IPty, geminiKnown: () => [], onChat: (_owner, envelope) => chats.push(envelope),
+      prepareLaunch: (_run, _config, _info, launch) => { launch.instructions = 'You are Gem.'; } });
+    managers.push(manager); const { runId, sessionId } = await manager.start(HOST_OWNER, { sessionId: 'gem-bot', cwd: process.cwd(), config: { engine: 'gemini', chat: true, model: '', permissions: 'ask' }, cols: 80, rows: 24 });
+    const lines = () => pty.write.mock.calls.map(([line]) => JSON.parse(String(line)) as { id: number; method?: string; params?: { prompt?: { text: string }[] } }); const reply = (method: string, result: object) => pty.data(JSON.stringify({ jsonrpc: '2.0', id: lines().find((line) => line.method === method)!.id, result }) + '\n');
+    reply('initialize', {}); reply('session/new', { sessionId: 'G1', configOptions: [{ id: 'model', currentValue: 'gemini-4-argon' }, { id: 'mode', currentValue: 'plan' }] });
+    manager.chatRemote({ action: 'send', sessionId, runId, text: 'Hello', images: [] });
+    expect(lines().find((line) => line.method === 'session/prompt')!.params!.prompt).toEqual([{ type: 'text', text: withInstructions('You are Gem.', 'Hello') }]);
+    expect(JSON.stringify(chats)).toContain('Hello'); expect(JSON.stringify(chats)).not.toContain('You are Gem.');
+  });
+  it('holds a Gemini chat to Ask for an agent’s message and for a panel, and reads the command agy asks for', async () => {
+    const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const chats: ChatEnvelope[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => engines('gemini'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawnChat: () => pty as unknown as IPty, geminiKnown: () => [], onChat: (_owner, envelope) => chats.push(envelope) });
+    managers.push(manager); const { runId, sessionId } = await manager.start(HOST_OWNER, { sessionId: 'gem-held', cwd: process.cwd(), config: { engine: 'gemini', chat: true, model: '', permissions: 'edits' }, cols: 80, rows: 24 });
+    const lines = () => pty.write.mock.calls.map(([line]) => JSON.parse(String(line)) as { id: number | string; method?: string; params?: { modeId?: string }; result?: { outcome?: { optionId?: string } } }); const push = (message: object) => pty.data(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+    const reply = (method: string, result: object) => push({ id: lines().filter((line) => line.method === method).at(-1)!.id, result }); const prompts = () => lines().filter((line) => line.method === 'session/prompt').length;
+    const switched = () => { const mode = lines().filter((line) => line.method === 'session/set_mode').at(-1)!.params!.modeId!; reply('session/set_mode', {}); push({ method: 'session/update', params: { sessionId: 'G1', update: { sessionUpdate: 'current_mode_update', currentModeId: mode } } }); return mode; };
+    const ended = () => reply('session/prompt', { stopReason: 'end_turn' }); const send = (text: string) => manager.chatRemote({ action: 'send', sessionId, runId, text, images: [] });
+    // As agy 1.5.6 sends it (scripts/fixtures/agy-acp-1.5.6.jsonl).
+    let n = 0; const ask = (CommandLine: string, more: object = {}) => { const id = `g${++n}`; push({ id, method: 'session/request_permission', params: { sessionId: 'G1', toolCall: { toolCallId: id, name: 'run_command', kind: 'execute', title: CommandLine, rawInput: { CommandLine, WaitMsBeforeAsync: 5000, toolSummary: 'Look', ...more } }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } }); return lines().find((line) => line.id === id && line.result)?.result?.outcome?.optionId ?? 'asked'; };
+    reply('initialize', {}); reply('session/new', { sessionId: 'G1', configOptions: [{ id: 'model', currentValue: 'gemini-4-argon' }, { id: 'mode', currentValue: 'default' }] }); expect(switched()).toBe('accept-edits');
+    const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn(sessionId, 'ask', head, undefined, false, ['Bash(gh pr view:*)', PRINT_RULE]); send(`${head}\n\nCheck it.`); expect(prompts()).toBe(0); expect(switched()).toBe('plan'); expect(prompts()).toBe(1);
+    expect([ask('gh pr view 12'), ask('sed -n 5p package.json'), ask('gh pr merge 12'), ask('sed -n 5p ../other.ts'), ask('gh pr view 12', { Cwd: os.tmpdir() }), ask('gh pr view 12', { Env: 'X=1' })]).toEqual(['allow', 'allow', 'deny', 'deny', 'deny', 'deny']); expect(chats.some((chat) => chat.event.type === 'permission')).toBe(false); ended();
+    send('Mine.'); expect(switched()).toBe('accept-edits'); expect(ask('gh pr view 12')).toBe('asked'); expect(ask('git status')).toBe('allow'); ended();
+    // From Discord: plan mode, and Trace's safe commands ask there too.
+    manager.capTurn(sessionId, 'ask', '[Discord · Kim]', undefined, true); send('[Discord · Kim]\nCheck.'); expect(switched()).toBe('plan'); expect(ask('git status')).toBe('asked'); ended(); expect(switched()).toBe('accept-edits');
+    // A panel's turn must ask before every edit and command: plan mode does.
+    manager.capTurn(sessionId, 'ask', '[Team room]', undefined, true); send('[Team room]\nReview.'); expect(switched()).toBe('plan'); expect(ask('gh pr view 12')).toBe('asked'); ended(); expect(switched()).toBe('accept-edits');
+  });
   it('ties a one-time bot file decision to the live run, level, engine, folder and pending request', async () => {
     const pty = Object.assign(new FakePty(), { onStderr: () => {} });
     const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('claude'); found.info.supportsPermissions = true; return found; },
@@ -586,7 +631,8 @@ describe('Chat channels', () => {
     // At rest it would not be cut off by a quit; with channels started again after one, a chat never holds an update back.
     expect(manager.interrupted()).toEqual([]); expect(manager.blocksUpdate(false, true)).toBe(false);
     manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'please write a file', images: [] });
-    expect(manager.chatState('bot-chat')?.turnOpen).toBe(true);
+    // With when that turn began and its first line, which says whose it is (docs/bots.md, section 21.4).
+    expect(manager.chatState('bot-chat')).toMatchObject({ turnOpen: true, turn: { at: expect.stringMatching(/^\d{4}-.*Z$/), head: 'please write a file' } });
     // Mid-reply: a quit now would cut it off, so the next start asks it to go on (BotChats.quitting); with starting again
     // turned off nothing would, so it holds the update back instead of being cut off silently.
     expect(manager.interrupted()).toEqual(['bot-chat']); expect(manager.blocksUpdate(false, true)).toBe(false); expect(manager.blocksUpdate(false, false)).toBe(true);
@@ -601,7 +647,7 @@ describe('Chat channels', () => {
     expect(chats[0].envelope.event).toMatchObject({ type: 'history', working: true, messages: history.messages });
     expect((chats[2].envelope.event as { requestId: string }).requestId).toBe(permission.requestId);
     manager.chat(1, { action: 'answer', sessionId: session.sessionId, runId: session.runId, requestId: permission.requestId, allow: true });
-    await until(() => manager.chatState('bot-chat')?.turnOpen === false);
+    await until(() => manager.chatState('bot-chat')?.turnOpen === false); expect(manager.chatState('bot-chat')).not.toHaveProperty('turn');
     replays.length = 0; await manager.replayChat('bot-chat'); expect(chats.map((chat) => chat.envelope.event.type)).toEqual(['history', 'ready']);
     expect(await manager.replayChat('no-such-chat')).toBe(false);
   });
@@ -740,6 +786,48 @@ describe('Chat channels', () => {
       expect(chats.some((chat) => chat.event.type === 'permission')).toBe(false);
     }
   });
+  it.each(['claude', 'codex'] as const)('keeps what a channel’s message was allowed once the person writes into that turn, shows them the rest, and only in that turn (%s)', async (engine) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-joined-')); const app = path.join(root, 'app'); fs.mkdirSync(path.join(app, 'sub'), { recursive: true }); for (const file of ['secret.txt', 'app/a.ts']) fs.writeFileSync(path.join(root, file), 'x\n'); if (canSymlink) fs.symlinkSync(path.join(root, 'secret.txt'), path.join(app, 'away.ts'));
+    try {
+      const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const chats: ChatEnvelope[] = []; const events: SessionEvent[] = []; const thread = '01a24cce-b49a-7a41-8dd7-67d166eb3e4f';
+      const manager = new PtyManager((_owner, event) => events.push(event), { discover: async (name) => { const found = engines(name as 'claude' | 'codex'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), spawnChat: () => pty as unknown as IPty });
+      managers.push(manager); const base = { ...chatRequest(`chat-joined-${engine}`), cwd: app }; const { sessionId, runId, cwd } = await manager.start(1, engine === 'claude' ? { ...base, config: { ...base.config, permissions: 'edits' as const } } : { ...base, config: { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null, permissions: 'edits' as const } });
+      const push = (line: object) => pty.data(JSON.stringify(line) + '\n'); if (engine === 'codex') { push({ id: 1, result: {} }); push({ id: 2, result: { thread: { id: thread }, model: 'm' } }); }
+      const lines = () => pty.write.mock.calls.flatMap(([data]) => String(data).split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { id?: number | string; type?: string; uuid?: string; method?: string; params?: { clientUserMessageId?: string }; result?: { decision?: string }; response?: { request_id?: string; response?: { behavior?: string } } });
+      const last = (method: string) => lines().filter((line) => line.method === method).at(-1)!; const send = (text: string) => manager.chat(1, { action: 'send', sessionId, runId, text, images: [] }); let turn = 0; let asked = 0;
+      /** The turn of the message sent last begins, with that message taken in. */
+      const begins = () => { if (engine === 'claude') { push({ type: 'system', subtype: 'init', session_id: 'conv', model: 'm' }); takes(); } else push({ id: last('turn/start').id, result: { turn: { id: `t${++turn}` } } }); };
+      /** The message sent last is taken into the turn under way, or (Codex) refused there. Claude Code says nothing of one still waiting. */
+      const takes = () => { if (engine === 'claude') push({ type: 'user', isReplay: true, uuid: lines().filter((line) => line.type === 'user').at(-1)!.uuid, message: { role: 'user', content: 'x' } }); else { const steer = last('turn/steer'); push({ id: steer.id, result: { turnId: `t${turn}` } }); push({ method: 'item/completed', params: { threadId: thread, turnId: `t${turn}`, item: { type: 'userMessage', id: `u${turn}`, clientId: steer.params!.clientUserMessageId } } }); } };
+      const waits = () => { if (engine === 'codex') push({ id: last('turn/steer').id, error: { code: -32600, message: 'No.' } }); };
+      const ends = () => push(engine === 'claude' ? { type: 'result', subtype: 'success', is_error: false, result: 'ok' } : { method: 'turn/completed', params: { threadId: thread, turn: { id: `t${turn}`, status: 'completed' } } });
+      /** `trace`: accepted with no card, line or alert. `shown`: a card and an alert, nothing answered (then answered No, as the person). Else what was wrong. */
+      const ask = (command: string | null, folder = cwd) => { const id = `j${++asked}`; const alerts = events.filter((event) => event.type === 'attention').length; chats.length = 0;
+        push(engine === 'claude' ? { type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: command === null ? 'Write' : 'Bash', input: command === null ? { file_path: 'a.ts', content: 'x' } : { command } } }
+          : command === null ? { id, method: 'item/fileChange/requestApproval', params: { fileChanges: { 'a.ts': {} } } } : { id, method: 'item/commandExecution/requestApproval', params: { command: `/bin/zsh -lc '${command}'`, cwd: folder } });
+        const line = lines().find((item) => engine === 'claude' ? item.response?.request_id === id : item.id === id && item.result); const answer = line?.response?.response?.behavior ?? line?.result?.decision; const card = chats.find((chat) => chat.event.type === 'permission')?.event as { requestId: string } | undefined; const notices = chats.filter((chat) => chat.event.type === 'notice').length; const alerted = events.filter((event) => event.type === 'attention').length - alerts;
+        if (card) manager.chat(1, { action: 'answer', sessionId, runId, requestId: card.requestId, allow: false });
+        return card && !answer && !notices && alerted === 1 ? 'shown' : !card && !notices && !alerted && (answer === 'allow' || answer === 'accept') ? 'trace' : `${answer}, ${card ? 'card' : 'no card'}, ${notices} lines, ${alerted} alerts`; };
+      const head = '[Message from CH1 (Fix) · 0011aabb]'; const message = () => { manager.capTurn(sessionId, 'edits', head, undefined, false, [...BUILD_RULES, PRINT_RULE, 'Bash(gh pr view:*)']); send(`${head}\n\nFix it.`); begins(); };
+      const own = ['git add a.ts', 'git commit -m x', 'git switch -c fix/it', 'npm test', 'sed -n 5p a.ts', 'gh pr view 12'];
+      message(); for (const command of own) expect(ask(command), command).toBe('trace'); expect(ask('git push')).toMatch(/^(deny|decline), no card, 1 lines, 0 alerts$/);
+      // Still waiting to be taken in, and then taken in: the turn is the channel's message's all the same.
+      send('Also the docs.'); for (const command of own) expect(ask(command), `joined: ${command}`).toBe('trace'); takes(); for (const command of own) expect(ask(command), `taken in: ${command}`).toBe('trace');
+      for (const command of ['git push', 'git merge main', 'npx cowsay hi', 'git commit -m x --no-verify', 'git add ../main/a.ts', 'sed -n 5p ../secret.txt', 'rm a.ts', ...(canSymlink ? ['sed -n 5p away.ts'] : []), null]) expect(ask(command), `joined: ${command}`).toBe('shown');
+      if (engine === 'codex') { expect(ask('git add a.ts', root), 'in another folder').toBe('shown'); expect(ask('gh pr view 12', path.join(cwd, 'sub')), 'gh in a folder inside').toBe('shown'); }
+      // A second message of theirs changes nothing; the next one after that turn is their own, and asks.
+      send('And the tests.'); takes(); expect(ask('git add a.ts')).toBe('trace'); ends(); expect(chats.at(-1)?.event.type).toBe('done'); send('Mine.'); begins(); expect(ask('git add a.ts'), 'their own next message').toBe('shown'); ends();
+      // Not taken in, it is answered in the next turn, with no end between: that turn is the person's own.
+      message(); send('Later.'); waits(); expect(ask('git add a.ts'), 'still in the channel’s turn').toBe('trace'); ends(); expect(chats.some((chat) => chat.event.type === 'done'), 'the reply goes on').toBe(false); begins(); expect(ask('git add a.ts'), 'the turn after it').toBe('shown'); ends();
+      // So too in one the agent began by itself after the message's: asked everything, as before.
+      message(); ends(); push(engine === 'claude' ? { type: 'system', subtype: 'init', session_id: 'conv', model: 'm' } : { method: 'turn/started', params: { threadId: thread, turn: { id: `t${++turn}` } } }); expect(ask('git add a.ts'), 'the agent’s own turn').toBe('trace'); send('And this.'); expect(ask('git add a.ts'), 'joined, the agent’s own turn').toBe('shown'); takes(); ends();
+      if (engine === 'codex') return;
+      // Stopped, it may never say that its turn ended: what the person writes after that is theirs.
+      message(); manager.chat(1, { action: 'interrupt', sessionId, runId }); send('Instead, this.'); expect(ask('git add a.ts'), 'written after Stop').toBe('shown'); ends(); begins(); ends();
+      // Claude's turn is over while its reply waits for a subagent: what the person writes then starts a turn of its own.
+      message(); push({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 's', task_type: 'local_agent' }] }); ends(); expect(manager.chatState(sessionId)?.turnOpen, 'the reply is held').toBe(true); expect(ask('git add a.ts')).toBe('trace'); send('Meanwhile.'); begins(); expect(ask('git add a.ts'), 'written while the reply was held').toBe('shown');
+    } finally { await Promise.all(managers.splice(0).map((manager) => manager.dispose())); fs.rmSync(root, { recursive: true, force: true }); }
+  });
   it('prints on a channel’s message only ordinary files that are really in the run’s folder (Claude Code, Codex and an added agent)', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-print-')); const app = path.join(root, 'app'); const sub = path.join(app, 'sub'); fs.mkdirSync(sub, { recursive: true }); fs.mkdirSync(path.join(root, 'other'));
     fs.mkdirSync(path.join(sub, 'in')); const piped = process.platform !== 'win32'; if (piped) execFileSync('mkfifo', [path.join(app, 'pipe')]);
@@ -814,6 +902,84 @@ describe('Chat channels', () => {
     for (const level of ['ask', 'edits'] as const) {
       const n = turns().length; manager.capTurn(sessionId, level, head, undefined, false, []); send(`${head}\n\nCheck it.`); expect(turns()).toHaveLength(n + 1); expect(turns().at(-1)!.params!.sandboxPolicy, level).not.toEqual({ type: 'dangerFullAccess' }); end(`a-${level}`);
       send('Mine.'); expect(turns()).toHaveLength(n + 2); expect(turns().at(-1)!.params!.sandboxPolicy, level).toEqual({ type: 'dangerFullAccess' }); end(`b-${level}`);
+    }
+  });
+  it('runs a Codex chat’s turn from Discord read-only and asking, never in a turn already under way, and gives the chat its own policy back after', async () => {
+    const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const thread = '01a24cce-b49a-7a41-8dd7-67d166eb3e4f'; const chats: ChatEnvelope[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('codex'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), spawnChat: () => pty as unknown as IPty });
+    managers.push(manager); const { sessionId, runId } = await manager.start(1, { ...chatRequest('chat-discord-codex'), config: { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null, permissions: 'full' as const } }); const head = '[Discord · Kim]';
+    const push = (line: object) => pty.data(JSON.stringify(line) + '\n'); push({ id: 1, result: {} }); push({ id: 2, result: { thread: { id: thread }, model: 'm' } });
+    const lines = () => pty.write.mock.calls.flatMap(([data]) => String(data).split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { id?: number | string; method?: string; params?: Record<string, unknown>; result?: { decision?: string } });
+    const sent = (method: string) => lines().filter((line) => line.method === method); const send = (text: string) => manager.chatRemote({ action: 'send', sessionId, runId, text, images: [] });
+    const began = (turn: string) => push({ id: sent('turn/start').at(-1)!.id, result: { turn: { id: turn } } }); const ended = (turn: string) => push({ method: 'turn/completed', params: { threadId: thread, turn: { id: turn, status: 'completed' } } });
+    const allowed = (id: string) => { push({ id, method: 'item/commandExecution/requestApproval', params: { command: 'npm test' } }); return lines().some((line) => line.id === id && line.result?.decision === 'accept'); };
+    const strict = { approvalPolicy: 'untrusted', sandboxPolicy: { type: 'readOnly' } }; const own = { approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } };
+    for (const level of ['ask', 'edits'] as const) {
+      // One Codex began by itself, at the chat's own Full access: the message does not join it, and that turn goes on as it was.
+      push({ method: 'turn/started', params: { threadId: thread, turn: { id: `own-${level}` } } }); manager.capTurn(sessionId, level, head, undefined, true);
+      expect(() => send(`${head}\nTidy up.`), level).toThrow(expect.objectContaining({ code: 'STRICT_BUSY' })); manager.uncapTurn(sessionId);
+      expect(sent('turn/steer')).toEqual([]); expect(manager.midTurn(sessionId)).toBe(false); expect(allowed(`mine-${level}`)).toBe(true); ended(`own-${level}`);
+      const before = sent('turn/start').length; manager.capTurn(sessionId, level, head, undefined, true); send(`${head}\nTidy up.`);
+      expect(sent('turn/start')).toHaveLength(before + 1); expect(sent('turn/start').at(-1)!.params).toMatchObject(strict); began(`d-${level}`); expect(allowed(`theirs-${level}`)).toBe(false); ended(`d-${level}`);
+      send('Mine.'); expect(sent('turn/start')).toHaveLength(before + 2); expect(sent('turn/start').at(-1)!.params).toMatchObject(own); began(`m-${level}`); ended(`m-${level}`);
+    }
+    // Refused by Codex: the turn ends, saying why, and the chat is its own again.
+    manager.capTurn(sessionId, 'ask', head, undefined, true); send(`${head}\nTidy up.`); push({ id: sent('turn/start').at(-1)!.id, error: { code: -32600, message: 'approval policy is not allowed' } });
+    expect(chats.filter((chat) => chat.event.type === 'done').at(-1)!.event).toMatchObject({ isError: true, error: expect.stringContaining('approval policy is not allowed') }); send('Mine.'); expect(sent('turn/start').at(-1)!.params).toMatchObject(own);
+  });
+  it('lets a Codex turn from Discord read plain source files and look around in its folder unasked, and asks for anything else', async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'trace-reads-'))); const app = path.join(root, 'app'); fs.mkdirSync(path.join(app, 'sub'), { recursive: true });
+    for (const file of ['away.ts', 'app/note.txt', 'app/sub/b.ts', 'app/.env', 'app/.env.ts', 'app/id_rsa', 'app/key.pem', 'app/secrets.ts', 'app/config.json', 'app/linked.ts']) fs.writeFileSync(path.join(root, file), 'x\n');
+    fs.linkSync(path.join(root, 'away.ts'), path.join(app, 'hard.ts')); if (canSymlink) { fs.symlinkSync(path.join(root, 'away.ts'), path.join(app, 'soft.ts')); fs.symlinkSync(root, path.join(app, 'out')); }
+    try {
+      const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const thread = '01a24cce-b49a-7a41-8dd7-67d166eb3e4f'; const chats: ChatEnvelope[] = [];
+      const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('codex'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), spawnChat: () => pty as unknown as IPty });
+      managers.push(manager); const { sessionId, runId } = await manager.start(1, { ...chatRequest('chat-discord-reads'), cwd: app, config: { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null, permissions: 'edits' as const } });
+      const push = (line: object) => pty.data(JSON.stringify(line) + '\n'); push({ id: 1, result: {} }); push({ id: 2, result: { thread: { id: thread }, model: 'm' } });
+      const lines = () => pty.write.mock.calls.flatMap(([data]) => String(data).split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { id?: number | string; method?: string; result?: { decision?: string } }); let n = 0;
+      const ask = (command: string, extra: object = {}) => { const id = `r${++n}`; const cards = chats.filter((chat) => chat.event.type === 'permission').length; push({ id, method: 'item/commandExecution/requestApproval', params: { threadId: thread, turnId: 'u', itemId: id, command: `/bin/zsh -lc '${command}'`, cwd: app, ...extra } });
+        const said = lines().find((line) => line.id === id && line.result)?.result?.decision; const carded = chats.filter((chat) => chat.event.type === 'permission').length > cards; expect(carded, `${command}: a card or an answer`).toBe(said === undefined); return said ?? 'asked'; };
+      const turn = (text: string) => { manager.chatRemote({ action: 'send', sessionId, runId, text, images: [] }); push({ id: lines().filter((line) => line.method === 'turn/start').at(-1)!.id, result: { turn: { id: 'u' } } }); }; const ended = () => push({ method: 'turn/completed', params: { threadId: thread, turn: { id: 'u', status: 'completed' } } });
+      manager.capTurn(sessionId, 'edits', '[Discord · Kim]', undefined, true); turn('[Discord · Kim]\nRead it.');
+      for (const command of ['cat note.txt', 'cat sub/b.ts', 'sed -n 5p note.txt', 'ls', 'pwd', 'git status']) expect(ask(command), command).toBe('accept');
+      // A folder inside may be a link out of the chat's own, or another checkout: only its files, each looked at on the disk.
+      expect(ask('cat b.ts', { cwd: path.join(app, 'sub') })).toBe('accept'); for (const command of ['git status', 'ls', 'pwd', 'cat ../note.txt']) expect(ask(command, { cwd: path.join(app, 'sub') }), command).toBe('asked');
+      if (canSymlink) for (const command of ['ls', 'cat away.ts']) expect(ask(command, { cwd: path.join(app, 'out') }), command).toBe('asked');
+      for (const command of ['cat .env', 'cat .env.ts', 'cat id_rsa', 'cat key.pem', 'cat secrets.ts', 'cat config.json', 'cat gone.ts', 'cat sub', 'cat hard.ts', ...(canSymlink ? ['cat soft.ts', 'cat out/away.ts'] : []), 'cat ../away.ts', 'cat note.txt .env', 'cat note.txt | sh', 'cat note.txt; touch a', 'touch a', 'npm test', 'git show HEAD']) expect(ask(command), command).toBe('asked');
+      for (const extra of [{ cwd: root }, { networkApprovalContext: { host: 'x.example' } }, { additionalPermissions: {} }, { kind: 'other' }, { environmentId: 'cloud' }]) expect(ask('cat note.txt', extra), JSON.stringify(extra)).toBe('asked');
+      ended();
+      // The person's own turn, and a strict one that is not Discord's (a daily review's), ask as before.
+      turn('Mine.'); expect(ask('cat note.txt')).toBe('asked'); ended();
+      manager.capTurn(sessionId, 'ask', '[Team room]', undefined, true); turn('[Team room]\nReview.'); expect(ask('cat note.txt')).toBe('asked'); ended();
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+  it('lets a Codex turn from Discord read the files that came with its message unasked, and no other file Trace keeps', async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'trace files '))); const app = path.join(root, 'app'); const keep = path.join(root, 'kept files'); const file = (folder: string, name: string) => { fs.mkdirSync(path.join(keep, folder), { recursive: true }); const made = path.join(keep, folder, name); fs.writeFileSync(made, 'x\n'); return made; }; fs.mkdirSync(app);
+    const sent = file('a', 'file-1.csv'); const other = file('b', 'file-1.csv'); const outside = path.join(root, 'outside.txt'); fs.writeFileSync(outside, 'x\n'); const link = path.join(keep, 'a', 'file-2.txt'); if (canSymlink) fs.symlinkSync(outside, link);
+    try {
+      const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const thread = '01a24cce-b49a-7a41-8dd7-67d166eb3e4f';
+      const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('codex'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, attachmentRoot: keep, onChat: () => {}, spawnChat: () => pty as unknown as IPty });
+      managers.push(manager); const { sessionId, runId } = await manager.start(1, { ...chatRequest('chat-discord-files'), cwd: app, config: { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null, permissions: 'edits' as const } });
+      const push = (line: object) => pty.data(JSON.stringify(line) + '\n'); push({ id: 1, result: {} }); push({ id: 2, result: { thread: { id: thread }, model: 'm' } }); const lines = () => pty.write.mock.calls.flatMap(([data]) => String(data).split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { id?: number | string; method?: string; result?: { decision?: string } }); let n = 0;
+      // A Windows path holds backslashes, which a Mac's shell would act on in these quotes, so there the command comes bare. (In PowerShell's own wrapper a quoted path is not read, and asks: docs/bots.md, 19.1.)
+      const ask = (command: string) => { const id = `r${++n}`; push({ id, method: 'item/commandExecution/requestApproval', params: { threadId: thread, turnId: 'u', itemId: id, command: process.platform === 'win32' ? command : `/bin/zsh -lc "${command}"`, cwd: app } }); return lines().find((line) => line.id === id && line.result)?.result?.decision ?? 'asked'; };
+      const turn = (files: string[]) => { const head = '[Discord · Kim]'; manager.capTurn(sessionId, 'ask', head, undefined, true); manager.chatRemote({ action: 'send', sessionId, runId, text: joinFiles(`${head}\nRead it.`, files), images: [] }); push({ id: lines().filter((line) => line.method === 'turn/start').at(-1)!.id, result: { turn: { id: 'u' } } }); };
+      turn([sent, outside, link]); for (const command of [`cat '${sent}'`, `sed -n 5p '${sent}'`]) expect(ask(command), command).toBe('accept');
+      for (const command of [`cat '${other}'`, `cat '${outside}'`, ...(canSymlink ? [`cat '${link}'`] : []), `cat '${sent}' '${other}'`, `cat '${keep}/a/../b/file-1.csv'`, `cat '${sent}' | sh`, `sh '${sent}'`, `unzip '${sent}'`, `ls '${keep}'`]) expect(ask(command), command).toBe('asked');
+      push({ method: 'turn/completed', params: { threadId: thread, turn: { id: 'u', status: 'completed' } } });
+      turn([]); expect(ask(`cat '${sent}'`), 'came with an earlier message').toBe('asked');
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+  it('says while a Codex chat works, so that a message from Discord waits also where the window would send it', async () => {
+    for (const engine of ['codex', 'claude'] as const) {
+      const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const thread = '01a24cce-b49a-7a41-8dd7-67d166eb3e4f';
+      const manager = new PtyManager(() => {}, { discover: async () => { const found = engines(engine); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: () => {}, spawnChat: () => pty as unknown as IPty });
+      const base = chatRequest(`chat-busy-${engine}`); managers.push(manager); expect(manager.strictBusy(base.sessionId), 'not running').toBe(false);
+      const { sessionId } = await manager.start(1, engine === 'codex' ? { ...base, config: { engine, chat: true, model: '', reasoningEffort: null, permissions: 'full' as const } } : base); const push = (line: object) => pty.data(JSON.stringify(line) + '\n');
+      if (engine === 'claude') { push({ type: 'stream_event', event: { type: 'message_start', message: { id: 'm0' } } }); expect(manager.strictBusy(sessionId), 'Claude takes its mode mid-turn').toBe(false); continue; }
+      push({ id: 1, result: {} }); push({ id: 2, result: { thread: { id: thread }, model: 'm' } }); expect(manager.strictBusy(sessionId)).toBe(false);
+      push({ method: 'turn/started', params: { threadId: thread, turn: { id: 'own' } } }); expect(manager.strictBusy(sessionId)).toBe(true);
+      push({ method: 'turn/completed', params: { threadId: thread, turn: { id: 'own', status: 'completed' } } }); expect(manager.strictBusy(sessionId)).toBe(false);
     }
   });
   it.each(['taken in', 'refused'] as const)('keeps a Codex chat at a channel’s level through a turn Codex begins by itself after it, though the person writes into that turn (the steer %s), until their reply ends', async (steer) => {
@@ -2009,6 +2175,50 @@ describe('chats kept in the background runner', () => {
   });
 });
 
+describe('a Gemini CLI bot’s chat kept in the background runner', () => {
+  /** A stand-in runner and agy: the journal as the runner keeps it, and what agy says, heard only by a Trace that is there. */
+  function keptGemini() {
+    const journal = new Journal(); const wrote: { id?: number | string; method?: string; params?: { modeId?: string; prompt?: { text: string }[] }; result?: { outcome?: { optionId?: string } } }[] = []; let meta: HeldMeta | undefined; let heard: ((data: string) => void) | null = null;
+    const facade = () => ({ pid: 99999999, cols: 80, rows: 24, process: 'agy', handleFlowControl: false, onData: (data: (text: string) => void) => { heard = data; return { dispose() {} }; }, onExit: () => ({ dispose() {} }), onStderr: () => {},
+      write: (data: string) => { journal.add('in', Buffer.from(data)); wrote.push(JSON.parse(data)); }, note: (bytes: Buffer) => { journal.add('note', bytes); }, kill: () => {}, resize: () => {}, pause: () => {}, resume: () => {}, clear: () => {} }) as unknown as NotedChat;
+    const says = (message: object) => { const line = JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n'; journal.add('out', Buffer.from(line)); heard?.(line); };
+    const reply = (method: string, result: object) => says({ id: wrote.filter((line) => line.method === method).at(-1)!.id, result });
+    const switched = () => { const mode = wrote.filter((line) => line.method === 'session/set_mode').at(-1)!.params!.modeId!; reply('session/set_mode', {}); says({ method: 'session/update', params: { sessionId: 'G1', update: { sessionUpdate: 'current_mode_update', currentModeId: mode } } }); return mode; };
+    const asks = (id: string, CommandLine: string) => says({ id, method: 'session/request_permission', params: { sessionId: 'G1', toolCall: { toolCallId: id, name: 'run_command', kind: 'execute', title: CommandLine, rawInput: { CommandLine } }, options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }] } });
+    const answered = (id: string) => wrote.find((line) => line.id === id && line.result)?.result?.outcome?.optionId;
+    const opens = () => { reply('initialize', {}); reply('session/new', { sessionId: 'G1', configOptions: [{ id: 'model', currentValue: 'gemini-4-argon' }, { id: 'mode', currentValue: 'default' }] }); return switched(); };
+    return { wrote, says, reply, switched, asks, answered, opens, meta: () => meta, spawnChat: async (_file: string, _args: string[], _options: IPtyForkOptions, given: HeldMeta) => { meta = given; return facade(); },
+      take: (): HeldRun => ({ pty: facade() as unknown as IPty, meta: JSON.parse(JSON.stringify(meta)) as HeldMeta, tail: '', journal: decodeJournal(journal.encode()) }), quit: () => { heard = null; } };
+  }
+  const own = Object.assign(new FakePty(), { onStderr: () => {} }); const ACCOUNT = '22222222-3333-4444-8555-666666666666';
+  async function open(agy: ReturnType<typeof keptGemini>, options: { again?: boolean; bot?: boolean; safe?: boolean } = {}) {
+    const chats: ChatEnvelope[] = []; const asked: { engine: string; env: Record<string, string> }[] = []; const history = { type: 'history' as const, messages: [{ role: 'user' as const, text: 'from its file', images: 0 }], results: {} };
+    const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('gemini'); found.info.authentication = { state: 'authenticated', checkedAt: '', message: '' }; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawnChat: () => own as unknown as IPty, geminiKnown: () => [], onChat: (_owner, envelope) => chats.push(envelope), asks: () => true, botLevel: () => 'edits', safeActions: () => options.safe !== false, chatHistory: () => history,
+      profileEnvironment: (base, id) => ({ ...base, ...(id ? { ACCOUNT: id } : {}) }), suggestions: () => ({ claude: true, others: true }), suggest: (engine, _executable, env) => { asked.push({ engine, env }); return { cancel() {} }; },
+      prepareLaunch: (_run, _config, _info, launch) => { if (options.bot !== false) launch.instructions = 'You are Gem.'; },
+      held: { spawn: async () => { throw new Error('No terminal here.'); }, spawnChat: agy.spawnChat, take: async () => options.again ? agy.take() : null }, chatsHeld: () => true });
+    managers.push(manager); const run = await manager.start(HOST_OWNER, { sessionId: 'gem-kept', cwd: process.cwd(), config: { engine: 'gemini', chat: true, model: '', permissions: 'edits', accountProfileId: ACCOUNT }, cols: 80, rows: 24 }); const reference = { sessionId: run.sessionId, runId: run.runId };
+    return { manager, run, asked, events: () => chats.map((chat) => chat.event), send: (text: string) => manager.chatRemote({ action: 'send', ...reference, text, images: [] }), answer: (requestId: string) => manager.chatRemote({ action: 'answer', ...reference, requestId, allow: true }), quit: async () => { await manager.dispose(false); agy.quit(); } };
+  }
+  it('goes on through a quit: its reply, its approval and its instructions, whatever the safe commands setting is now', async () => {
+    const agy = keptGemini(); const first = await open(agy); expect(agy.opens()).toBe('accept-edits'); first.send('look'); expect(agy.wrote.at(-1)!.params!.prompt![0].text).toContain('You are Gem.');
+    agy.asks('a1', 'git status'); expect(agy.answered('a1')).toBe('allow'); await first.quit(); agy.asks('a2', 'touch a.txt');
+    const second = await open(agy, { again: true, safe: false }); expect(second.run.runId).toBe(first.run.runId); expect(second.run).not.toHaveProperty('restarted');
+    expect(second.events().map((event) => event.type)).toEqual(['history', 'ready', 'permission']); expect(second.events()[0]).toMatchObject({ working: true, messages: [{ text: 'from its file' }] }); expect(second.manager.chatState('gem-kept')).toMatchObject({ turnOpen: true, awaiting: true });
+    second.answer('gemini-a2'); expect(agy.answered('a2')).toBe('allow'); agy.reply('session/prompt', { stopReason: 'end_turn' }); expect(second.events().at(-1)).toEqual({ type: 'done', isError: false, error: null });
+    second.send('and now'); expect(agy.wrote.at(-1)!.params!.prompt).toEqual([{ type: 'text', text: 'and now' }]);
+    // Its CLI is found again for suggested replies, on the bot's own account.
+    agy.says({ method: 'session/update', params: { sessionId: 'G1', update: { sessionUpdate: 'agent_message_chunk', content: { text: 'All good.' } } } }); await new Promise((resolve) => setTimeout(resolve, 0)); agy.reply('session/prompt', { stopReason: 'end_turn' }); expect(second.asked).toEqual([{ engine: 'gemini', env: { PATH: '/bin', ACCOUNT } }]);
+  });
+  it('goes back to its own level once a routine’s turn a quit cut off has ended', async () => {
+    const agy = keptGemini(); const first = await open(agy); agy.opens(); const head = '[Routine "Check" · schedule]'; first.manager.capTurn('gem-kept', 'ask', head); first.send(`${head}\ncheck it`); expect(agy.switched()).toBe('plan'); await first.quit();
+    const second = await open(agy, { again: true }); agy.asks('a1', 'git status'); expect(agy.answered('a1')).toBeUndefined(); agy.reply('session/prompt', { stopReason: 'end_turn' }); expect(agy.switched()).toBe('accept-edits'); second.send('mine'); expect(agy.wrote.at(-1)!.params!.prompt![0].text).toBe('mine');
+  });
+  it('is a bot’s only: a Gemini channel and a Round Table’s seat still run in Trace', async () => {
+    const agy = keptGemini(); await open(agy, { bot: false }); expect(agy.meta()).toBeUndefined();
+  });
+});
+
 describe.each(['claude', 'codex'] as const)('the level a kept bot chat (%s) goes back to once the turn a quit cut off has ended', (engine) => {
   const HEAD = '[Routine "Check" · schedule]'; const CONVERSATION = '11111111-2222-4333-8444-555555555555';
   /** A stand-in runner and program: the journal as the runner keeps it, and what the program says, heard only by a Trace that is there. */
@@ -2056,6 +2266,15 @@ describe.each(['claude', 'codex'] as const)('the level a kept bot chat (%s) goes
       // The program itself was told, not only Trace.
       second.send('mine'); if (engine === 'claude') expect(chat.wrote.filter((line) => line.request?.subtype === 'set_permission_mode').at(-1)!.request.mode).toBe('bypassPermissions'); else expect(chat.wrote.at(-1)).toMatchObject({ method: 'turn/start', params: { approvalPolicy: 'never' } });
     }
+  });
+  it('is the person’s after a turn from Discord too, and the next one from Discord asks again', async () => {
+    const message = '[Discord · Kim]'; const chat = keptChat(); const first = await open(chat); const discord = (trace: typeof first) => { trace.manager.capTurn('bot-chat', 'edits', message, undefined, true); trace.send(`${message}\ntidy up`); };
+    /** The mode or policy the program was last given. */
+    const given = () => engine === 'claude' ? chat.wrote.filter((line) => line.request?.subtype === 'set_permission_mode').at(-1)!.request.mode : chat.wrote.filter((line) => line.method === 'turn/start').at(-1)!.params.approvalPolicy;
+    const [low, own] = engine === 'claude' ? ['acceptEdits', 'bypassPermissions'] : ['untrusted', 'never'];
+    discord(first); chat.begins(); expect(given()).toBe(low); await first.quit();
+    const second = await open(chat, { again: true }); expect(second.level()).toBe('edits'); chat.ends(); expect(second.level()).toBe('full');
+    second.send('mine'); chat.begins(); expect(given()).toBe(own); chat.ends(); discord(second); chat.begins(); expect(given()).toBe(low); chat.ends(); second.send('mine again'); expect(given()).toBe(own);
   });
   it('is the person’s at once when that turn ended while Trace was closed', async () => {
     const { chat, first } = await midRoutine(); await first.quit(); chat.ends(); expect((await open(chat, { again: true })).level()).toBe('full');

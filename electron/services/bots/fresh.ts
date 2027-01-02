@@ -25,6 +25,8 @@ export function dailyArgs(engine: 'claude' | 'codex', model: string, effort?: st
  * would keep a CLI that reads stdin waiting). Claude Code and Codex only: custom agents have no one-shot mode Trace knows.
  */
 export const MAX_PROMPT = 24_000;
+/** Left free of lessons for `allowanceNote`, which takes its place from the prompt's end. */
+export const ALLOWANCE_ROOM = 3_000;
 /**
  * `allow`: Claude Code permission rules its run may use without asking (a template's read-only commands,
  * shared/bot-templates.ts `routineAllowance`), given in --settings as a chat's safe actions are; not at Full access, which

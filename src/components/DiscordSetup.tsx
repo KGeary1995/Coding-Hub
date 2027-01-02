@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, CircleAlert, KeyRound, MessagesSquare, RefreshCw, Send, X } from 'lucide-react';
-import { MAX_OWNERS, type DiscordState, type DiscordView } from '../../shared/bot-discord';
+import { MAX_OWNERS, shownCode, type DiscordState, type DiscordView } from '../../shared/bot-discord';
 import { workbench } from '../runtime/workbench';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { ConfirmStep } from './ConfirmStep';
@@ -23,6 +23,16 @@ function TokenField({ busy, onSave, label }: { busy: boolean; onSave: (token: st
     <input type="password" aria-label={label} autoComplete="off" spellCheck={false} maxLength={400} value={token} placeholder="Paste the bot token" onChange={(e) => setToken(e.target.value)} />
     <button className="button primary small" disabled={busy || !token.trim()}><KeyRound aria-hidden="true" />Check and save</button>
   </form>;
+}
+
+/** The code to type in the server, and whether Trace has read a message there that held none: it reads the channel, but the code was not in it. */
+export function PairingCode({ pairing, server, now, busy, onCancel }: { pairing: NonNullable<DiscordView['pairing']>; server: string; now: number; busy: boolean; onCancel: () => void }) {
+  return <div className="phone-pairing discord-pairing" role="group" aria-label="Pairing code"><div>
+    <p>Type this code in any channel of {server}:</p>
+    <p className="phone-code" aria-label="Pairing code">{shownCode(pairing.code)}</p>
+    <p className="ui-hint">Expires in {left(pairing.expiresAt, now)}. Works once. {pairing.triesLeft < 5 ? `${pairing.triesLeft} wrong ${pairing.triesLeft === 1 ? 'code' : 'codes'} more cancel it.` : 'Five wrong codes cancel it.'} Trace deletes the message once it has read it. In a private channel, add the Trace bot to the channel first, or it cannot read the code there.</p>
+    {pairing.heard && <p className="ui-hint" role="status">Trace read a message in {server}, but it had no code in it. Send the code by itself.</p>}
+    <button type="button" className="quiet-button small" disabled={busy} onClick={onCancel}>Cancel</button></div></div>;
 }
 
 /**
@@ -76,11 +86,7 @@ export function DiscordCard() {
       <li {...stepProps(pairStep)}><strong>Pair with your server.</strong> {invited || several ? 'Type the code below in any channel of your server.' : 'Trace then shows a code to type in any channel of your server.'} Whoever sends it becomes an owner; only owners and the bot see the bots’ channels.
         {(invited || several) && !view.pairing && !paired && <>{' '}<button type="button" className="button primary small" disabled={busy} onClick={() => void run({ action: 'discord-pair' })}>Make a pairing code</button></>}</li>
     </ol>}
-    {view.pairing && <div className="phone-pairing discord-pairing" role="group" aria-label="Pairing code"><div>
-      <p>Type this code in any channel of {view.server?.name ?? (several ? 'the server Trace should use' : 'your server')}:</p>
-      <p className="phone-code" aria-label="Pairing code">{view.pairing.code.replace(/(\d{3})/, '$1 ')}</p>
-      <p className="ui-hint">Expires in {left(view.pairing.expiresAt, now)}. Works once. {view.pairing.triesLeft < 5 ? `${view.pairing.triesLeft} wrong ${view.pairing.triesLeft === 1 ? 'code' : 'codes'} more cancel it.` : 'Five wrong codes cancel it.'} Trace deletes the message once it has read it.</p>
-      <button type="button" className="quiet-button small" disabled={busy} onClick={() => void run({ action: 'discord-pair-cancel' })}>Cancel</button></div></div>}
+    {view.pairing && <PairingCode pairing={view.pairing} server={view.server?.name ?? (several ? 'the server Trace should use' : 'your server')} now={now} busy={busy} onCancel={() => void run({ action: 'discord-pair-cancel' })} />}
     {tokenSaved && <dl className="settings-facts discord-facts">
       <dt>Bot</dt><dd>{view.bot?.name ?? 'Checking…'}</dd>
       <dt>Server</dt><dd>{view.server?.name ?? (several ? `Not chosen yet: it is in ${view.servers.map((item) => item.name).join(', ')}` : 'Not invited yet')}</dd>
@@ -104,6 +110,6 @@ export function DiscordCard() {
     {error && <p role="alert" className="ui-banner danger"><CircleAlert aria-hidden="true" /><span>{error}</span></p>}
     <HowThisWorks><p>Trace connects to Discord as your own bot while it runs. Each bot whose Post to Discord is on gets a private channel under a Trace category (only the owners and the bot see it): what its routines’ Tell me tells (failures, Notify lines, or every run’s summary), and, if you choose, each finished run’s whole answer, split into messages or attached as a file when it is long. Quiet hours make these silent instead of holding them. Mentions never ping anyone and links show no preview; text from a run that read outside text is labelled and its links taken out. What is posted is sent to Discord and stored by Discord, as any message there is. With no owner paired, nothing is posted.</p>
       <p>The bot token is the one secret Trace keeps for itself: encrypted by this computer, never shown again, and never in backups, sync, the phone or logs. While Trace is closed, only a short notice is posted: that a routine failed, or finished with an answer to post. The answer itself comes when Trace opens. The background runner posts it through a webhook of that bot’s channel alone, and never gets the bot token.</p>
-      <p>An owner’s message in a bot’s channel goes to that bot as a turn in its chat (Claude Code bots), at most 60 a day, at Ask unless its settings say Allow edits; never Full access. Its reply comes back there, and its approvals come as Yes and No buttons only the owners can press; one nobody answers in time counts as No. A few words are Trace’s own commands: run, pause, resume, resume all, stop, status and help. Messages sent while Trace was closed are answered when it opens. Other people’s messages are never acted on.</p></HowThisWorks>
+      <p>An owner’s message in a bot’s channel goes to that bot as a turn in its chat (Claude Code, Codex and Gemini CLI bots), at most 60 a day, at Ask unless its settings say Allow edits; never Full access. From here a Codex bot asks before every edit too, also at Allow edits, and a Gemini CLI bot works at Ask only. Its reply comes back there, and its approvals come as Yes and No buttons only the owners can press; one nobody answers in time counts as No. A few words are Trace’s own commands: run, pause, resume, resume all, stop, status, team (what each bot of its team is doing) and help. Messages sent while Trace was closed are answered when it opens. Other people’s messages are never acted on.</p></HowThisWorks>
   </article>;
 }

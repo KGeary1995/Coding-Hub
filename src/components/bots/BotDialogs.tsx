@@ -33,7 +33,8 @@ export const copyLabel = ({ bot, team }: { bot: BotView; team: Team }) => `A cop
 export const teamRoles = (team: Team) => team.bots.map((bot) => botRole(bot.role).name.toLowerCase()).join(', ');
 /** What a copy brings and leaves, said where a copy is chosen. */
 export const COPY_NOTE = 'A copy is a new bot. It brings its job, its skills, its permissions and the lessons it keeps. Its routines, its chat and its past work stay where they are.';
-export const GEMINI_NOTE = 'A Gemini CLI bot has no chat in Trace. It works through its routines, each as a task in a new channel.';
+/** What differs for a Gemini CLI bot that the person should know before they make one (docs/bots.md, section 22.12). */
+export const GEMINI_NOTE = 'A Gemini CLI bot can also use your own Gemini skills, plugins and MCP servers: Gemini CLI has no way to leave them out. Its routines wait while Trace is closed.';
 
 /** A modal dialog over the page: opened as it is drawn, closed by Escape (not while it is busy), and focus goes back to what opened it. */
 function BotDialog({ titleId, busy, onClose, children }: { titleId: string; busy: boolean; onClose(): void; children: ReactNode }) {

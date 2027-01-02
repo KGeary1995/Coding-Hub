@@ -32,6 +32,40 @@ it('forces read-only and untrusted approvals for strict turns, then restores the
   expect(sent.at(-1)).toMatchObject({ method: 'turn/start', params: { sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' } });
 });
 
+describe('a strict turn (a message from Discord: docs/bots.md, section 19)', () => {
+  const ask = (run: ReturnType<typeof codex>, id: number, method = 'item/commandExecution/requestApproval') => { run.stream.push(JSON.stringify({ id, method, params: { command: 'npm test' } }) + '\n'); return run.events.at(-1); };
+  const strict = { sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'untrusted' };
+  it('is in the turn that carries the message, also one written before the thread is open, whatever the level', () => {
+    for (const permissions of ['ask', 'edits', 'full'] as const) for (const early of [true, false]) {
+      const run = codex({ cwd: '/p', model: '', reasoningEffort: null, permissions }); const open = () => { run.reply(1, {}); run.reply(2, { thread: { id: 't' } }); }; run.stream.start(); if (!early) open();
+      run.stream.strictAsk(true); run.stream.send('from Discord', []); if (early) open();
+      const turns = run.sent.filter((line) => line.method === 'turn/start'); expect(turns).toHaveLength(1); expect(turns[0].params).toMatchObject(strict);
+    }
+  });
+  it('offers no “for this session”, which would outlast the turn, and does again after it', () => {
+    const run = codex(); run.stream.start(); run.reply(1, {}); run.reply(2, { thread: { id: 't' } }); run.stream.strictAsk(true);
+    for (const method of ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval']) expect(ask(run, 80, method)).toMatchObject({ type: 'permission', canAllowEdits: false });
+    run.stream.strictAsk(false); expect(ask(run, 81)).toMatchObject({ type: 'permission', canAllowEdits: true });
+  });
+  it('names the files of an edit to approve, which Codex says only as the edit begins, and marks a request for a whole folder', () => {
+    const run = codex(); run.stream.start(); run.reply(1, {}); run.reply(2, { thread: { id: 't' } }); run.stream.strictAsk(true); run.stream.send('from Discord', []); run.reply(Number(run.sent.at(-1)!.id), { turn: { id: 'u' } });
+    const edit = (id: number, extra = {}) => { run.stream.push(JSON.stringify({ id, method: 'item/fileChange/requestApproval', params: { threadId: 't', turnId: 'u', itemId: 'f', ...extra } }) + '\n'); return run.events.at(-1); };
+    const item = { type: 'fileChange', id: 'f', changes: [{ path: '/p/a.ts', kind: { type: 'update', move_path: '/p/b.ts' }, diff: 'x' }, { path: '/p/c.ts', kind: { type: 'add' }, diff: 'y' }] };
+    run.notify('item/started', { threadId: 't', turnId: 'u', item });
+    expect(edit(90)).toMatchObject({ toolName: 'File changes', description: 'a.ts, b.ts, c.ts', input: { files: ['/p/a.ts', '/p/b.ts', '/p/c.ts'] } }); expect(edit(90)).not.toHaveProperty('beyond');
+    expect(edit(91, { grantRoot: '/p' })).toMatchObject({ beyond: true });
+    // Over, or another turn's: not taken for this one's.
+    run.notify('item/completed', { threadId: 't', turnId: 'u', item }); expect(edit(92)).toMatchObject({ input: { files: [] } });
+    run.notify('item/started', { threadId: 't', turnId: 'u', item }); run.notify('turn/completed', { turn: { id: 'u', status: 'completed' } }); expect(edit(93)).toMatchObject({ input: { files: [] } });
+  });
+  it('that Codex refuses ends with why, having run nothing, and the next one asks for it again', () => {
+    const run = codex({ cwd: '/p', model: '', reasoningEffort: null, permissions: 'full' }); run.stream.start(); run.reply(1, {}); run.reply(2, { thread: { id: 't' } }); run.stream.strictAsk(true); run.stream.setPermissions('edits'); run.stream.send('from Discord', []);
+    run.stream.push(JSON.stringify({ id: run.sent.at(-1)!.id, error: { code: -32600, message: 'approval policy is not allowed' } }) + '\n');
+    expect(run.events.at(-1)).toMatchObject({ type: 'done', isError: true, error: 'approval policy is not allowed' }); expect(run.sent.filter((line) => line.method === 'turn/start')).toHaveLength(1);
+    run.stream.send('again', []); expect(run.sent.at(-1)).toMatchObject({ method: 'turn/start', params: strict });
+  });
+});
+
 describe('a bot at Ask really asks (docs/bots.md, section 7)', () => {
   const asks = { sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'untrusted' };
   const turns = (options: import('./codex-stream').CodexThreadOptions, own: Record<string, unknown> = {}) => {
@@ -381,6 +415,8 @@ describe('Codex chat protocol', () => {
       { type: 'permission', requestId: 'codex-0', toolName: 'add_task', description: 'Allow the trace-channels MCP server to run tool "add_task"?', input: { title: 'Probe' }, canAllowEdits: false },
       { type: 'permission', requestId: 'codex-1', toolName: 'update_task', description: 'Allow the trace-channels MCP server to run tool "update_task"?', input: { title: 'Probe' }, canAllowEdits: false },
     ]);
+    // One named as Trace names Codex's own requests, or a question, is not read as one: a command Trace accepts by itself, files it names.
+    for (const [index, name] of ['Shell', 'Bash', 'File changes', 'AskUserQuestion'].entries()) { ask(20 + index, name); expect(events.at(-1), name).toMatchObject({ type: 'permission', toolName: 'MCP tool', input: { title: 'Probe' } }); }
     expect(stream.answer('codex-0', true)).toBe(true); expect(sent.at(-1)).toEqual({ id: 0, result: { action: 'accept', content: {} } });
     expect(stream.answer('codex-1', false)).toBe(true); expect(sent.at(-1)).toEqual({ id: 1, result: { action: 'decline', content: null } });
     stream.push(JSON.stringify({ id: 9, method: 'mcpServer/elicitation/request', params: { threadId: 't', serverName: 'x', mode: 'form', message: 'Your name?', requestedSchema: { type: 'object', properties: { name: { type: 'string' } } } } }) + '\n');

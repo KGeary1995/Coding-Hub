@@ -22,7 +22,7 @@ Trace has no model API client and holds no model or agent credentials: those sta
 | Task | Read |
 |---|---|
 | Understand how it fits together | [docs/architecture.md](docs/architecture.md) |
-| Build, run, test | [docs/development.md](docs/development.md) |
+| Build, run, test, and what earlier work taught | [docs/development.md](docs/development.md) |
 | Package, sign, publish | [docs/windows-releases.md](docs/windows-releases.md) (covers Mac too) |
 | Something is broken | [docs/troubleshooting.md](docs/troubleshooting.md) |
 | What a feature does for users, data locations | [docs/reference.md](docs/reference.md) |

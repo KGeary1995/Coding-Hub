@@ -8,7 +8,7 @@ import type { ChatEnvelope } from '../../../shared/chat';
 import type { Bot } from '../../../shared/bots';
 import { HubError } from './engine-adapter';
 import { runTaskTool, type TaskAction, type TaskToolsHost } from './task-tools';
-import { runBotTool, type BotAction, type BotToolsHost } from './bot-tools';
+import { runBotTool, runTeamTool, type BotAction, type BotToolsHost } from './bot-tools';
 import { heldNote, type HoldReason } from './drafts';
 import { plainText } from './shown-text';
 
@@ -18,7 +18,8 @@ import { plainText } from './shown-text';
  * Settings → Agents → "Let agents see and message other channels". Each agent run gets its own secret address here
  * (loopback only), which says which run is asking; Trace's channel-tools MCP server calls it for the agent. The task tools
  * (task-tools.ts) ride the same server and address behind their own setting, "Let agents read and update Tasks"; the bot
- * tools (bot-tools.ts) behind this one, and each bot's own.
+ * tools (bot-tools.ts) behind this one, and each bot's own. A bot that leads its team has two of them in its own chat,
+ * to look at its teammates, behind no setting.
  */
 export interface ChannelSummary { channel: number; sessionId: string; name: string; engine: string; running: boolean; waiting: string | null; folder: string | null }
 export interface ChannelToolsHost {
@@ -41,6 +42,8 @@ export interface ChannelToolsHost {
 export type WaitOutcome = 'turn-ended' | 'waiting' | 'stopped' | 'timeout';
 type Action = 'list' | 'read' | 'send' | 'wait' | 'tools' | TaskAction | BotAction;
 
+/** The two bot tools a team's lead has in its own chat. */
+const looksAtTeam = (action: Action): action is 'bot-list' | 'bot-read' => action === 'bot-list' || action === 'bot-read';
 const listSchema = z.object({}).strict();
 const readSchema = z.object({ channel: z.number().int().min(1).max(64), replies: z.number().int().min(1).max(20).default(3) }).strict();
 const MAX_TEXT = 8000;
@@ -69,9 +72,12 @@ export class ChannelTools {
     this.port = await listenLoopback(server, port); this.server = server; server.on('error', () => {});
   }
   get listening() { return this.port; }
-  /** The address for one run, or null while both groups of tools are off or it is not listening. */
-  register(runId: string) {
-    if (this.port === null || !this.host.enabled() && !this.tasksOn()) return null;
+  /** Whether a session is the chat of a bot that leads its team now: it looks at its teammates whatever the settings (docs/bots.md, section 21.4). None does while the bots cannot be read. */
+  private leads(sessionId: string | null | undefined) { try { return Boolean(sessionId && this.bots?.leads(sessionId)); } catch { return false; } }
+  private botChat(sessionId: string | null) { try { return Boolean(sessionId && this.bots?.botChat(sessionId)); } catch { return false; } }
+  /** The address for one run (of `sessionId`), or null while both groups of tools are off for it (a team lead's chat has its own) or it is not listening. */
+  register(runId: string, sessionId?: string) {
+    if (this.port === null || !this.host.enabled() && !this.tasksOn() && !this.leads(sessionId)) return null;
     const token = randomBytes(32); this.runs.set(runId, token);
     return `http://127.0.0.1:${this.port}/channels/${runId}/${token.toString('hex')}`;
   }
@@ -113,11 +119,12 @@ export class ChannelTools {
     try {
       for await (const chunk of request) { size += (chunk as Buffer).length; if (size > 64 * 1024) throw new HubError('CHANNEL_TOOLS_INPUT', 'That request is too large.'); chunks.push(chunk as Buffer); }
       const action = match[3] as Action; const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as unknown;
-      // Which tools the server lists: each group only while its setting is on.
-      if (action === 'tools') { answer(200, { channels: this.host.enabled(), tasks: this.tasksOn(), bots: this.host.enabled() && this.bots !== null }); return; }
+      // Which tools the server lists: each group only while its setting is on; a bot's own chat no bot tools, but a lead's its two (`team`).
+      const self = this.host.sessionOf(match[1]);
+      if (action === 'tools') { answer(200, { channels: this.host.enabled(), tasks: this.tasksOn(), bots: this.host.enabled() && this.bots !== null && !this.botChat(self), team: this.leads(self) }); return; }
       // Turned off since the run started: its tools stop working at once.
       if (action.startsWith('task-')) { if (!this.tasksOn()) throw new HubError('TASK_TOOLS_OFF', 'Task tools are off. The person can turn them on in Trace: Settings → Agents → Let agents read and update Tasks.'); }
-      else this.on();
+      else if (!(looksAtTeam(action) && this.leads(self))) this.on();
       // A space now and then, which JSON allows before its value. A refusal after one can no longer be a 409: the server reads `error`.
       if (action === 'wait' || action === 'bot-wait') beat = setInterval(() => { if (!response.headersSent) response.writeHead(200, { 'Content-Type': 'application/json' }); response.write(' '); }, this.alive);
       answer(200, await this.run(match[1], action as Exclude<Action, 'tools'>, body, () => gone));
@@ -141,10 +148,12 @@ export class ChannelTools {
     const may = (sessionId: string, act: boolean) => { const limits = self ? this.host.limits?.(self) : null; return !limits || sessionId === self || limits(sessionId, act); };
     if (action.startsWith('bot-')) {
       if (!this.bots) throw new HubError('BOT_TOOLS_OFF', 'Trace’s bots are not ready yet. Try again in a moment.');
-      // Only a channel's own agent: a bot's chat or a Round Table's seat is none, and hands work on its own way.
-      const own = channels.find((item) => item.sessionId === self); if (!own || !self || this.bots.botChat(self)) throw new HubError('BOT_TOOLS_CHANNEL', 'Only an agent in one of Trace’s channels can use the bot tools.');
       // Asked anew for each bot and at each look: what an assistant may control can change while a wait goes on.
-      const reaches = (bot: Bot, build = false) => !this.host.limits?.(self) || this.host.botLimits?.(self)?.(bot, build) === true;
+      const reaches = (bot: Bot, build = false) => !this.host.limits?.(self!) || this.host.botLimits?.(self!)?.(bot, build) === true;
+      // A team's lead looks at its teammates in its own chat, and no more than that.
+      if (self && looksAtTeam(action) && this.leads(self)) return runTeamTool(this.bots, self, action, body, reaches);
+      // Else only a channel's own agent: a bot's chat or a Round Table's seat is none, and hands work on its own way.
+      const own = channels.find((item) => item.sessionId === self); if (!own || !self || this.bots.botChat(self)) throw new HubError('BOT_TOOLS_CHANNEL', 'Only an agent in one of Trace’s channels can use the bot tools.');
       return runBotTool(this.bots, { runId, sessionId: self, channel: own.channel, name: own.name, apart: Boolean(this.host.limits?.(self)) }, action as BotAction, body, () => this.live(gone), reaches);
     }
     const target = (channel: number) => {

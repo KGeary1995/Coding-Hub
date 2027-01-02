@@ -9,6 +9,7 @@ import http from 'node:http';
 import net from 'node:net';
 import { Duplex } from 'node:stream';
 import type { RunReference, RunningSession } from '../../../shared/ipc';
+import { shownPairingCode } from '../../../shared/remote';
 import { eventJSON, RemoteServer, REPLY_ALERT_AFTER, STREAMS_PER_DEVICE, type RemoteHost } from './remote-server';
 import { MAX_SEATS } from '../../../shared/table-seats';
 import { MAX_CHANNELS } from '../../../shared/schemas';
@@ -200,7 +201,8 @@ describe('phone remote', () => {
     const code = server.pair().pairing!.code; expect(code).toMatch(/^[A-HJ-NP-Z2-9]{10}$/);
     const attempt = (value: string) => fetch(base(server) + '/api/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: value, name: 'Phone\u0007' }) });
     expect((await attempt('WRONGCODE2')).status).toBe(401);
-    const response = await attempt(code.toLowerCase()); expect(response.status).toBe(200);
+    // Typed as the card shows it, in two halves.
+    const response = await attempt(shownPairingCode(code).toLowerCase()); expect(response.status).toBe(200);
     const { token, device } = await response.json() as { token: string; device: { name: string } };
     expect(device.name).toBe('Phone'); expect((await attempt(code)).status).toBe(401);
     const stored = fs.readFileSync(path.join(root, 'remote-devices.json'), 'utf8'); expect(stored).not.toContain(token);

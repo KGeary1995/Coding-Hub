@@ -6,7 +6,7 @@ import type { SecretCipher } from '../../remote/screen-sharing';
 import { DiscordGateway, type GatewayOptions } from './gateway';
 import { DiscordError, DiscordRest } from './rest';
 import { DiscordStore, EMPTY_STATE, type DiscordPost, type DiscordState } from './store';
-import { DiscordTalk, teamed, type Attachment, type TalkBot, type TalkHost } from './talk';
+import { DiscordTalk, teamed, type Attachment, type LiveMessage, type TalkBot, type TalkHost } from './talk';
 import { OWN_TEAM } from '../../../../shared/bot-teams';
 import type { ChatEvent } from '../../../../shared/chat';
 
@@ -79,7 +79,7 @@ export class DiscordService {
   private generation = 0; private retryTimer: ReturnType<typeof setTimeout> | null = null;
   /** discord.json could not be read: nothing is written over it, and Settings says so. */
   private unreadable = false;
-  private pairing: { code: string; expiresAt: number; tries: number } | null = null;
+  private pairing: { code: string; expiresAt: number; tries: number; heard: boolean } | null = null;
   /**
    * While no server is locked: the servers READY listed (until each has come in) and the ones the bot is in. One alone is
    * locked; with several, none is chosen by itself: the server the owner types the pairing code in is.
@@ -101,7 +101,7 @@ export class DiscordService {
     this.now = host.now ?? (() => new Date()); this.store = new DiscordStore(root, host.cipher);
     this.rest = new DiscordRest(() => this.token, { base: host.api, fetch: host.fetch, version: host.version });
     this.talk = host.talk ? new DiscordTalk({ rest: this.rest, bots: () => this.host.bots(), now: () => this.now(), channel: (botId) => this.state().channels[botId]?.id ?? null, guild: () => this.state().guild?.id ?? null, owners: () => this.state().owners,
-      reply: (botId, text) => this.post(botId, text, false, false), seen: (channelId) => this.state().seen[channelId] ?? null,
+      reply: (botId, text, into) => this.post(botId, text, false, false, into), live: () => this.state().live, setLive: (change) => { if (this.token) this.set((now) => ({ ...now, live: change(now.live).slice(-50) })); }, seen: (channelId) => this.state().seen[channelId] ?? null,
       setSeen: (channelId, id) => this.set((now) => laterId(id, now.seen[channelId]) ? { ...now, seen: { ...now.seen, [channelId]: id } } : now),
       turnsToday: (botId) => this.today().turns[botId] ?? 0, count: (kind, botId) => this.countToday(kind, botId),
       pending: () => this.state().pending, setPending: (change) => this.set((now) => ({ ...now, pending: change(now.pending) })) }, host.talk) : null;
@@ -116,6 +116,8 @@ export class DiscordService {
   }
   /** A bot chat's event (main.ts): turns from Discord end with their reply, and approvals go to and from Discord. */
   chatEvent(sessionId: string, runId: string, event: ChatEvent) { if (this.token && this.phase !== 'stopped') this.talk?.chatEvent(sessionId, runId, event); }
+  /** How many owners' messages wait for a bot here, for its team's list (BotService.looks). */
+  waiting(botId: string): number { return this.talk?.waitingFor(botId) ?? 0; }
   private state(): DiscordState { try { const state = this.store.state(); this.unreadable = false; return state; } catch { this.unreadable = true; return EMPTY_STATE(); } }
   private set(change: (state: DiscordState) => DiscordState) { try { this.store.update(change); } catch { this.unreadable = true; } }
   private local() { return Boolean(this.host.api); }
@@ -246,10 +248,10 @@ export class DiscordService {
 
   // ---- Pairing and owners ----
   private livePairing() { if (this.pairing && this.pairing.expiresAt <= this.now().getTime()) this.pairing = null; return this.pairing; }
-  private newPairing() { this.pairing = { code: String(randomInt(0, 1_000_000)).padStart(6, '0'), expiresAt: this.now().getTime() + PAIRING_MS, tries: PAIRING_TRIES }; }
+  private newPairing() { this.pairing = { code: String(randomInt(0, 1_000_000)).padStart(6, '0'), expiresAt: this.now().getTime() + PAIRING_MS, tries: PAIRING_TRIES, heard: false }; }
   /**
    * A message in the locked server (or, while none is chosen, in one the bot is in). While a code waits, a message holding
-   * exactly one six-digit number that is the code makes its author an owner (the code is used up, the message deleted
+   * exactly one six-digit number (codesIn: typed together or as shown) that is the code makes its author an owner (the code is used up, the message deleted
    * where Trace may, and that server chosen); any other message with six-digit numbers, one or several, is one wrong try,
    * so packing many guesses into one message gains nothing; the fifth cancels the code. Webhooks' and bots' messages are
    * never acted on. An owner's message in a bot's channel goes to that bot (talk.ts) before any code is looked for; an
@@ -270,6 +272,8 @@ export class DiscordService {
       pairing.tries--; if (pairing.tries <= 0) { this.pairing = null; this.warning = `Pairing was cancelled after ${PAIRING_TRIES} wrong codes. Make a new code in Settings → Discord.`; }
       this.host.changed(); return;
     }
+    // No code in it: no try is lost, and Settings says that Trace read one, so the person knows that it reads the channel.
+    if (pairing && !pairing.heard) { pairing.heard = true; this.host.changed(); }
     if (!locked) return;
     this.count(state.owners.some((item) => item.id === author.id) ? 'owner' : 'ignored');
   }
@@ -466,33 +470,39 @@ export class DiscordService {
   awayGone(botId: string) { try { this.setPost(botId, null); } catch { return; } this.sync(); }
 
   // ---- Posting ----
-  /** One post to a channel: its messages in order (split at 2,000 characters; past three parts, a file), pinging no one, with no link previews. */
-  private async send(channelId: string, text: string, silent: boolean) {
-    const { messages, file } = discordMessages(text); const flags = MESSAGE_FLAGS.SUPPRESS_EMBEDS | (silent ? MESSAGE_FLAGS.SUPPRESS_NOTIFICATIONS : 0);
+  /**
+   * One post to a channel: its messages in order (split at 2,000 characters; past three parts, a file), pinging no one, with
+   * no link previews. `into`: the message that showed this reply while it was written becomes its first part; when that
+   * fails, or something came below it (`anew`), all of it is posted and that message deleted, only once the reply is there.
+   */
+  private async send(channelId: string, text: string, silent: boolean, into?: LiveMessage) {
+    const { messages, file } = discordMessages(text); const flags = MESSAGE_FLAGS.SUPPRESS_EMBEDS | (silent ? MESSAGE_FLAGS.SUPPRESS_NOTIFICATIONS : 0); let left = into;
     for (const [index, content] of messages.entries()) {
       const body = { content, allowed_mentions: { parse: [] }, flags };
+      if (!index && left && !left.anew && await this.rest.request('PATCH', `/channels/${channelId}/messages/${left.message}`, body).then(() => true, () => false)) { left.done(); left = undefined; continue; }
       try {
         if (file && index === messages.length - 1) { const form = new FormData(); form.set('payload_json', JSON.stringify({ ...body, attachments: [{ id: 0, filename: 'result.md' }] })); form.set('files[0]', new Blob([file], { type: 'text/markdown' }), 'result.md'); await this.rest.request('POST', `/channels/${channelId}/messages`, form); }
         else await this.rest.request('POST', `/channels/${channelId}/messages`, body);
       } catch (error) { throw new PostError(error, index, messages.length); }
     }
+    await left?.remove();
   }
   /**
    * Posts to a bot's channel when its Post to Discord is on, its channel is made and an owner is paired; quiet hours make it
    * silent (no push or sound) rather than held. One post at a time per bot, so a long one's parts stay together; at most 30
    * an hour per bot. Whether it was posted. Never throws.
    */
-  private post(botId: string, text: string, silent: boolean, capped = true): Promise<boolean> {
-    const lane = this.lanes.get(botId) ?? Promise.resolve(); const next = lane.then(() => this.postNow(botId, text, silent, capped), () => this.postNow(botId, text, silent, capped)); this.lanes.set(botId, next.catch(() => false)); return next;
+  private post(botId: string, text: string, silent: boolean, capped = true, into?: LiveMessage): Promise<boolean> {
+    const lane = this.lanes.get(botId) ?? Promise.resolve(); const next = lane.then(() => this.postNow(botId, text, silent, capped, into), () => this.postNow(botId, text, silent, capped, into)); this.lanes.set(botId, next.catch(() => false)); return next;
   }
   /** `capped`: counts toward the 30 posts an hour (an answer to an owner's message does not: those are 60 a day at most). */
-  private async postNow(botId: string, text: string, silent: boolean, capped = true): Promise<boolean> {
+  private async postNow(botId: string, text: string, silent: boolean, capped = true, into?: LiveMessage): Promise<boolean> {
     if (!this.token || this.rest.halted || !text.trim()) return false; const state = this.state(); const entry = state.channels[botId]; if (!entry || !state.owners.length) return false;
     const hour = Math.floor(this.now().getTime() / 3_600_000); if (hour !== this.hour.start) this.hour = { start: hour, counts: new Map(), over: new Set() };
     const count = this.hour.counts.get(botId) ?? 0;
     if (capped && count >= POSTS_PER_HOUR) { if (!this.hour.over.has(botId)) { this.hour.over.add(botId); await this.send(entry.id, 'More this hour is on the Bots page in Trace.', true).catch(() => {}); } return false; }
     if (capped) this.hour.counts.set(botId, count + 1);
-    try { await this.send(entry.id, text, silent); this.told.delete(`post:${botId}`); this.told.delete(`forbidden:${entry.id}`); return true; }
+    try { await this.send(entry.id, text, silent, into); this.told.delete(`post:${botId}`); this.told.delete(`forbidden:${entry.id}`); return true; }
     catch (error) {
       const cause = error instanceof PostError ? error.cause : error; const sent = error instanceof PostError ? error.sent : 0; const total = error instanceof PostError ? error.total : 1;
       if (cause instanceof DiscordError && cause.status === 404 && cause.code === 10003) { this.channelGone(botId, entry.name); return false; }
@@ -535,7 +545,7 @@ export class DiscordService {
     const bots = this.host.bots();
     return { state: shown, problem: this.phase === 'stopped' || this.phase === 'away' ? this.problem : null, warning, retry: hasToken && this.phase === 'ready' && this.rest.refusing, encryption: this.store.canEncrypt,
       bot: hasToken ? state.bot : null, invite: hasToken && state.appId ? inviteUrl(state.appId) : null, server: hasToken ? state.guild : null, servers: hasToken && several ? this.candidates.map((item) => ({ id: item.id, name: item.name })) : [], owners: hasToken ? state.owners : [],
-      pairing: pairing ? { code: pairing.code, expiresAt: new Date(pairing.expiresAt).toISOString(), triesLeft: pairing.tries } : null,
+      pairing: pairing ? { code: pairing.code, expiresAt: new Date(pairing.expiresAt).toISOString(), triesLeft: pairing.tries, heard: pairing.heard } : null,
       channels: bots.filter((bot) => bot.discord || state.notes[bot.id]).map((bot) => ({ botId: bot.id, bot: bot.name, channel: bot.discord ? state.channels[bot.id]?.name ?? null : null, note: state.notes[bot.id] ?? null })),
       ignored: state.ignored + this.counted.ignored, ownerMessages: state.ownerMessages + this.counted.owner,
       turnsToday: Object.values(this.today().turns).reduce((sum, value) => sum + value, 0), approvalsToday: this.today().approvals, talkNotice: hasToken && state.talkNotice === 'due' };

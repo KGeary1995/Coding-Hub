@@ -64,7 +64,7 @@ export type ChatEvent =
   | { type: 'permission'; requestId: string; toolName: string; description: string; input: Record<string, unknown>; canAllowEdits: boolean;
     /** The tool's own name when the name shown (Claude's display name) differs: a Round Table declines edits by either. */
     tool?: string;
-    /** Codex or an ACP agent asks for more than to run this command in the chat's folder: another folder, the network or another computer, or something Trace does not know. */
+    /** Codex or an ACP agent asks for more than to run this command in the chat's folder: another folder, the network or another computer, or something Trace does not know; or, for an edit, to write in a whole folder (Codex's grantRoot). */
     beyond?: true;
     /** The folders it says the command runs in (an ACP agent may say more than one), when that is not the chat's own folder alone. */
     folders?: string[];
@@ -313,7 +313,7 @@ export function toolSummary(name: string, given: unknown) {
   const value = (key: string) => typeof input[key] === 'string' ? input[key] as string : '';
   const short = (path: string) => path.split(/[\\/]/).slice(-3).join('/');
   // Codex's and Gemini CLI's commands are named Shell: in full too (a command cut at 120 characters is not one to approve).
-  if ((name === 'Bash' || name === 'Shell') && value('command')) return value('command');
+  if ((name === 'Bash' || name === 'Shell') && (value('command') || value('CommandLine'))) return value('command') || value('CommandLine');
   // Codex's file-change approvals name the files (the description gives only their names, without folders).
   if (Array.isArray(input.files) && input.files.every((item) => typeof item === 'string')) return input.files.join('\n');
   if (['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(name)) return short(value('file_path') || value('notebook_path'));
@@ -324,6 +324,28 @@ export function toolSummary(name: string, given: unknown) {
   if (name === 'Task' || name === 'Agent') return value('description');
   if (name === 'TodoWrite') return 'updates the task list';
   return Object.values(input).find((item): item is string => typeof item === 'string')?.slice(0, 120) ?? '';
+}
+/** Claude Code's own tools whose summary says what matters of them (an edit's changes are drawn beside it). */
+const SUMMARIZED = ['Read', 'Edit', 'Write', 'MultiEdit', 'Grep', 'Glob', 'WebFetch', 'WebSearch', 'Task', 'Agent', 'TodoWrite'];
+/** What a command is given that a request to approve need not say: how long it may take, words on it, a Round Table's own marks. */
+const COMMAND_ASIDES = ['description', 'timeout', 'timeout_ms', 'WaitMsBeforeAsync', 'toolSummary', 'panelReadDirectory', 'panelGitRead'];
+/** Where a command of an ACP agent may say it runs (the request's `folders` tell it). */
+export const FOLDER_KEYS = ['cwd', 'Cwd', 'workdir', 'working_dir', 'working_directory', 'workingDirectory', 'directory'];
+/**
+ * What a request to approve is for, in full: nobody says yes to what they were not shown. A command, with what else it is
+ * given (that it runs outside Claude Code's sandbox), and the files of an edit as they are, Claude Code's own tools by their
+ * summary, and any other (a server's, above all) with everything it was given. `claude`: the tool is Claude Code's; another
+ * agent's of the same name may be anything. Its folder is the request's own (`folders`, `beyond`), which the caller says.
+ */
+export function toolRequest(name: string, given: unknown, claude: boolean) {
+  const input: Record<string, unknown> = given && typeof given === 'object' ? given as Record<string, unknown> : {};
+  const command = name === 'Bash' || name === 'Shell' ? input.command || input.CommandLine : undefined;
+  if (typeof command === 'string' && command) {
+    const more = Object.entries(input).filter(([key, value]) => value !== command && value != null && value !== '' && value !== false && !COMMAND_ASIDES.includes(key) && (claude || !FOLDER_KEYS.includes(key)));
+    return more.length ? `${command}\n\n${more.map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`).join('\n')}` : command;
+  }
+  if ((name === 'File changes' && Array.isArray(input.files)) || (claude && SUMMARIZED.includes(name))) return toolSummary(name, input);
+  return Object.keys(input).length ? JSON.stringify(input, null, 1) : '';
 }
 
 /** An interactive agent question: its options, and whether several may be chosen. */

@@ -1,5 +1,20 @@
 ## What's new
 
+1.133.0 lets you talk to Codex and Gemini bots from Discord, gives Gemini bots a chat of their own, and asks you less while a bot works.
+
+- **Codex and Gemini bots answer in Discord too.** Before, only Claude Code bots did. A Codex bot asks there before every edit and before commands, and reads ordinary source files without asking. A Gemini bot only reads and answers from Discord: its edits are declined and its commands ask you first. Your own rules in Codex and Gemini CLI still apply. **If a Codex or Gemini bot already posts to Discord, it starts taking your messages there with this version.** To stop that, turn off **Talk to this bot from Discord** in its settings. Only people you paired can talk to a bot, as before.
+- **A Gemini bot has a chat.** It keeps its conversation, takes routines, jobs from other bots, messages from your channels and Team room requests, and shows on the phone and on linked computers. Routines you already have stay tasks until you change them. Some things differ: it can also use your own Gemini skills, plugins and MCP servers, its routines wait while Trace is closed, and it cannot change files for agents in your channels.
+- **Send a bot files from Discord.** Up to 10 in a message, 30 MB each, as if you had attached them in Trace. Programs and archives are refused. On Windows, a Codex bot asks before it reads one.
+- **An approval shows what it is for.** When an agent wanted to use a tool from an MCP server, Trace showed only the start of the first thing it was given. It now shows all of it before you say yes, in Trace, on the phone and in Discord, for every agent. Trace also says when a command runs in another folder or asks for more than usual, such as the network, and when an edit replaces every match. Discord names the files of an edit, not what changes in them. What is too long for Discord, or asks for more than usual, is left for you to answer in Trace.
+- **See a reply while it is written.** In Discord, a bot's answer appears in one message that grows until it is done. Your phone is told at the first words, not at the end.
+- **Ask how the team is doing.** Send `team` in a bot's Discord channel to see what each bot works on, since when, and what waits. The bot that leads a team can also look for itself when you ask it, and read its teammates' last replies.
+- **Fewer questions when you join in.** If you wrote to a bot while it worked on a message from one of your channels, every later step of that turn asked you, even ones it was already allowed. Now only the rest asks you, such as a push. This is for Claude Code, Codex and Hermes, which can take a message during a reply.
+- **Bots remember what they learned.** A bot now starts with its newest lessons in full, about 15 to 25 of them. Before, it saw only the titles of its notes.
+- **A failed check goes to the channel that made the change.** When two channels work in the same repository, or you quit right after a turn, Trace now works out whose change it was. It no longer tells the wrong one.
+- **A pairing code works as it is shown.** With or without the space, in Discord and on the phone.
+
+If you go back to an earlier Trace after a Gemini bot has had a conversation, that version cannot read the list of bots' chats, so each bot starts a new conversation there.
+
 1.132.1 says what an update waits for, and no longer makes it wait for an automatic check.
 
 - **An update names what holds it.** Before, Trace could only say to stop all channels, even when no channel was the reason. It now says, for example, "The update waits for CH2 · Fix login and a bot's run". Most channels hold nothing: they keep running through the restart, or start again after it on their conversation. A phone or another computer that asks for the update is told only the kinds of work and how many channels, never their names.

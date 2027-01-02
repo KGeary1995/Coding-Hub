@@ -4,6 +4,15 @@
  */
 export const countsAsShown = (window: { visible: boolean; minimized: boolean; locked: boolean; hiddenTest: boolean }) => !window.locked && (window.hiddenTest || (window.visible && !window.minimized));
 
+/** After a start nobody saw (main.ts quietStart), what may not run unattended waits until the window is first seen. */
+export class FirstOpening {
+  waiting = false;
+  constructor(private readonly opened: () => void) {}
+  quietly() { this.waiting = true; }
+  /** Each thing shownWatch tells. */
+  shown(shown: boolean) { if (!shown || !this.waiting) return; this.waiting = false; this.opened(); }
+}
+
 /** What this needs of Electron's window and power monitor. */
 interface Shown { isDestroyed(): boolean; isVisible(): boolean; isMinimized(): boolean; on(event: 'show' | 'hide' | 'minimize' | 'restore' | 'maximize' | 'focus', listener: () => void): unknown; webContents: { on(event: 'did-finish-load', listener: () => void): unknown } }
 interface Power { on(event: 'lock-screen' | 'unlock-screen', listener: () => void): unknown }

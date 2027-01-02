@@ -26,7 +26,7 @@ type Job = { directory: string; done: Promise<RemoteCopy>; state: 'working' | 'm
 export class RemoteCopies {
   private jobs = new Map<string, Job>();
   constructor(private deps: Deps, private wait = 20_000) {}
-  /** A copy is being made: updates and backups wait (main.ts longJobs). */
+  /** A copy is being made: updates and backups wait (main.ts longWork). */
   get running() { return [...this.jobs.values()].some((job) => job.state === 'working'); }
   /** The copy, or null while it is still being made. A failure is said once; the same id then tries again. */
   async ask(device: string, id: string, directory: string): Promise<RemoteCopy | null> {

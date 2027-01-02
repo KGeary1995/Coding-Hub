@@ -36,6 +36,8 @@ const stateSchema = z.object({
   today: z.object({ day: z.string().max(10), turns: z.record(z.uuid(), z.number().int().min(0)).refine((value) => Object.keys(value).length <= MAX_BOTS * 2, 'Too many bots.'), approvals: z.number().int().min(0) }).strip().default({ day: '', turns: {}, approvals: 0 }),
   /** Approval messages posted with buttons and not yet settled: a restart says each is to be answered in Trace now. */
   pending: z.array(z.object({ channel: id, message: id, content: z.string().max(4000) }).strip()).max(50).default([]),
+  /** Messages that show a reply still being written: one a restart left behind is said to be cut off. */
+  live: z.array(z.object({ channel: id, message: id }).strip()).max(50).default([]),
   /** The one-time notice that talking to bots came on (for those who used Discord before it): due, or seen. */
   talkNotice: z.enum(['due', 'seen']).optional(),
 }).strip();
@@ -45,7 +47,7 @@ const identifySchema = z.object({ day: z.string().max(10), count: z.number().int
 /** Each bot's webhook: the channel it posts to, its id, and its token only as the system encrypts it. */
 const postsSchema = z.object({ hooks: z.record(z.uuid(), z.object({ channel: id, id, token: z.string().min(1).max(16384) }).strip()).refine((value) => Object.keys(value).length <= MAX_BOTS * 2, 'Too many addresses.') }).strip();
 export type DiscordPost = { channel: string; id: string; token: string };
-export const EMPTY_STATE = (): DiscordState => ({ appId: null, bot: null, guild: null, category: null, channels: {}, notes: {}, owners: [], access: {}, ignored: 0, ownerMessages: 0, seen: {}, today: { day: '', turns: {}, approvals: 0 }, pending: [] });
+export const EMPTY_STATE = (): DiscordState => ({ appId: null, bot: null, guild: null, category: null, channels: {}, notes: {}, owners: [], access: {}, ignored: 0, ownerMessages: 0, seen: {}, today: { day: '', turns: {}, approvals: 0 }, pending: [], live: [] });
 
 export class DiscordStore {
   constructor(private root: string, private cipher?: SecretCipher) {}

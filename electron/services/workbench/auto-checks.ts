@@ -79,8 +79,8 @@ interface Deps {
   canMessage(sessionId: string): boolean;
   send(sessionId: string, text: string): Promise<void>;
   publish(status: AutoCheckStatus): void;
-  /** Whether that channel's turns that ended at `since` or later changed the folder's files (TurnSnapshots.turnChanged); null when that cannot be told. */
-  turnChanged?(sessionId: string, folder: string, since: number): Promise<boolean | null>;
+  /** Whether that channel's turns that ended at `since` or later changed the folder's files (TurnSnapshots.turnChanged); null when that cannot be told. `landed`: Trace is closing, so a turn's end still being read is waited for. */
+  turnChanged?(sessionId: string, folder: string, since: number, landed?: boolean): Promise<boolean | null>;
   /** Overridable for tests. */
   run?(check: AutoCheck, folder: string, signal: AbortSignal): Promise<{ passed: boolean; output: string }>;
   /** Trace is closing (pause): the checks the next start runs. Called again when they change, and with none when Trace stays open after all. */
@@ -103,11 +103,21 @@ const SETTLED_WAIT_MS = 30 * 60_000;
  */
 export interface CheckResult { passed: boolean; summary: string; tested: string | null; unsettled?: true }
 /**
- * `ended`: the channels whose turns ended here since the last run began (`since`), the last one last. `turn`: what a
- * turn's run under way took from them, until its result is known, and the channel it shows on. `restored`: some ended
- * before Trace restarted. `settling`: the task pull requests waiting for the checks here.
+ * The turns a check is for. `ended`: the channels whose turns ended here since the last run began (`since`), the last one
+ * last. `restored`: whom a failure was to go to when Trace closed (null: no agent), for turns that ended before it
+ * restarted. `fresh`: those of `ended` with a turn that ended in this Trace.
  */
-interface FolderState { setup?: string; baseline: string | null | undefined; timer: ReturnType<typeof setTimeout> | null; running: boolean; again: string | null; fixes: number; last: CheckResult | null; ended: string[]; since: number; restored: boolean; turn: { ended: string[]; since: number; restored: boolean; shown: string } | null; job: Job | null; settling: number }
+interface Turns { ended: string[]; since: number; restored: { to: string | null } | null; fresh: string[] }
+/** Whom a failure goes to (AutoChecks.ownerOf): null when no agent's turn changed the files, undefined when that is not known. */
+type Owner = string | null | undefined;
+interface Asked { over: boolean; done: Promise<void> }
+/**
+ * `turn`: what a turn's run under way took of the turns here, until its result is known, the channel it shows on and its
+ * `owner`. `held`: it waits for the window to be opened (release). `owner`: what pause found out for the next start, and
+ * `asked` its question, `over` once answered or too late: kept until a turn ends or Trace stays open, as the quit stops the
+ * channels and a question after that could get a wrong answer. `settling`: the task pull requests waiting for the checks here.
+ */
+interface FolderState extends Turns { setup?: string; baseline: string | null | undefined; timer: ReturnType<typeof setTimeout> | null; running: boolean; again: string | null; fixes: number; last: CheckResult | null; held: boolean; turn: Turns & { shown: string; owner?: Owner } | null; owner?: Owner; asked?: Asked; job: Job | null; settling: number }
 
 /**
  * Automatic project checks (1.38.0): after an agent's turn ends with files changed since the last check, Trace runs the
@@ -123,35 +133,74 @@ export class AutoChecks {
   get running() { return [...this.folders.values()].some((state) => state.running); }
   /** A task's pull request waits for the checks: that holds an update. A run after a turn does not (pause). */
   get holding() { return [...this.folders.values()].some((state) => state.settling > 0); }
-  private state(folder: string) { let state = this.folders.get(folder); if (!state) { state = { baseline: undefined, timer: null, running: false, again: null, fixes: 0, last: null, ended: [], since: 0, restored: false, turn: null, job: null, settling: 0 }; this.folders.set(folder, state); } return state; }
+  private state(folder: string) { let state = this.folders.get(folder); if (!state) { state = { baseline: undefined, timer: null, running: false, again: null, fixes: 0, last: null, ended: [], since: 0, restored: null, fresh: [], held: false, turn: null, job: null, settling: 0 }; this.folders.set(folder, state); } return state; }
   /**
    * Trace is about to quit or to install an update: every run is stopped with its process tree and waited for (PAUSE_MS
    * at most), none shown as failed or sent to an agent. What was due is saved before the wait, so a Trace ended by force
    * meanwhile loses nothing. A pull request's run is not saved: its task waits, and ends with Trace, as before.
+   * Whose change it was is asked beside that wait and saved when it comes in time, as the turns' snapshots go with Trace.
+   * Asked before the first await: the quit stops the channels next, and the answer needs to know which were at work.
    */
   async pause(): Promise<void> {
-    this.paused = true; const jobs: Job[] = [];
-    for (const state of this.folders.values()) { if (state.timer) { clearTimeout(state.timer); state.timer = null; } if (state.job) jobs.push(state.job); }
-    this.keep(); if (!jobs.length) return;
+    this.paused = true; const jobs: Job[] = []; const unknown: [string, FolderState, Turns][] = [];
+    for (const [folder, state] of this.folders) {
+      if (state.timer) { clearTimeout(state.timer); state.timer = null; } if (state.job) jobs.push(state.job);
+      // What the run being stopped had found out holds, unless another turn ended since.
+      if (state.owner === undefined && state.turn && !state.ended.length) state.owner = state.turn.owner;
+      const turns = this.dueTurns(state); if (turns.ended.length && state.owner === undefined && this.askable(turns).length) unknown.push([folder, state, turns]);
+    }
+    this.keep(); const asks = this.deps.enabled() ? unknown.map(([folder, state, turns]) => state.asked ?? this.ask(state, turns, folder)).filter((asked) => !asked.over) : [];
+    if (!jobs.length && !asks.length) return;
     for (const job of jobs) job.stop.abort();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([Promise.all(jobs.map((job) => job.ended)), new Promise((resolve) => { timer = setTimeout(resolve, PAUSE_MS); })]); clearTimeout(timer);
+    await Promise.race([Promise.all([...jobs.map((job) => job.ended), ...asks.map((ask) => ask.done)]), new Promise((resolve) => { timer = setTimeout(resolve, PAUSE_MS); })]); clearTimeout(timer);
+    // Too late now: the first save stands.
+    for (const asked of asks) asked.over = true;
   }
-  /** Trace stays open after all: what pause stopped runs again here, and nothing is left for the next start. */
+  /** Saves whose change it was, unless it is too late, Trace stayed open or a turn ended there meanwhile (`asked` is then another, or none). */
+  private ask(state: FolderState, turns: Turns, folder: string): Asked {
+    const asked: Asked = state.asked = { over: false, done: this.ownerOf(turns, folder, true).catch(() => undefined).then((owner) => {
+      if (asked.over || state.asked !== asked) return; asked.over = true; if (owner === undefined) return;
+      state.owner = owner; this.keep();
+    }) };
+    return asked;
+  }
+  /** Trace stays open after all: what pause stopped runs again here, and only what waits for the window is left for the next start. */
   resume() {
-    if (!this.paused) return; this.paused = false; this.deps.save?.([]);
+    if (!this.paused) return; this.paused = false; for (const state of this.folders.values()) state.owner = state.asked = undefined; this.keep(true);
     // One still ending (past PAUSE_MS) starts again by itself (check).
-    for (const [folder, state] of this.folders) if (!state.running && state.ended.length) this.turnEnded(state.ended[state.ended.length - 1], folder);
+    for (const [folder, state] of this.folders) if (!state.held && !state.running && state.ended.length) this.due(state.ended[state.ended.length - 1], folder);
   }
-  /** What the last Trace saved as it closed runs once, a little after this start (RESTORE_MS), or with the next turn that ends there. */
-  restore(saved: DueCheck[]) {
-    for (const { folder, sessions, baseline, fixes } of saved) {
-      if (!this.deps.enabled() || !detectChecks(folder).length) continue;
-      Object.assign(this.state(folder), { baseline, fixes, ended: [...sessions], restored: true }); this.turnEnded(sessions[sessions.length - 1], folder, RESTORE_MS);
+  /**
+   * What the last Trace saved as it closed runs once, a little after this start (RESTORE_MS), or with the next turn that
+   * ends there. `held`: after a start nobody saw, only once the window is opened (release); until then the list stays saved.
+   */
+  restore(saved: DueCheck[], held = false) {
+    for (const { folder, sessions, baseline, fixes, owner } of saved) {
+      if (!this.deps.enabled() || !detectChecks(folder).length) continue; const last = sessions[sessions.length - 1];
+      Object.assign(this.state(folder), { baseline, fixes, ended: [...sessions], restored: { to: owner === undefined ? last : owner }, held }); if (!held) this.due(last, folder, RESTORE_MS);
     }
+    if (held) this.keep(true);
   }
-  private keep() {
-    this.deps.save?.(!this.deps.enabled() ? [] : [...this.folders].flatMap(([folder, state]) => { const sessions = this.pending(state); return sessions.length ? [{ folder, sessions, baseline: state.baseline ?? null, fixes: state.fixes }] : []; }));
+  /** The window is opened: what waited for it runs, once its channels have had time to start. While Trace closes, resume runs it. */
+  release() {
+    const waiting = [...this.folders].filter(([, state]) => state.held); if (!waiting.length) return;
+    for (const [, state] of waiting) state.held = false;
+    if (this.paused) return; this.keep(true);
+    for (const [folder, state] of waiting) if (state.ended.length) this.due(state.ended[state.ended.length - 1], folder, RESTORE_MS);
+  }
+  /** Saves what is due for the next start; `held`: only what waits for the window, as the rest runs here. */
+  private keep(held = false) {
+    this.deps.save?.(!this.deps.enabled() ? [] : [...this.folders].flatMap(([folder, state]) => {
+      const turns = this.dueTurns(state); const sessions = turns.ended; if ((held && !state.held) || !sessions.length) return [];
+      const owner = state.owner === undefined && !this.askable(turns).length ? turns.restored?.to : state.owner;
+      return [{ folder, sessions, baseline: state.baseline ?? null, fixes: state.fixes, ...(owner === undefined || owner === sessions[sessions.length - 1] ? {} : { owner }) }];
+    }));
+  }
+  /** The turns that still need a check: a stopped run's, as if it had not begun, and those since. */
+  private dueTurns(state: FolderState): Turns {
+    const { turn } = state; if (!turn) return { ended: state.ended, since: state.since, restored: state.restored, fresh: state.fresh };
+    return { ended: this.pending(state), since: turn.since, restored: turn.restored, fresh: [...new Set([...turn.fresh, ...state.fresh])] };
   }
   /** The channels whose turns still need a check: a stopped run's, the one it was shown on last, then those ended since. */
   private pending(state: FolderState) {
@@ -161,7 +210,14 @@ export class AutoChecks {
   /** An agent channel started in this folder: what its files are now is what a turn's changes are measured from. */
   async started(folder: string) { const state = this.state(folder); state.setup ??= setupStamp(folder)?.stamp; if (state.baseline === undefined && !state.running) state.baseline = await repositoryState(folder).catch(() => null); }
   /** An agent's turn ended: checks run once turns have settled, if the files changed. */
-  turnEnded(sessionId: string, folder: string, wait = SETTLE_MS) {
+  turnEnded(sessionId: string, folder: string) {
+    if (!this.deps.enabled() || !detectChecks(folder).length) return;
+    const state = this.state(folder); state.fresh = [...state.fresh.filter((id) => id !== sessionId), sessionId]; state.owner = state.asked = undefined;
+    // What waited for the window runs with this turn's.
+    if (state.held) { state.held = false; if (!this.paused) this.keep(true); }
+    this.due(sessionId, folder);
+  }
+  private due(sessionId: string, folder: string, wait = SETTLE_MS) {
     if (!this.deps.enabled() || !detectChecks(folder).length) return;
     const state = this.state(folder); if (state.timer) clearTimeout(state.timer); state.timer = null;
     state.ended = [...state.ended.filter((id) => id !== sessionId), sessionId];
@@ -173,15 +229,15 @@ export class AutoChecks {
     if (state.running) { state.again = sessionId; return; }
     // Busy before the first await, so a second run here (another turn, a task's pull request) waits instead of overlapping.
     state.running = true; const ended = state.ended.splice(0); const since = state.since; state.since = Date.now(); const job = state.job = newJob(); const { signal } = job.stop;
-    const turn = state.turn = { ended: ended.length ? ended : [sessionId], since, restored: state.restored, shown: sessionId }; state.restored = false;
+    const turn: NonNullable<FolderState['turn']> = state.turn = { ended: ended.length ? ended : [sessionId], since, restored: state.restored, fresh: state.fresh.splice(0), shown: sessionId }; state.restored = null;
     try {
       const now = await repositoryState(folder).catch(() => null); if (signal.aborted) throw new Stopped();
       // A Git folder whose files are as they were at the last check: nothing to check (the agent only answered).
       if (now !== null && now === state.baseline) return;
       const checks = detectChecks(folder); if (!checks.length) return;
-      // Shown on the channel a failure goes to; with none, on the one whose turn ended last. Turns from before a restart
-      // are not in this Trace's snapshots, which would say that none of them changed the files.
-      const to = turn.restored ? sessionId : await this.changedBy(turn.ended, folder, since); const shown = turn.shown = to ?? sessionId; if (signal.aborted) throw new Stopped();
+      // Shown on the channel a failure goes to; with none, on the one whose turn ended last. When it cannot be told, it
+      // goes, as before, to the channel whose turn ended last.
+      turn.owner = await this.ownerOf(turn, folder); const to = turn.owner === undefined ? this.askable(turn).at(-1) ?? sessionId : turn.owner; const shown = turn.shown = to ?? sessionId; if (signal.aborted) throw new Stopped();
       const failed = await this.runAll(state, checks, folder, shown, now, signal);
       // Its result is known: pause has nothing more to stop, wait for or save here.
       state.turn = null; state.job = null; job.end();
@@ -201,23 +257,33 @@ export class AutoChecks {
     } catch (error) {
       if (!(error instanceof Stopped)) throw error;
       // Its turns are due again, as if it had not begun; one that outlasted pause while Trace stayed open starts again now.
-      state.ended = this.pending(state); state.since = turn.since; state.restored = turn.restored; if (!this.paused) state.again ??= state.ended[state.ended.length - 1];
+      Object.assign(state, this.dueTurns(state)); if (!this.paused) state.again ??= state.ended[state.ended.length - 1];
     } finally {
       state.running = false; state.turn = null; state.job = null; job.end();
-      if (state.again) { const next = state.again; state.again = null; this.turnEnded(next, folder); }
+      if (state.again) { const next = state.again; state.again = null; this.due(next, folder); }
     }
   }
+  /** The channels that can be asked: turns from before a restart are not in this Trace's snapshots. */
+  private askable({ ended, restored, fresh }: Turns) { return restored ? ended.filter((id) => fresh.includes(id)) : ended; }
   /**
-   * Which channel a failure goes to, of those whose turns ended since the last run (`ended`, the last one last): the one
-   * whose turns since then (every one, not only its last) changed the files, when every one of them can say (turnChanged);
-   * none when none of them did (the person or another program did); otherwise, as before, the channel whose turn ended last.
+   * Whom a failure of these turns goes to, for a run (check) and for the next start (pause, `landed`): what changedBy says
+   * of the channels that can be asked; when none of them changed the files, whom it was saved for before a restart.
    */
-  private async changedBy(ended: string[], folder: string, since: number): Promise<string | null> {
-    const last = ended[ended.length - 1]; if (!this.deps.turnChanged) return last;
-    const changed = await Promise.all(ended.map((id) => this.deps.turnChanged!(id, folder, since).catch(() => null)));
-    if (changed.includes(null)) return last;
+  private async ownerOf(turns: Turns, folder: string, landed = false): Promise<Owner> {
+    const asked = this.askable(turns); const by = asked.length ? await this.changedBy(asked, folder, turns.since, landed) : null;
+    return by === null && turns.restored ? turns.restored.to : by;
+  }
+  /**
+   * Which channel changed the files, of those whose turns ended since the last run (`ended`, the last one last): the one
+   * whose turns since then (every one, not only its last) did, when every one of them can say (turnChanged); the last when
+   * several did; none when none of them did (the person or another program did); undefined when it cannot be told.
+   */
+  private async changedBy(ended: string[], folder: string, since: number, landed: boolean): Promise<Owner> {
+    if (!this.deps.turnChanged) return undefined;
+    const changed = await Promise.all(ended.map((id) => this.deps.turnChanged!(id, folder, since, landed).catch(() => null)));
+    if (changed.includes(null)) return undefined;
     const by = ended.filter((_id, index) => changed[index]);
-    return by.length === 1 ? by[0] : by.length ? last : null;
+    return by.length === 1 ? by[0] : by.length ? ended[ended.length - 1] : null;
   }
   /**
    * Runs the checks in order, each shown on the channel as it starts, and records the result (last); the first that failed, or null.
@@ -268,7 +334,7 @@ export class AutoChecks {
       return state.last!;
     } finally {
       state.running = false; state.job = null; job.end();
-      if (state.again) { const next = state.again; state.again = null; this.turnEnded(next, folder); }
+      if (state.again) { const next = state.again; state.again = null; this.due(next, folder); }
     }
   }
 }

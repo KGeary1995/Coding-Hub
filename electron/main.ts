@@ -17,7 +17,7 @@ import type { TalkHost } from './services/bots/discord/talk';
 import { LocalHookServer } from './services/bots/local-hook';
 import { BOT_HOOK_PORT, botMemoryKey } from '../shared/bots';
 import { GitHubWatch } from './services/bots/github';
-import { liveTitles } from '../shared/bot-learning';
+import { liveNotes } from '../shared/bot-learning';
 import { SleepWatch, sleepTold, type SleepTold } from '../shared/awake-time';
 import type { MemoryNote, DayUsage as DayUsageTotals, UsageRecord } from '../shared/hub';
 import { phoneTaskFields, remoteBots, remoteObjectives, channelFactsMemo, remoteUsagePeriod, runBotAction, runBotRoom } from './services/remote/phone-data';
@@ -133,11 +133,12 @@ import { openTraceScreen, ScreenSharing, screenHost, type SecretCipher } from '.
 import { linkedHere, localScreenToken, saveStartEnabled, serviceWanted, shareEnabled, startEnabled } from './services/remote/screen-service-server';
 import { bundleOf, MacStartAgent, macServiceScript, traceAnswers } from './services/remote/mac-start-agent';
 import { restartRefusal, updateRefusal, type RemoteGate } from './services/updates/remote-update';
-import { channelsThroughUpdate, heldList, heldText, updateHolds, type UpdateHolds, type Work } from './services/updates/update-holds';
+import { channelsThroughUpdate, heldList, heldText, holdsBackup, updateHolds, type UpdateHolds, type Work } from './services/updates/update-holds';
+import { UpdateRestart } from './services/updates/update-restart';
 import { dropControlNote, dropStartNote, saveControlNote, takeControlNote } from './services/remote/trace-control-note';
 import { hiddenStartWindow, relaunchArgs } from './relaunch-args';
 import { closingQuits, holdsQuit, neverHeldBack, quitOutcome } from './quit-plan';
-import { shownWatch } from './window-shown';
+import { FirstOpening, shownWatch } from './window-shown';
 import { CHANNEL_TOOL_SECONDS, codexChannelToolsArgs } from './services/hub/channel-address';
 import { ScreenShare } from './services/remote/screen-share';
 import { MAX_DISPLAYS, SCREEN_PORT, SCREEN_SERVICE_PATH, SCREEN_SERVICE_PORT, type TraceStartStatus } from '../shared/screen';
@@ -213,12 +214,21 @@ const production = process.argv.includes('--production') || app.isPackaged;
 let window: BrowserWindow | null = null;
 let quitting = false;
 let updateRestart = false;
-/** Ends a restart to install that never came (updateRestartOverdue). */
-let updateRestartTimer: ReturnType<typeof setTimeout> | undefined;
-/** How long Trace may refuse work as "restarting" without quitting: past Squirrel's longest wait. */
-const UPDATE_RESTART_LIMIT_MS = 10 * 60_000;
-/** The installer never closed Trace: it takes work again, and the update waits, ready, instead of "restarting" until a quit by hand. */
-function updateRestartOverdue() { if (!updateRestart || quitting) return; updateRestart = false; stopChannelsOnQuit = false; dropControlNote(storageRoot); updates?.installCalledOff(); autoChecks.resume(); hostHealth?.record('update-restart-overdue'); }
+/** Sets and ends `updateRestart`: the steps before an update's restart, and the ways it is called off. */
+const restartForUpdate = new UpdateRestart({
+  platform: process.platform, get restarting() { return updateRestart; }, set restarting(value) { updateRestart = value; }, quitting: () => quitting,
+  pause: () => autoChecks.pause(), resume: () => autoChecks.resume(),
+  saveWorkspace: async () => { if (!workspaceLoaded) return null; await flushWorkspace(); return lastFlushSucceeded; },
+  drain: async () => {
+    // The installer closes Trace about two seconds after it starts and then ends it by force, so nothing slow may be
+    // left for quitting: memory summaries of sessions that just ended are saved now, while Trace is still running.
+    await autoMemory?.drain(10000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
+    // Then those summaries (and other notes still on their way) reach Drive for the other computers.
+    await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
+  },
+  stopKept: () => { stopChannelsOnQuit = true; }, clear: () => { stopChannelsOnQuit = false; dropControlNote(storageRoot); },
+  ready: () => updates?.installCalledOff(), record: () => hostHealth?.record('update-restart-overdue'),
+});
 /** A linked computer started the Mac install script here: it quits Trace once its download checks out. */
 let scriptUpdate = false;
 /** Jobs the install script would cut off do not start while it downloads; everything else keeps working. */
@@ -412,7 +422,7 @@ const autoChecks = new AutoChecks({
   // For the next start, as Trace closes. A quit before the workspace loaded leaves the last list, which was not read yet.
   save: (due) => { if (workspaceLoaded) try { saveDueChecks(storageRoot, due); } catch { hostHealth?.record('due-checks-failed'); } },
   // Where channels share a folder, which one's turn changed the files: told by Undo's snapshots before and after it.
-  turnChanged: async (sessionId, folder, since) => { const own = workspaceChannels().find((session) => session.id === sessionId); return own ? turnSnapshots.turnChanged(own, folder, since) : null; },
+  turnChanged: async (sessionId, folder, since, landed) => { const own = workspaceChannels().find((session) => session.id === sessionId); return own ? turnSnapshots.turnChanged(own, folder, since, landed) : null; },
 });
 /**
  * App preview (1.39.0): dev-server addresses any channel prints (Claude Code, Codex, Gemini or a terminal), and the page
@@ -620,7 +630,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     // Chats only in a runner that keeps notes (background.ts).
     spawnChat: (file, args, options, meta) => runner()?.spawnChat(file, args, options, meta) ?? Promise.reject(new Error('The background runner does not keep chats.')) },
   tableCopies: { projectOf: (cwd) => tableCopies?.projectOf(cwd) ?? null, refresh: async (cwd) => await tableCopies?.refresh(cwd) ?? null, collect: async (cwd) => await tableCopies?.collect(cwd) ?? null },
-  // Preferences → Keep chats running after Trace quits (off unless turned on): with the runner on, new Claude Code and Codex chats start in it.
+  // Preferences → Keep chats running after Trace quits (off unless turned on): with the runner on, new Claude Code and Codex chats, and Gemini CLI bots', start in it.
   chatsHeld: () => preference((saved) => saved.chatsInRunner === true, false),
   // A channel taken up after a restart: its agent's hooks and channel tools call with the tokens it was started with.
   // Claude's usage is followed again (telemetry.adopt), so its context, tokens and limits do not stop where Trace closed.
@@ -670,7 +680,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   // A message went into a chat: a Team room turn stopped before its message was in is stopped now (docs/bots.md, section 23.8).
   if (envelope.event.type === 'user') try { bots?.chatEvent(envelope.sessionId, 'user', false, envelope.event.text); } catch { hostHealth?.record('bots-event-failed'); }
   // Turns from Discord end with their reply there, and bots' approvals go to Discord and back (docs/bots.md, section 19).
-  if (['user', 'assistant', 'done', 'permission', 'permission-done', 'notice'].includes(envelope.event.type)) try { discord?.chatEvent(envelope.sessionId, envelope.runId, envelope.event); } catch { hostHealth?.record('discord-event-failed'); }
+  if (['user', 'delta', 'assistant', 'done', 'permission', 'permission-done', 'notice'].includes(envelope.event.type)) try { discord?.chatEvent(envelope.sessionId, envelope.runId, envelope.event); } catch { hostHealth?.record('discord-event-failed'); }
   // Its text, for the routine run's summary and its lessons (docs/bots.md, section 12): only a bot's chat or a task routine's channel keeps it.
   if (envelope.event.type === 'assistant') try { bots?.chatEvent(envelope.sessionId, 'assistant', false, envelope.event.blocks.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n\n')); } catch { hostHealth?.record('bots-event-failed'); }
   if (envelope.event.type === 'done') hookEvent(envelope.event.isError ? 'failed' : 'turn-ended', envelope.sessionId, envelope.event.isError ? envelope.event.error ?? 'The turn ended with an error.' : 'The agent ended its turn.');
@@ -679,8 +689,8 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); }
 }, onReplay: (owner, envelope) => { sendToRenderer(IPC_CHANNELS.chatEvent, forWindow(envelope), windowOf(owner)); },
   // A chat's name is the window's to give; phones and linked computers read it from the channel list.
-  saveAttachment: (name, data) => saveAttachment(attachmentRoot, name, data),
-  onTopic: (owner, envelope) => { sendToRenderer(IPC_CHANNELS.chatEvent, envelope, windowOf(owner)); }, channelTitle: (sessionId) => storage?.load()?.sessions.find((session) => session.id === sessionId)?.title ?? null, geminiKnown: (profile) => geminiConversations(geminiAccountHome(profile), 500).map((item) => item.id), geminiConversation: (cwd, since, known, profile) => geminiConversationSince(cwd, since, known, geminiAccountHome(profile)), chatHistory: (config) => { if (!config.resumeId || config.engine === 'gemini') return null; const file = nativeSessions.source(config.engine, config.resumeId, config.accountProfileId); return file ? resumedHistory(config.engine, file, pictureThumbnails) : null; }, thumbnails: pictureThumbnails, onEventError: () => hostHealth?.record('session-event-delivery-failed'), onContextWindow: (runId, size, used) => hub?.telemetry?.setContextWindow(runId, size, used), onStall: () => hostHealth?.record('output-acknowledgement-stalled'), profileEnvironment: (base, id, provider) => (id && provider ? claudeProfiles.forProvider(provider) : claudeProfiles).environment(base, id),
+  saveAttachment: (name, data) => saveAttachment(attachmentRoot, name, data), attachmentRoot,
+  onTopic: (owner, envelope) => { sendToRenderer(IPC_CHANNELS.chatEvent, envelope, windowOf(owner)); }, channelTitle: (sessionId) => storage?.load()?.sessions.find((session) => session.id === sessionId)?.title ?? null, geminiKnown: (profile) => geminiConversations(geminiAccountHome(profile), 500).map((item) => item.id), geminiConversation: (cwd, since, known, profile) => geminiConversationSince(cwd, since, known, geminiAccountHome(profile)), chatHistory: (config) => { if (!config.resumeId) return null; const file = nativeSessions.source(config.engine, config.resumeId, config.accountProfileId); return file ? resumedHistory(config.engine, file, pictureThumbnails) : null; }, thumbnails: pictureThumbnails, onEventError: () => hostHealth?.record('session-event-delivery-failed'), onContextWindow: (runId, size, used) => hub?.telemetry?.setContextWindow(runId, size, used), onStall: () => hostHealth?.record('output-acknowledgement-stalled'), profileEnvironment: (base, id, provider) => (id && provider ? claudeProfiles.forProvider(provider) : claudeProfiles).environment(base, id),
   // Other computers' notes are brought over and read before prepareLaunch builds the memory context (at most 1.5 s).
   onStopping: (engine) => hostHealth?.record('cli-stopping', engine),
   safeActions: () => preference((saved) => saved.safeActions !== false, true),
@@ -689,7 +699,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   hermesTurn: (id, running, profile) => { if (running) hermesTurns(profile).started(id); else hermesTurns(profile).ended([id]); }, cancelHermes, watchHermes,
   // Hermes' suggestions are in its state.db, which the day's totals read (DayUsage.readHermes): not told twice.
   onSuggestionUsage: (runId, id, usage, engine, conversation) => { if (engine !== 'hermes') dayUsage.addSuggestion(id, engine, usage, conversation); try { hub?.telemetry?.addSuggestion(runId, id, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
-  beforeLaunch: (cwd, config) => autoMemory ? autoMemory.ready(cwd, config.engine === 'gemini' || config.engine === 'custom' ? undefined : config.memoryKey) : Promise.resolve(),
+  beforeLaunch: (cwd, config) => { const own = config.engine === 'gemini' && config.chat ? bots?.botOfFolder(cwd) : null; return autoMemory ? autoMemory.ready(cwd, own ? botMemoryKey(own.id) : config.engine === 'gemini' || config.engine === 'custom' ? undefined : config.memoryKey) : Promise.resolve(); },
   // A bot chat's Claude account, whatever the window sent, and how it was set up (docs/bots.md, section 15.5).
   refuseStart: (engine) => agentUpdates?.refuse(engine),
   asks: (sessionId) => Boolean(bots?.ownsChannel(sessionId)), botLevel: (sessionId) => bots?.botOfChat(sessionId)?.permissions ?? null,
@@ -704,15 +714,19 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   if (run.teleport) teleported.set(run.runId, { sessionId: run.sessionId, cwd: run.cwd }); else launchRules.check(run);
   // Gemini CLI resumes agy's own conversation. Its usage is read from that conversation's file once the run has started
   // (telemetry.startGemini). Shared memory and the channel tools come from Trace's agy plugin (gemini-plugin.ts), told
-  // this run's notes and channel through agy's environment; the memory key is always the folder's own.
+  // this run's notes and channel through agy's environment; the memory key is always the folder's own, or the bot's for a
+  // bot with its own folder, as Claude Code's and Codex's bots have it. A bot's instructions go in its chat's messages.
   if (config.engine === 'gemini') {
+    const bot = config.chat ? launchBot(run.sessionId, config) : null;
     if (config.resumeId) {
       const saved = new Map((storage?.load()?.sessions ?? []).map((session) => [session.id, session.config]));
-      if (manager.running().some((other) => other.runId !== run.runId && other.engine === 'gemini' && (saved.get(other.sessionId) as { resumeId?: string } | undefined)?.resumeId === config.resumeId)) throw new HubError('RESUME_BUSY', 'This conversation is still active in another tile. Stop it before resuming.');
+      // A bot's chat is in no saved workspace: its conversation is the one kept for its bot.
+      if (manager.running().some((other) => other.runId !== run.runId && other.engine === 'gemini' && ((saved.get(other.sessionId) as { resumeId?: string } | undefined)?.resumeId ?? botChats?.transcript(other.sessionId)?.conversation) === config.resumeId)) throw new HubError('RESUME_BUSY', 'This conversation is still active in another tile. Stop it before resuming.');
       if (!nativeSessions.source('gemini', config.resumeId, config.accountProfileId)) throw new HubError('NATIVE_SESSION', 'Gemini no longer has this conversation. Clear the resume, or pick another from Session history.');
     }
     const plugin = geminiPluginReady(config.accountProfileId);
-    if (plugin) { autoMemory?.prepare(run, config.model, info, launch); const toolsUrl = channelTools.register(run.runId); if (toolsUrl) launch.env.CODING_HUB_CHANNEL_TOOLS_URL = toolsUrl; }
+    if (plugin) { autoMemory?.prepare(run, config.model, info, launch, bot?.folder.kind === 'own' ? botMemoryKey(bot.id) : undefined); const toolsUrl = channelTools.register(run.runId, run.sessionId); if (toolsUrl) launch.env.CODING_HUB_CHANNEL_TOOLS_URL = toolsUrl; }
+    if (bot) launch.instructions = bots!.promptFor(bot, channelTools.token(run.runId) !== null);
     // At Allow edits (shared/safe-actions.ts): the safe commands, as agy matches them exactly, and Trace's own tools that
     // Codex runs without asking, beside the person's own rules. A terminal only: `agy acp` (a chat, a Round Table seat)
     // takes no --settings (agy 1.5.16 prints its help and exits 1). There Trace answers agy's requests for the same safe
@@ -740,7 +754,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   const ownBot = config.engine === 'claude' || config.engine === 'codex' ? launchBot(run.sessionId, config, run.cwd) : null;
   if (ownBot && !side) { botConversations.set(run.runId, ownBot.id); if (config.resumeId) botConversations.set(config.resumeId, ownBot.id); }
   const own = ownBot ? bots!.ownOnly(ownBot, run.cwd, config.engine === 'claude' && config.accountProfileId ? claudeProfiles.directory(config.accountProfileId) : undefined) : undefined;
-  const toolsUrl = side ? null : channelTools.register(run.runId);
+  const toolsUrl = side ? null : channelTools.register(run.runId, run.sessionId);
   // Let the agent say when it is waiting for the person. Older CLIs run without it.
   if (config.engine === 'claude' && info.supportsSettings && supportsHttpHooks(info.version)) {
     const url = attention.register(run.runId);
@@ -790,7 +804,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   let args = launch.args;
   if (skill && !bot && (config.engine === 'claude' ? info.supportsAppendSystemPrompt : info.supportsConfig)) args = withBotPrompt(config.engine, args, skillNote(skill), (text) => codexInstructions(run.cwd, text));
   if (bot && (config.engine === 'claude' ? info.supportsAppendSystemPrompt : info.supportsConfig)) {
-    args = withBotPrompt(config.engine, args, bots!.promptFor(bot), (text) => codexInstructions(run.cwd, text));
+    args = withBotPrompt(config.engine, args, bots!.promptFor(bot, channelTools.token(run.runId) !== null), (text) => codexInstructions(run.cwd, text));
     if (config.engine === 'claude' && info.supportsMcpConfig) try { args = withBotApps(args, bot.apps, path.join(storageRoot, 'bots', bot.id)); } catch { /* Started without its apps. */ }
   }
   // Only its own skills and apps, read from the Claude folder it signs in with (its account is imposed: launchConfig);
@@ -898,9 +912,9 @@ async function customLaunch(run: AgentRunningSession, config: CustomChannelConfi
     if ((takesTools(definition) || config.chat) && !isSideConfig(config)) {
       const memory = autoMemory?.customMemory(run.cwd) ?? null; if (memory) { servers['coding-hub-memory'] = memory.server; instructions = memory.context; }
       // A bot's chat: its system prompt, where the definition takes instructions (docs/bots.md, section 3).
-      const bot = config.chat ? bots?.botOfChat(run.sessionId) : null; if (bot) instructions = [bots!.promptFor(bot), instructions].filter(Boolean).join('\n\n');
+      const bot = config.chat ? bots?.botOfChat(run.sessionId) : null; if (bot) instructions = [bots!.promptFor(bot, channelTools.listening !== null), instructions].filter(Boolean).join('\n\n');
       else instructions = [watchNote(), instructions].filter(Boolean).join('\n\n') || null;
-      const toolsUrl = channelTools.register(run.runId);
+      const toolsUrl = channelTools.register(run.runId, run.sessionId);
       // Servers given as arguments (codex-toml) name a private file that holds the address, never the address, as Codex's do (prepareLaunch).
       let toolsEnv: Record<string, string> | null = toolsUrl ? { CODING_HUB_CHANNEL_TOOLS_URL: toolsUrl } : null;
       if (toolsUrl && serversInArguments(definition, Boolean(config.chat))) try {
@@ -1554,8 +1568,10 @@ async function quitFromTrace(stopChannels = false) {
  * but is never shown, brought forward or put in the Dock or the menu bar, so a smoke test does not open Trace over their work.
  */
 const TEST_HIDDEN = process.env.CODING_HUB_TEST_HIDDEN === '1';
+/** After a quiet start (startedHidden), the automatic checks the last quit stopped wait for the window. */
+const firstOpening = new FirstOpening(() => autoChecks.release());
 /** Tells the window whether it can be seen. */
-const shownWindow = shownWatch(TEST_HIDDEN, (shown) => { sendToRenderer(IPC_CHANNELS.windowShown, shown); });
+const shownWindow = shownWatch(TEST_HIDDEN, (shown) => { sendToRenderer(IPC_CHANNELS.windowShown, shown); firstOpening.shown(shown); });
 // As early as it can be: a background app from the start, with no Dock icon even for a moment, never made the active app.
 if (TEST_HIDDEN && process.platform === 'darwin') { try { app.dock?.hide(); app.setActivationPolicy?.('accessory'); } catch { /* Set again once ready. */ } }
 // Nor does it open the person's browser: a link it would open is only noted (a test that checks one replaces this itself).
@@ -1583,7 +1599,7 @@ function startedHidden() {
   // the tray off (then minimized on the taskbar, hiddenStartWindow), and the quit's channels are not started again: their
   // list is used up here, before the workspace loads, and the window says so once opened.
   if (updated === 'quiet') {
-    quietStart = true; const left = takeResume(storageRoot); const listed = left.sessions.length;
+    quietStart = true; firstOpening.quietly(); const left = takeResume(storageRoot); const listed = left.sessions.length;
     if (listed && !controlNotice) notStarted = left;
     if (listed) controlNotice ??= `Trace was updated to ${app.getVersion()} when you quit. ${listed === 1 ? 'Its channel was' : `Its ${listed} channels were`} not started again.`;
     return true;
@@ -1791,11 +1807,8 @@ let quitAttempt: { kept: boolean } | null = null;
 function quitAborted() {
   // A quit called off (a Restart's, or an update's) happens later or not at all: no notice, nothing to start hidden for.
   dropControlNote(storageRoot); dropHiddenStart(storageRoot); stopChannelsOnQuit = false; restartAfterQuit = null; remoteRestarting = false;
-  // An update's restart called off (Keep Trace open, on a Mac, where the install goes through this quit): Trace works
-  // again and the update waits, ready. Windows' installer is already running by then and ends Trace itself.
-  if (updateRestart && process.platform !== 'win32') { updateRestart = false; updates?.installCalledOff(); }
-  // Not while that installer is about to end Trace: what it saved is for the next start (updateRestartOverdue otherwise).
-  if (!updateRestart) autoChecks.resume();
+  // An update's restart goes with it on a Mac, not on Windows, and automatic checks run again.
+  restartForUpdate.quitCalledOff();
   if (!quitAttempt) return; quitAttempt = null;
   try { saveResume(storageRoot, []); } catch { hostHealth?.record('resume-list-failed'); }
   // Nor are bots' chats asked to go on by a later start: none was cut off.
@@ -1964,6 +1977,7 @@ else app.whenReady().then(() => {
     replies: (bot, count) => { if (bot.engine.engine === 'custom') return botsReady().runReplies(bot.id, count); const source = transcriptSource(bot.chatSessionId); return source ? writtenReplies(source.engine, source.file, count).map((reply) => reply.text) : []; },
     working: (bot) => manager.midTurn(bot.chatSessionId), waiting: (bot) => channelTools.waitingOf(bot.chatSessionId), doing: (bot) => botsReady().doing(bot),
     askAsPerson: (from, bot, folder, text) => { refuseDataWrite(); return sendAsMe!.ask(from, bot, folder, text); }, asking: (sessionId, botId) => sendAsMe!.asking(sessionId, botId),
+    leads: (sessionId) => bots?.leads(sessionId) === true, teammates: (sessionId) => botsReady().teammates(sessionId), teammate: (sessionId, name) => botsReady().teammate(sessionId, name),
   };
   /**
    * Discord (docs/bots.md, section 18): its token kept only as the system encrypts it (systemCipher), and never sent to the
@@ -1986,7 +2000,8 @@ else app.whenReady().then(() => {
       resumeAll: async () => { await bots?.execute({ action: 'bot-pause-all', paused: false }); },
       stop: (by) => bots?.stopAll(by),
       interrupt: (sessionId) => { manager.interruptTurn(sessionId); },
-      status: (botId) => bots?.discordStatus(botId) ?? 'Bots are unavailable on this computer.',
+      keep: (name, bytes) => saveAttachment(attachmentRoot, name, Buffer.from(bytes).toString('base64')),
+      status: (botId) => bots?.discordStatus(botId) ?? 'Bots are unavailable on this computer.', team: (botId) => bots?.discordTeamStatus(botId) ?? 'Bots are unavailable on this computer.',
       routineIn: (sessionId) => Boolean(bots?.routineIn(sessionId)),
       answer: (reference, requestId, allow, allowEdits, answers) => manager.chatRemote({ action: 'answer', ...reference, requestId, allow, ...(allowEdits ? { allowEdits: true } : {}), ...(answers ? { answers } : {}) }),
       notify: (title, body) => desktopAlert({ title, body, target: { view: 'bots' } }, true),
@@ -2088,6 +2103,8 @@ else app.whenReady().then(() => {
       if (botChats && !botChats.tiled(request.sessionId)) return botChats.deliver(request, turn);
       // A tile still running in the folder the bot had: its turn, with what it may do in its own folder, is not for there (the window only sends).
       if (manager.runsElsewhere(request.sessionId, request.directory)) throw new HubError('BOT_CHAT_FOLDER', `${request.title}’s chat is open as a channel that still runs in another folder than the bot’s, so nothing was sent. Stop or close that channel, then try again.`);
+      // As the host's own chats do: held, and tried again, while Codex works.
+      if (turn.strict && manager.strictBusy(request.sessionId)) return 'held';
       manager.capTurn(request.sessionId, turn.level, turn.marker, undefined, turn.strict, turn.alone);
       let answer: 'held' | void; try { answer = await askWindowFor(request, IPC_CHANNELS.botRun); } catch (error) { manager.uncapTurn(request.sessionId, true); throw error; }
       if (answer === 'held') { manager.uncapTurn(request.sessionId); return 'held'; } return 'sent';
@@ -2111,6 +2128,7 @@ else app.whenReady().then(() => {
       if (!hub) throw new HubError('STORAGE_UNAVAILABLE', 'Shared rules storage is unavailable.');
       hub.rules.verifyLaunch(directory);
     },
+    chatNow: (sessionId) => { const state = manager.chatState(sessionId); return { working: manager.midTurn(sessionId), waiting: state?.awaiting === true || channelTools.waitingOf(sessionId) !== null, queued: botChats?.queuedFor(sessionId) ?? 0, ...(state?.turn ? { turn: state.turn } : {}) }; },
     chatStamp: (sessionId) => manager.stampOf(sessionId), atTable: (sessionId) => manager.seatedAtTable(sessionId),
     stopChat: (sessionId) => { const run = manager.running().find((item) => item.sessionId === sessionId); const owner = run ? runOwners.get(run.runId) : undefined; if (run && owner !== undefined) void manager.stop(owner, { sessionId, runId: run.runId }).catch(() => hostHealth?.record('bot-chat-stop-failed')); },
     ghCheck: writeGhCheck(path.join(storageRoot, 'bots', 'bin'), process.execPath, path.join(__dirname, 'services', 'bots', 'gh-check.js')),
@@ -2133,7 +2151,7 @@ else app.whenReady().then(() => {
     ...asleep,
     runner: () => { const held = runner(); return held instanceof BackgroundRunner ? held : null; },
     // A superseded note (a retired lesson) and the retiring note are left out (docs/bots.md, section 12).
-    memoryTitles: (key) => liveTitles(hub?.memory.list(key) ?? []),
+    memoryTitles: (key) => liveNotes(hub?.memory.list(key) ?? []),
     skill: watchNote,
     writeMemory: (key, title, content, supersedes) => { if (!hub) return; refuseDataWrite(); return (hub.execute({ action: 'memory-write', project: key, title: title.slice(0, 200), content: content.slice(0, 60000), author: 'human', ...(supersedes ? { supersedes } : {}) }) as MemoryNote).id; },
     notify: (title, body) => desktopAlert({ title, body, target: { view: 'bots' } }, true),
@@ -2170,6 +2188,8 @@ else app.whenReady().then(() => {
     refusal: (bot) => bots?.chatRefusal(bot.chatSessionId) ?? null,
     removed: (botId) => Boolean(bots?.trash.holds(botId)),
     folderOf: (bot) => bots!.store.folderOf(bot), teamFolder: (bot) => bots!.teams.teamFolder(bot), profileOf: (bot) => bots!.profileOf(bot), inWorkspace,
+    // Its tools are listed as its chat starts, so a bot that leads its team now, or no longer, starts again. A chat with no stamp is none of these.
+    restamped: (bot) => { const stamp = manager.stampOf(bot.chatSessionId); try { return typeof stamp === 'string' && stamp !== bots!.launchStamp(bot); } catch { return false; } },
     // A bot's chat that is still a channel: the conversation it is saved with, kept for the bot so its page goes on with it once the channel is closed.
     tiles: () => (storage?.load()?.sessions ?? []).flatMap((session) => { const config = session.config as { chat?: boolean; resumeId?: string; accountProfileId?: string }; return config.chat && config.resumeId ? [{ sessionId: session.id, engine: session.config.engine, conversation: config.resumeId, profile: config.accountProfileId ?? null, cwd: session.binding && 'cwd' in session.binding ? session.binding.cwd : null }] : []; }),
     hasConversation: (engine, conversation, profile) => { try { return Boolean(nativeSessions.source(engine, conversation, profile ?? undefined)); } catch { return false; } },
@@ -2273,7 +2293,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     turnSnapshot: turnSnapshots.running, remoteCopy: Boolean(remoteCopies?.running), cloud: Boolean(cloudSessions?.changing), agentUpdate: Boolean(agentUpdates?.running), driveNotes: Boolean(hub?.drive.converting),
   }; };
   /** For a backup or restore. They wait for an automatic check after a turn too, which an update stops and runs again after it. */
-  const longJobs = () => autoChecks.running || Object.values(longWork()).some(Boolean);
+  const longJobs = () => holdsBackup(autoChecks.running, longWork());
   // A bot's chat on the Bots page is a running agent too (docs/bots.md, section 22): said by name, as it has no tile to stop.
   const readyForBackup = async () => { const chatting = botChats?.list().filter((chat) => chat.status !== 'stopped') ?? []; if (chatting.length && manager.hasSessions && manager.running().every((run) => chatting.some((chat) => chat.sessionId === run.sessionId)) && !longJobs()) throw new HubError('BACKUP_BUSY', `${chatting.length === 1 ? `${chatting[0].name || 'A bot'}’s chat is` : `${chatting.length} bots’ chats are`} running on the Bots page. Each stops by itself a few minutes after its reply ends and nothing waits for your answer; back up then.`);
     if (hub?.drive.converting) throw new HubError('BACKUP_BUSY', 'Trace is changing how the notes on Google Drive are kept. Try again once the Memory page says it is done.');
@@ -2401,8 +2421,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     // Bots' chats (docs/bots.md, section 22): every bot's that can chat, whether the host runs it or it is a channel in the workspace.
     botChats: () => botChats?.sessions() ?? [],
     botChatList: () => { if (!bots || !botChats) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); const hosted = botChats.list(); const saved = { has: (sessionId: string) => botChats!.tiled(sessionId) };
-      return bots.store.bots().filter((bot) => bot.engine.engine !== 'gemini').map((bot) => { const chat = hosted.find((item) => item.botId === bot.id); const state = manager.chatState(bot.chatSessionId); const attention = remote?.attentionOf(bot.chatSessionId) ?? null;
-        return { botId: bot.id, sessionId: bot.chatSessionId, running: Boolean(state), runId: state?.runId ?? null, busy: Boolean(state?.turnOpen), waiting: chat?.waiting?.message ?? attention, workspace: saved.has(bot.chatSessionId), queued: chat?.queued ?? 0, name: bot.name, ...(bots!.discordTeam(bot) ? { team: bots!.discordTeam(bot)!.name } : {}), engine: bot.engine.engine as 'claude' | 'codex' | 'custom', ...(bot.engine.engine === 'custom' ? { agentName: customAgents?.look(bot.engine.agent)?.name ?? bot.engine.agent } : {}) }; }); },
+      return bots.store.bots().map((bot) => { const chat = hosted.find((item) => item.botId === bot.id); const state = manager.chatState(bot.chatSessionId); const attention = remote?.attentionOf(bot.chatSessionId) ?? null;
+        return { botId: bot.id, sessionId: bot.chatSessionId, running: Boolean(state), runId: state?.runId ?? null, busy: Boolean(state?.turnOpen), waiting: chat?.waiting?.message ?? attention, workspace: saved.has(bot.chatSessionId), queued: chat?.queued ?? 0, name: bot.name, ...(bots!.discordTeam(bot) ? { team: bots!.discordTeam(bot)!.name } : {}), engine: bot.engine.engine, ...(bot.engine.engine === 'custom' ? { agentName: customAgents?.look(bot.engine.agent)?.name ?? bot.engine.agent } : {}) }; }); },
     botAsks: () => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return bots.data().bots.flatMap((bot) => { const asks = botAsks(bot); const team = asks ? bots!.discordTeam(bot)?.name : undefined; return asks ? [{ botId: bot.id, name: bot.name, ...(team ? { team } : {}), asks }] : []; }); },
     botChatSay: (botId, text, images) => sayToBot(botId, text, images, null),
     botChatName: (sessionId) => botChats?.nameOf(sessionId) ?? null,
@@ -2817,32 +2837,17 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     publish: (status) => { sendToRenderer(IPC_CHANNELS.updateStatus, status); },
     held: (where) => { const holds = updateHeld(); return holds && heldText(holds, where); },
     ...(process.platform === 'darwin' ? { stage: stageMacUpdate } : {}),
-    installationFailed: () => { updateRestart = false; stopChannelsOnQuit = false; dropControlNote(storageRoot); autoChecks.resume(); },
+    installationFailed: () => restartForUpdate.failed(),
     // Who or what started an update, for the stability record (a later look says why Trace restarted).
     record: (event, reason) => hostHealth?.record(event, reason.slice(0, 120)),
     remoteInstalling,
     prepareRestart: async (remote, stopKept) => {
       const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${channelsThroughUpdate(manager.hasSessions, preference((saved) => saved.resumeOnStart !== false, true))}${manager.hasSessions && process.platform === 'darwin' ? ' Installing can take up to a minute. Trace opens again by itself: opening it before then stops the install.' : ''}${updateSummary()}${unsavedNote()}` });
       if (answer.response !== 0) return false;
-      updateRestart = true;
-      try {
-        // A Mac whose kept channels a linked computer agreed may stop: only the rest holds it back, and the quit stops them
-        // (saved first, so they start again on their conversations).
-        const refuse = () => refuseHeld(stopKept ? remoteGate().blocked : updateHeld(), remote ? 'there' : 'here'); refuse();
-        // Automatic checks end here, with their processes, as the installer leaves no time for it; they run again after the
-        // restart, or here when it does not come. That takes a few seconds, so what holds the update is read once more.
-        await autoChecks.pause(); refuse();
-        if (workspaceLoaded) { await flushWorkspace(); if (!lastFlushSucceeded) throw new HubError('UPDATE_SAVE_FAILED', 'The workspace could not be saved. Resolve the storage issue before updating.'); }
-        else throw new HubError('UPDATE_SAVE_FAILED', 'Load the local workspace successfully before updating.');
-        // The installer closes Trace about two seconds after it starts and then ends it by force, so nothing slow may be
-        // left for quitting: memory summaries of sessions that just ended are saved now, while Trace is still running.
-        await autoMemory?.drain(10000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
-        // Then those summaries (and other notes still on their way) reach Drive for the other computers.
-        await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
-        if (stopKept) stopChannelsOnQuit = true;
-        clearTimeout(updateRestartTimer); updateRestartTimer = setTimeout(updateRestartOverdue, UPDATE_RESTART_LIMIT_MS); updateRestartTimer.unref?.();
-        return true;
-      } catch (error) { updateRestart = false; autoChecks.resume(); throw error; }
+      // A Mac whose kept channels a linked computer agreed may stop: only the rest holds it back, and the quit stops them
+      // (saved first, so they start again on their conversations).
+      await restartForUpdate.prepare(() => refuseHeld(stopKept ? remoteGate().blocked : updateHeld(), remote ? 'there' : 'here'), stopKept);
+      return true;
     },
   });
   // A new download is served to macOS's installer afresh: what it took in before is an older one.
@@ -2875,9 +2880,10 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     const saved = workspaceLoaded || !workspace ? { sessions: [], interrupted: [] } : takeResume(storageRoot);
     const resume = saved.sessions.filter((id) => !kept.includes(id)); // One the runner kept is asked to go on only if it could not be taken up (resumeChannels): otherwise its reply never stopped.
     const interrupted = saved.interrupted.filter((id) => resume.includes(id) || kept.includes(id));
-    // The automatic checks the last quit or update stopped run once now that Trace is back.
-    if (!workspaceLoaded) autoChecks.restore(takeDueChecks(storageRoot));
-    workspaceLoaded = true;
+    // The automatic checks the last quit or update stopped run once now that Trace is back, or once its window is opened.
+    // Loaded first, as those that wait are saved again at once (autoChecks' save).
+    const first = !workspaceLoaded; workspaceLoaded = true;
+    if (first) autoChecks.restore(takeDueChecks(storageRoot), firstOpening.waiting);
     // Only 1.20's hidden Gemini seats were saved (migrateWorkspace dropped them): no workspace is left, but its project folder is kept.
     return { workspace, info: database.info, ...(removedChannels ? { removedChannels } : {}), ...(!workspace && rootDirectory ? { rootDirectory } : {}), ...(resume.length ? { resume } : {}), ...(interrupted.length ? { interrupted } : {}), ...(kept.length ? { kept } : {}) };
   });

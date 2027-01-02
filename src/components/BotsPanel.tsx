@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { FolderOpen, MessageSquare, Play, Plug, Plus, Sparkles, Trash2, X } from 'lucide-react';
-import { BOT_COLORS, BOT_HOOK_PORT, botColorName, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotCost, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotView, type GitHubEvent, type Routine, type RoutineInput, type BotSkill } from '../../shared/bots';
+import { BOT_COLORS, BOT_HOOK_PORT, botColorName, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotCost, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotView, type GitHubEvent, type Routine, type RoutineInput, type BotSkill } from '../../shared/bots';
 import { learnedParts, type BotLearningView, type LearnedItem } from '../../shared/bot-learning';
 import { cronOf, describeCron, localZone, nextCron, parseCron, pickOf, validZone, zoneChoices, zoneCity, zoneLabel, type CronPick } from '../../shared/cron';
 import { ConfirmStep } from './ConfirmStep';
@@ -135,7 +135,7 @@ export const botForm = (view: BotView): BotForm => { const handoff: HandoffSetti
 export const copyOf = (form: BotForm): boolean | null => form.folderWas === JSON.stringify(form.folder) ? form.teamDirectory !== undefined : null;
 /** A bot's Discord choices as its form holds them: only the ones that are on, or null when it does not post. */
 /** Only what differs from the default, as the host keeps it: so a form opened and saved unchanged sends nothing. */
-const discordOf = (value: (DiscordBotSettings & { on?: boolean }) | null | undefined): DiscordBotSettings | null => value && value.on !== false ? { ...(value.full ? { full: true } : {}), ...(value.handoffs ? { handoffs: true } : {}), ...(value.talk === false ? { talk: false } : {}), ...(value.level === 'edits' ? { level: 'edits' as const } : {}), ...(value.minutes !== undefined && approvalWait(value.minutes) !== APPROVAL_MINUTES ? { minutes: approvalWait(value.minutes) } : {}) } : null;
+const discordOf = (value: (DiscordBotSettings & { on?: boolean }) | null | undefined): DiscordBotSettings | null => value && value.on !== false ? { ...(value.full ? { full: true } : {}), ...(value.handoffs ? { handoffs: true } : {}), ...(value.talk === false ? { talk: false } : {}), ...(value.level === 'edits' ? { level: 'edits' as const } : {}), ...(value.minutes !== undefined && approvalWait(value.minutes) !== APPROVAL_MINUTES ? { minutes: approvalWait(value.minutes) } : {}), ...(value.live === false ? { live: false } : {}) } : null;
 export const routineForm = (routine: Routine, notify: NotifyPolicy = DEFAULT_NOTIFY, hook?: WebhookView): RoutineForm => ({ ...NEW_ROUTINE(), ...hookOf(hook), notify, notifyWas: notify, id: routine.id, name: routine.name, instruction: routine.instruction, kind: routine.trigger.kind, target: routine.target, paused: routine.paused, allowed: routineAllowance(routine).length > 0,
   ...(routine.trigger.kind === 'schedule' ? { cron: routine.trigger.cron, timezone: routine.trigger.timezone, pick: pickOf(routine.trigger.cron) } : {}),
   ...(routine.trigger.kind === 'github' ? { repos: routine.trigger.repos.join(', '), events: routine.trigger.events } : {}) });
@@ -229,9 +229,9 @@ export function RunsList({ bot, runs, cost, busy, pausedAll, held, error, onClos
         {run.usage && <small>{usageWords(run)}</small>}
         {run.note && <small className={run.result === 'failed' || run.result === 'limited' ? 'error-message' : 'ui-hint'}>{run.note}</small>}
         {run.summary && <details><summary>Answer</summary><p className="bot-run-summary">{run.summary}</p></details>}
-        {again && (routine || botHasChat(bot.engine.engine)) && <span className="bot-pick-actions">
+        {again && <span className="bot-pick-actions">
           {routine && <button type="button" className="button secondary small" disabled={busy || pausedAll || Boolean(held)} title={pausedAll ? 'Every bot is paused: resume them to run' : held ? 'It is paused: resume it to run' : undefined} onClick={() => onRunAgain(run.routineId)}><Play aria-hidden="true" />Run again</button>}
-          {botHasChat(bot.engine.engine) && <button type="button" className="quiet-button small" onClick={onOpenChat}><MessageSquare aria-hidden="true" />Open chat</button>}</span>}
+          <button type="button" className="quiet-button small" onClick={onOpenChat}><MessageSquare aria-hidden="true" />Open chat</button></span>}
       </span></li>; })}</ul>}
     </div>
     <footer className="bot-sheet-foot">{error && <p className="error-message" role="alert">{error}</p>}

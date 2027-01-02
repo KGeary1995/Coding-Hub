@@ -141,6 +141,32 @@ Every job has a time limit (`timeout-minutes`: 30 for CI and each part of the Wi
 4. For launch arguments or hooks, check against a real CLI. Run `claude --version` and `codex --version`, and test the flags the host passes. Trace gates features on CLI versions (for example `supportsHttpHooks` in `electron/services/cli/attention.ts`)
 5. Update `docs/reference.md`, which is the behaviour reference users read, and this folder if you changed how things are built or fit together
 
+## What earlier work taught
+
+Each of these cost somebody a wrong turn. They are for everyone who builds here: people, and agents of every kind.
+
+**Tests**
+
+- A new test that fails before the fix proves nothing until you have checked that it reached the state it describes.
+- After breaking code to see a test fail, check that `git diff` is empty again before the last test run. An edit that should have restored it may not have matched.
+- A change for Claude Code, Codex and Gemini CLI needs a test for each. A comment saying one behaves the same has hidden that it did not.
+- Look in the recorded fixtures (`electron/services/chat/fixtures/`) before guessing what a CLI prints. `claude/background.json` is a real background agent: its `agentId` is the notice's task ID.
+- To test who changed files, use real `TurnSnapshots` in a real Git folder, as `electron/services/workbench/auto-checks-owner.test.ts` does. Fakes show cases that real snapshots rarely give.
+- When a check can stop somebody's chat, test the good orders of messages as well as the bad ones.
+
+**Places with a trap**
+
+- `allowedAlone` (`shared/bot-channel.ts`): run the tests with only the bare rule added first, to see what it lets through. Test an added agent in a Windows folder too, with a line that starts with `bash -lc`.
+- Cloud sessions: a session may list no notice of a finished background command, and calls made side by side may hold each other's results. Test with and without notices, and read such a group as a whole. Test reading by splitting one conversation at every point, onwards and back.
+- Quitting: `autoChecks.pause()` runs before `manager.dispose()`, which clears the signs that a channel is mid-turn. Read who is at work before the first `await`.
+- The background runner: a quit and a crash leave different chats in it, so a change to taking chats up again needs a test for both.
+- A list of "the newest N": keep the time of the last one shown, not a count, or new entries push shown ones out.
+
+**Git and reviews**
+
+- On macOS, `git grep -E '\bword\b'` finds nothing and says nothing. Use `git grep -w word` before calling a name unused.
+- Before acting on a review, compare the commit it names with the branch now: a later commit may have fixed it.
+
 ## Conventions
 
 - **Style:** match the surrounding code. Files are dense, with many statements on one line, and comments are short `/** … */` notes saying *why*, often about a race or user-visible behaviour. Exports are named.

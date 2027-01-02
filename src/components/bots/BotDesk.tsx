@@ -4,6 +4,7 @@ import { routineTargets, type BotData, type BotEngine, type BotRun, type BotSkil
 import { lessonLines, type BotLearningView, type LearnedItem } from '../../../shared/bot-learning';
 import { botDoing, botDoingKind, botProblem, botWaiting, countWords, OWN_TEAM, type BotDoing, type BotTeam } from '../../../shared/bot-teams';
 import { botRole, roleWords } from '../../../shared/bot-roles';
+import { takesDiscord } from '../../../shared/bot-discord';
 import { BOT_TABS, type BotStore, type BotTab } from '../../state/bot-store';
 import { BotAvatar, firedWords, LEVELS, PAUSED_ALL_RUN, pausedNote, RESULT, RESULT_TONE, runName, triggerWords, WHERE_SHORT, when } from '../BotsPanel';
 import { focusSoon } from '../focus-return';
@@ -151,7 +152,7 @@ function AboutPanel({ bot, team, data, busy, jobDraft, agentName, actions }: Bot
         <dt>Permissions</dt><dd>Its chat: {LEVELS[bot.permissions]}<small>Its routines: {LEVELS[bot.routineLevel]}</small></dd>
         <dt>Limits</dt><dd>{bot.budgets.runsPerDay} {bot.budgets.runsPerDay === 1 ? 'run' : 'runs'} a day, {bot.budgets.minutesPerRun} {bot.budgets.minutesPerRun === 1 ? 'minute' : 'minutes'} each<small>Limits stop a bot that has gone wrong from running all day.</small></dd>
       </dl>
-      {bot.discord?.on && <p className="ui-hint">Posts to Discord{bot.discord.channel ? ` in #${bot.discord.channel}` : ', once its channel is made'}{bot.discord.talk && bot.engine.engine === 'claude' && bot.discord.channel ? '; you can write to it there' : ''}.</p>}
+      {bot.discord?.on && <p className="ui-hint">Posts to Discord{bot.discord.channel ? ` in #${bot.discord.channel}` : ', once its channel is made'}{bot.discord.talk && takesDiscord(bot.engine.engine) && bot.discord.channel ? '; you can write to it there' : ''}.</p>}
       {bot.discord?.note && <p className="error-message" role="status">{bot.discord.note}</p>}
       {givers.length > 0 && <p className="ui-hint">Takes jobs from {givers.join(', ')}{bot.handoff?.paused ? ' (paused)' : ''}.</p>}
     </Sec>
@@ -163,9 +164,9 @@ function AboutPanel({ bot, team, data, busy, jobDraft, agentName, actions }: Bot
       : <Sec title="In the team"><dl className="bot-kv"><dt>Role</dt><dd>{botRole(bot.lead ? 'lead' : bot.role).name}<small>{bot.lead ? `${bot.name} leads the ${team.name} team.` : lead ? `${lead.name} leads the ${team.name} team.` : `The ${team.name} team has no lead yet.`} The lead answers what you ask in the team room, or hands it to the right bot.</small></dd></dl>
         <div className="bot-item-acts">{bot.lead ? <button type="button" className="button secondary small" {...whileBusy(busy)} onClick={() => actions.setLead(bot, false)}>Stop leading the team</button>
           : <button type="button" className="button secondary small" {...whileBusy(busy)} onClick={() => actions.setLead(bot, true)}>{lead ? `Lead the team instead of ${lead.name}` : 'Make it the team lead'}</button>}</div>
-        {bot.lead && actions.reviewFiles && <label className="bot-item-acts"><input type="checkbox" checked={team.fileReviewer === bot.id} disabled={busy}
+        {bot.lead && actions.reviewFiles && <label className="ui-check"><input type="checkbox" checked={team.fileReviewer === bot.id} disabled={busy}
           onChange={(event) => actions.reviewFiles?.(bot, event.currentTarget.checked)} />Let {bot.name} decide verified file requests on delegated Team room jobs</label>}
-        {bot.lead && actions.reviewFiles && team.fileReviewer === bot.id && <label className="bot-item-acts"><input type="checkbox" checked={!!team.projectChecks} disabled={busy}
+        {bot.lead && actions.reviewFiles && team.fileReviewer === bot.id && <label className="ui-check"><input type="checkbox" checked={!!team.projectChecks} disabled={busy}
           onChange={(event) => actions.reviewFiles?.(bot, event.currentTarget.checked, true)} />Let {bot.name} review read-only Git checks on those jobs</label>}</Sec>}
     {removing ? <RemoveBotQuestion bot={bot} others={others} next={next} busy={busy} onNext={setNext} onKeep={keep} onRemove={() => { setAsking(null); actions.removeBot(bot, bot.lead ? next || null : undefined); }} />
       : <div><button type="button" id="bot-remove" className="quiet-button small" onClick={() => { setNext(''); setAsking(bot.id); }}>Remove {bot.name}{own ? '' : ' from the team'}</button></div>}

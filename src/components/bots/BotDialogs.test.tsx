@@ -43,17 +43,17 @@ describe('Add a bot', () => {
     expect(draw(botTeams([view('x', 'tess'), scout], [record('t1', 'C:\\Work\\App', 'a')])[0])).toMatch(/checked="" value="reviewer"/);
     expect(draw(botTeams([view('x', 'VERA'), scout], [record('t1', 'C:\\Work\\App', 'a')])[0])).toMatch(/value="Ada"\/>/);
   });
-  it('offers the role’s agent only while it is used on this computer, and says a Gemini CLI bot has no chat', () => {
+  it('offers the role’s agent only while it is used on this computer, and says what differs for a Gemini CLI bot', () => {
     expect(roleEngine('writer', { claude: true, codex: true, gemini: true })).toBe('claude'); expect(roleEngine('researcher', { claude: true, codex: true, gemini: true })).toBe('claude'); expect(roleEngine('writer', { claude: false, codex: true, gemini: true })).toBe('codex'); expect(roleEngine('reviewer', { claude: false, codex: false, gemini: true })).toBe('gemini');
     expect(roleEngine('reviewer', { claude: false, codex: false, gemini: false })).toBe('codex');
     // Gemini CLI switched off in Settings: it is not offered.
     const off = draw(botTeams([scout, vera, view('t', 'Tess', { role: 'tester' })], [record('t1', 'C:\\Work\\App', 'a')])[0], { use: { claude: true, codex: true, gemini: false } });
-    expect(off).toMatch(/checked="" value="writer"/); expect(options(off, 'Agent it runs on')).toEqual([['claude', 'Claude Code'], ['codex', 'Codex']]); expect(off).not.toContain('Gemini CLI bot has no chat');
-    // The Writer starts on Claude Code (no role starts on Gemini CLI, which has no chat); Gemini CLI is still there to pick, and the hint comes only then.
+    expect(off).toMatch(/checked="" value="writer"/); expect(options(off, 'Agent it runs on')).toEqual([['claude', 'Claude Code'], ['codex', 'Codex']]); expect(off).not.toContain(GEMINI_NOTE);
+    // The Writer starts on Claude Code (no role starts on Gemini CLI); Gemini CLI is still there to pick, and the hint comes only then.
     const on = draw(botTeams([scout, vera, view('t', 'Tess', { role: 'tester' })], [record('t1', 'C:\\Work\\App', 'a')])[0]);
-    expect(on).toMatch(/<option value="claude" selected="">Claude Code<\/option>/); expect(options(on, 'Agent it runs on').map(([value]) => value)).toContain('gemini'); expect(on).not.toContain('Gemini CLI bot has no chat');
+    expect(on).toMatch(/<option value="claude" selected="">Claude Code<\/option>/); expect(options(on, 'Agent it runs on').map(([value]) => value)).toContain('gemini'); expect(on).not.toContain(GEMINI_NOTE);
     // Only Claude Code switched off and Gemini CLI on: a role lands on Gemini CLI by necessity, and the hint says what that means.
-    const only = draw(viewer, { use: { claude: false, codex: false, gemini: true } }); expect(only).toMatch(/<option value="gemini" selected="">Gemini CLI<\/option>/); expect(only).toContain(`<p class="ui-hint">${GEMINI_NOTE}</p>`); expect(GEMINI_NOTE).toBe('A Gemini CLI bot has no chat in Trace. It works through its routines, each as a task in a new channel.');
+    const only = draw(viewer, { use: { claude: false, codex: false, gemini: true } }); expect(only).toMatch(/<option value="gemini" selected="">Gemini CLI<\/option>/); expect(only).toContain(`<p class="ui-hint">${GEMINI_NOTE}</p>`); expect(GEMINI_NOTE).toBe('A Gemini CLI bot can also use your own Gemini skills, plugins and MCP servers: Gemini CLI has no way to leave them out. Its routines wait while Trace is closed.');
   });
   it('says a name’s problem under the name, as the host would: none given, or one a bot of the team has, case and spaces aside', () => {
     expect(nameProblem('  ', [])).toBe('Give it a name.'); expect(nameProblem('Vera', ['Scout'])).toBe(''); expect(nameProblem(' vera ', ['Scout', 'VERA'])).toBe('There is already a vera in this team. Pick another name.');

@@ -1,4 +1,4 @@
-import type { BotSkill } from './bots';
+import { fenced, LESSONS_HEAD, type BotSkill } from './bots';
 import { localDay, type MemoryNote } from './hub';
 import { taskSignal } from './task-signal';
 
@@ -13,6 +13,12 @@ export const MAX_PENDING = 10;
 /** Clean runs in a row of one routine before its skill is offered. */
 export const SKILL_STREAK = 3;
 export const RETIRED_LESSON_PREFIX = 'Retired lesson: ';
+/**
+ * Characters a bot's notes take in its prompt at most, titles and lessons together (about 15 lessons of usual length). The
+ * 20 titles alone could take 4,060 before lessons were shown, so this adds little to what already had to fit: a Codex
+ * bot's prompt is an argument, Windows' whole command line holds 32,767, and a custom agent gets it with every routine.
+ */
+export const MEMORY_IN_PROMPT = 5_000;
 
 /**
  * The closing instruction a routine's message ends with. Hermes' "do not capture" list, adapted: what turns into a rule
@@ -66,12 +72,28 @@ export const lessonContent = (lessons: string[], routine: string, runId: string)
 export const retiredLessonTitle = (title: string) => (RETIRED_LESSON_PREFIX + title).slice(0, 200);
 
 /**
- * The titles that still count, newest first: a note another note supersedes (a revision, a retired lesson) and the
+ * The notes that still count, newest first: a note another note supersedes (a revision, a retired lesson) and the
  * retiring notes themselves are left out, so an undone lesson no longer reaches the bot's prompt.
  */
-export function liveTitles(notes: Pick<MemoryNote, 'id' | 'title' | 'createdAt' | 'supersedes'>[]): string[] {
+export function liveNotes(notes: Pick<MemoryNote, 'id' | 'title' | 'createdAt' | 'supersedes'>[]): LiveNote[] {
   const replaced = new Set(notes.flatMap((note) => note.supersedes ? [note.supersedes] : []));
-  return notes.filter((note) => !replaced.has(note.id) && !note.title.startsWith(RETIRED_LESSON_PREFIX)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((note) => note.title);
+  return notes.filter((note) => !replaced.has(note.id) && !note.title.startsWith(RETIRED_LESSON_PREFIX)).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(({ id, title }) => ({ id, title }));
+}
+export interface LiveNote { id: string; title: string }
+export const liveTitles = (notes: Parameters<typeof liveNotes>[0]) => liveNotes(notes).map((note) => note.title);
+
+/**
+ * The first of these lessons (newest first) that fit in `room` characters with their heading, each once, whole and on one
+ * line, made as harmless as outside text (`fenced`): a custom agent reads them in a message, where an at sign can open a file.
+ * `screen` gives a lesson as it may be shown, or null; it is asked only of those there is room to look at.
+ */
+export function lessonsThatFit(lessons: readonly string[], room: number, screen: (lesson: string) => string | null = (lesson) => lesson): string[] {
+  const kept: string[] = []; let left = room - LESSONS_HEAD.length - 2;
+  for (const text of new Set(lessons)) {
+    if (left <= 0) break; const lesson = fenced((screen(text) ?? '').replace(/\s+/g, ' ').trim()); if (!lesson || kept.includes(lesson)) continue;
+    left -= lesson.length + 3; if (left < 0) break; kept.push(lesson);
+  }
+  return kept;
 }
 
 /** A skill drafted from a routine (no model call): its instruction, then what its runs taught, for the person to edit. */

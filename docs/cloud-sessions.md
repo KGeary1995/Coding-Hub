@@ -61,7 +61,7 @@ One hands over to the other, so a session is never read by both: opening it ends
 
 `cloud-sessions.json` in Trace's data folder holds up to 40 sessions with what was read of them (400 entries each, 3.5 MB in all; the oldest part goes first and stays on claude.ai). It is readable by anyone who can read that folder, as saved conversations are. It is not in backups (a restore keeps this computer's, `MACHINE_FILES`), not synced, and not given to phones, linked computers or the connector. **Remove from Trace** takes a session off the list only: it stays with Claude or OpenAI.
 
-A start, a message, a change of model or effort and Codex's Apply block an update's restart and a restore (`changing` in `longJobs`); a read does not. Quitting ends Trace's own CLI runs, never the sessions.
+A start, a message, a change of model or effort and Codex's Apply block an update's restart and a restore (`changing` in `longWork`); a read does not. Quitting ends Trace's own CLI runs, never the sessions.
 
 ## Checks
 

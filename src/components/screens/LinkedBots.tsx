@@ -160,7 +160,7 @@ export function LinkedBotChat({ computer, bot }: { computer: LinkedComputer; bot
     let live = true; setChat(null); setError('');
     read(true).then(async (opened) => {
       if (!live) return;
-      const agent = opened.agentName ?? (opened.engine === 'codex' ? 'Codex' : opened.engine === 'claude' ? 'Claude' : 'Agent');
+      const agent = opened.agentName ?? (opened.engine === 'codex' ? 'Codex' : opened.engine === 'claude' ? 'Claude' : opened.engine === 'gemini' ? 'Gemini' : 'Agent');
       showSaved(keyOf(opened.sessionId), opened.saved, agent);
       if (opened.running) await workbench<ChatReplay>({ action: 'linked-chat-history', id: computer.id, sessionId: opened.sessionId }).then((replay) => receiveReplay(replay, keyOf)).catch(() => {});
       if (live) { shown.current = `${opened.runId}:${opened.running}`; setChat(opened); }

@@ -28,7 +28,7 @@ import { CodexStream, withinFolder, type CodexThreadOptions } from '../chat/code
 import { GeminiStream } from '../chat/gemini-stream';
 import { GEMINI_MEMORY_SERVER } from '../hub/gemini-plugin';
 import { handoffRequest, handoffTag } from '../../../shared/hub';
-import { AcpStream, type AcpAgent } from '../chat/acp-stream';
+import { AcpStream, type AcpAgent, type AcpOptions } from '../chat/acp-stream';
 import { isEdit, RoundTables, type TableHost } from '../chat/round-table';
 import { legacySeats, ReviewChains } from '../chat/review-chain';
 import { spawnChatProcess, type ChatProcess } from '../chat/chat-process';
@@ -42,7 +42,10 @@ import { repositoryState } from '../workbench/repository-state';
 import { ChatTape, SEED, seededIds, type ChatAction, type ReplayFailure } from '../chat/chat-tape';
 import { JOURNAL_BYTES, type JournalEntry } from '../runner/journal';
 import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
-import { allowedAlone, DECLINED_ALONE, toolAsked } from '../../../shared/bot-channel';
+import { allowedAlone, DECLINED_ALONE, READ_RULES, toolAsked } from '../../../shared/bot-channel';
+import { splitFiles } from '../../../shared/attached-files';
+import { fromDiscord } from '../../../shared/bot-discord';
+import { sourceFile } from '../bots/lead-files';
 
 /** The runs of a table's seats other than its lead, which have no tile of their own. */
 const hiddenRuns = (table: RoundTableState) => (table.seats ?? []).slice(1).map((seat) => seat.runId);
@@ -137,7 +140,9 @@ export interface HeldMeta { session: RunningSession; nativeKey?: string; config:
  * A chat kept in the runner (docs/background-runner.md, section 10): what its stream was built with, so a Trace that
  * opens again builds it the same way and replays its journal into it. `seed`: where its ids come from (chat-tape.ts).
  */
-export interface HeldChat { seed: string; level: PermissionLevel; codex?: Omit<CodexThreadOptions, 'ids'> }
+export interface HeldChat { seed: string; level: PermissionLevel; codex?: Omit<CodexThreadOptions, 'ids'>; gemini?: GeminiChat }
+/** What a Gemini chat's stream is built with: the safe commands setting as it was when the chat started, as what Trace answers by itself depends on it. */
+type GeminiChat = Pick<AcpOptions, 'cwd' | 'model' | 'resumeId' | 'bot' | 'safeCommands'>;
 /** A chat process in the runner: Trace's notes go into its journal. */
 export type NotedChat = ChatProcess & { note(bytes: Buffer): void; /** Its state now, for the journal to start again from; false when that runner cannot (chat-tape.ts). */ checkpoint?(bytes: Buffer): boolean };
 /** A run the runner kept while Trace was closed. A chat comes with its journal (null when it could not be read) instead of a tail. */
@@ -209,6 +214,8 @@ interface ManagedRun {
   chat?: ChatStream;
   /** A chat run was sent a message and has not ended that turn yet (its `done` has not come). */
   turnOpen?: boolean;
+  /** When that turn's message was sent and its first line, which says whose it is (chatState); none for a turn taken up from the runner. */
+  turnFrom?: { at: string; head: string };
   /** The level a terminal was started at: what its CLI runs at until it is started again. */
   launchLevel?: PermissionLevel;
   /** The level the person set, while a bot routine's turn runs this chat at less (capTurn): it goes back to it when the turn ends. */
@@ -276,7 +283,8 @@ type BotHooks = { asks?: undefined; botLevel?: undefined } | {
 interface TurnCap { level: PermissionLevel; marker: string; until: number; sent: boolean; runId?: string; table?: string; prior?: TurnCap;
   /** A turn from Discord: Ask is Claude's default mode, whatever the person's own (strictAsk); a chat that cannot is refused. */ strict?: boolean;
   /** A channel's message to a bot (docs/bots.md, section 26): nobody is asked. What it holds is allowed (allowedAlone), the rest declined, until the person writes in the chat themselves. */ alone?: readonly string[];
-  /** The person wrote into such a turn: it asks them again, at its level still. */ joined?: true;
+  /** The files that came with a message from Discord, which a Codex turn may print unasked. */ files?: readonly string[];
+  /** The person wrote into such a turn: what it held (`alone`) is allowed still, and they are asked the rest, at its level. Empty: they are asked everything. */ joined?: readonly string[];
   /** Such a turn is over, but its cap holds until the next message: Claude can start a turn by itself (a command it left running ended), still on the agent's request. */ ended?: true }
 /** How many ended caps a chat remembers (PtyManager.lateCaps); the oldest goes first. */
 const LATE_CAPS = 20;
@@ -291,6 +299,8 @@ export function atRest(table: RoundTableState | null) {
   const step = table.chain?.step; if (step !== undefined && step !== 'idle' && step !== 'done') return false;
   return table.waiting === undefined && !table.chain?.nextTasks?.length;
 }
+/** Whether a path is an ordinary file under `root`, where Trace keeps files sent for chats, and no link to another. */
+const keptFile = (root: string, file: string) => { try { return path.isAbsolute(file) && withinFolder(file, root) && realpathSync(file) === file && statSync(file).isFile(); } catch { return false; } };
 function askMessage(event: Extract<ChatEvent, { type: 'permission' }>) { const asked = askedQuestions(event.toolName, event.input)?.[0]; return cleanMessage(asked ? `Question: ${asked.question}` : `Approve ${event.toolName}${event.description ? `: ${event.description}` : ''}`); }
 /** What a chat's request is: a question it asks, a plan to approve, or a tool to allow. */
 const askKind = (event: Extract<ChatEvent, { type: 'permission' }>): AttentionKind => askedQuestions(event.toolName, event.input)?.length ? 'question' : event.toolName === 'ExitPlanMode' ? 'plan' : 'permission';
@@ -331,7 +341,7 @@ export class PtyManager {
 
   constructor(
     private emit: (owner: number, event: SessionEvent) => void,
-    private dependencies: BotHooks & { onEventError?: () => void; /** A channel's program is about to be stopped: noted before anything is ended, so a Trace that ends mid-stop leaves where (host-health.json). */ onStopping?: (engine: string) => void; /** The person's safe commands setting (on unless false), for Gemini chats. */ safeActions?: () => boolean; onContextWindow?: (runId: string, size: number, used?: number) => void;stopDependencies?: StopDependencies; spawn?: Spawn; discover?: typeof discoverEngine; environment?: () => Record<string, string> | Promise<Record<string, string>>; profileEnvironment?: (base: Record<string, string>, id?: string, provider?: import('../../../shared/accounts').ProfileProvider) => Record<string, string>; onStarted?: (session: AgentRunningSession, config: AgentConfig, owner: number) => void; prepareLaunch?: (session: BuiltInRunningSession, config: CLIEngineConfig, info: EngineInfo, launch: { args: string[]; env: Record<string, string> }) => void;
+    private dependencies: BotHooks & { onEventError?: () => void; /** A channel's program is about to be stopped: noted before anything is ended, so a Trace that ends mid-stop leaves where (host-health.json). */ onStopping?: (engine: string) => void; /** The person's safe commands setting (on unless false), for Gemini chats. */ safeActions?: () => boolean; onContextWindow?: (runId: string, size: number, used?: number) => void;stopDependencies?: StopDependencies; spawn?: Spawn; discover?: typeof discoverEngine; environment?: () => Record<string, string> | Promise<Record<string, string>>; profileEnvironment?: (base: Record<string, string>, id?: string, provider?: import('../../../shared/accounts').ProfileProvider) => Record<string, string>; onStarted?: (session: AgentRunningSession, config: AgentConfig, owner: number) => void; prepareLaunch?: (session: BuiltInRunningSession, config: CLIEngineConfig, info: EngineInfo, launch: { args: string[]; env: Record<string, string>; /** A Gemini CLI bot's instructions, which go in its chat's messages (AcpOptions.bot). */ instructions?: string }) => void;
       /**
        * Work an agent launch waits for before prepareLaunch (a project's shared memory brought up to date), started with
        * discovery. Its errors are ignored, and a launch waits at most `beforeLaunchMilliseconds` (default 3 s) for it.
@@ -396,13 +406,13 @@ export class PtyManager {
       chatHistory?: (config: CLIEngineConfig) => Promise<Extract<ChatEvent, { type: 'history' }>> | Extract<ChatEvent, { type: 'history' }> | null;
       /** Small copies of the images of a message the person sent (chat/thumbnails.ts), for the `user` event that phones and linked computers show. */
       thumbnails?: (images: ChatImage[]) => Promise<string[]>;
-      /** Keeps a file sent for a chat, and says where (chat/attachments.ts). */ saveAttachment?: (name: string, data: string) => Promise<string>;
+      /** Keeps a file sent for a chat, and says where (chat/attachments.ts). */ saveAttachment?: (name: string, data: string) => Promise<string>; /** Where it keeps them. */ attachmentRoot?: string;
       /** The Gemini CLI conversation a run in `cwd` started at `since` (ms) wrote to, when agy did not print it. */
       geminiConversation?: (cwd: string, since: number, known: ReadonlySet<string>, profileId?: string) => string | null;
       /** The IDs of the conversations agy already had when a run started: none of them is that run's (tests replace it). */
       geminiKnown?: (profileId?: string) => string[];
       held?: HeldTerminals;
-      /** Whether new Claude Code and Codex chats start in the background runner too (Preferences, off by default). */
+      /** Whether new Claude Code and Codex chats, and Gemini CLI bots', start in the background runner too (Preferences, off by default). */
       chatsHeld?: () => boolean;
       /** Windows: the runs started here (not in the runner) each go in a job object, so Stop ends what left their tree. */
       jobs?: RunJobs;
@@ -678,7 +688,7 @@ export class PtyManager {
         if (!(await stat(cwd)).isDirectory()) throw new Error('Not a directory');
       } catch { throw new HubError('INVALID_DIRECTORY', 'The working folder does not exist or is not accessible.'); }
       const baseEnvironment = await this.environment();
-      let file: string; let args: string[]; let env: Record<string, string>; let session: RunningSession; let level: PermissionLevel = 'ask'; let customStatus: AgentDefinition['status'] | null = null; let prompted = false; let oneShot: ManagedRun['oneShot'];
+      let file: string; let args: string[]; let env: Record<string, string>; let session: RunningSession; let level: PermissionLevel = 'ask'; let customStatus: AgentDefinition['status'] | null = null; let prompted = false; let instructions: string | undefined; let oneShot: ManagedRun['oneShot'];
       let agentName: string | undefined; let acp: AcpAgent | undefined;
       // A chat run: Claude Code or Codex in structured mode, or an agent protocol (ACP) server: Gemini's, or a custom agent's.
       const chat = isChatRun(request.config);
@@ -723,7 +733,7 @@ export class PtyManager {
         await ready;
         // A Codex chat is the app server; its model, reasoning and resumed thread go in its protocol, not on the command line.
         const codexChat = chat && request.config.engine === 'codex'; const geminiSeat = chat && request.config.engine === 'gemini';
-        const launch = cloud ? { args: cloudArguments(cloud, engine.info), env: {} } : codexChat ? { args: [] as string[], env: {} as Record<string, string> } : geminiSeat ? buildGeminiSeatLaunch(engine.info) : buildLaunch(request.config, engine.info);
+        const launch: { args: string[]; env: Record<string, string>; instructions?: string } = cloud ? { args: cloudArguments(cloud, engine.info), env: {} } : codexChat ? { args: [] as string[], env: {} as Record<string, string> } : geminiSeat ? buildGeminiSeatLaunch(engine.info) : buildLaunch(request.config, engine.info);
         // First, as --mcp-config must stay last (AGENTS.md, rule 4).
         if (request.teleport) { if (!engine.info.supportsCloud) throw new HubError('CLOUD_UNAVAILABLE', 'This version of Claude Code has no cloud sessions. Update it, then try again.'); launch.args.unshift('--teleport', request.teleport); }
         if (!engine.executable) throw new HubError('ENGINE_UNAVAILABLE', 'The CLI executable is unavailable.');
@@ -736,7 +746,7 @@ export class PtyManager {
           if (request.teleport) agent.teleport = true;
           prepared = agent; this.dependencies.prepareLaunch?.(agent, request.config, engine.info, launch);
         }
-        session = agent;
+        session = agent; instructions = launch.instructions;
         const mergedEnvironment = { ...discoveryEnvironment, ...engine.executable.extraEnv, ...launch.env };
         env = { ...(profileEnvironment ? profileEnvironment(mergedEnvironment, profileId, request.config.engine) : mergedEnvironment), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
         file = engine.executable.file; args = [...engine.executable.prefixArgs, ...(codexChat ? ['app-server', ...(engine.info.supportsConfig && !('forkOf' in request.config && request.config.forkOf) ? ['--config', 'features.default_mode_request_user_input=true'] : [])] : geminiSeat ? [] : chat ? CHAT_ARGS : []), ...launch.args];
@@ -747,9 +757,11 @@ export class PtyManager {
       // A Gemini terminal's start is kept with it, so a Trace that takes it up again still finds the conversation it wrote (adopt).
       const since = Date.now(); const geminiTerminal = session.engine === 'gemini' && !chat && !cloud && !isolated;
       const codex: Omit<CodexThreadOptions, 'ids'> | undefined = chat && request.config.engine === 'codex' ? { approvalScope: session.runId, cwd, model: request.config.model, reasoningEffort: request.config.reasoningEffort, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(request.config.forkOf ? { forkOf: request.config.forkOf } : {}), permissions: level } : undefined;
-      // A Claude Code or Codex chat starts there too when the person turned that on (docs/background-runner.md, section
-      // 10); not a side chat, which has no channel of its own. Gemini and custom agents' chats are not kept (section 10).
-      const keptChat: HeldChat | null = chat && (session.engine === 'claude' || session.engine === 'codex') && !isSideConfig(request.config) && this.dependencies.held?.spawnChat && this.dependencies.chatsHeld?.() === true ? { seed: randomUUID(), level, ...(codex ? { codex } : {}) } : null;
+      const gemini: GeminiChat | undefined = chat && request.config.engine === 'gemini' ? { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(instructions ? { bot: { instructions } } : {}), safeCommands: this.dependencies.safeActions?.() !== false } : undefined;
+      // A Claude Code or Codex chat, or a Gemini CLI bot's, starts there too when the person turned that on
+      // (docs/background-runner.md, section 10); not a side chat, which has no channel of its own. Other Gemini chats (mostly
+      // Round Table seats) and custom agents' are not kept.
+      const keptChat: HeldChat | null = chat && (session.engine === 'claude' || session.engine === 'codex' || gemini?.bot) && !isSideConfig(request.config) && this.dependencies.held?.spawnChat && this.dependencies.chatsHeld?.() === true ? { seed: randomUUID(), level, ...(codex ? { codex } : {}), ...(gemini ? { gemini } : {}) } : null;
       const stamp = this.dependencies.launchStamp?.(request.sessionId, request.config);
       const meta: HeldMeta = { session: { ...session }, ...(nativeKey ? { nativeKey } : {}), config: request.config, ...(stamp ? { launchStamp: stamp } : {}) };
       const held = !isolated && !cloud && !chat && this.dependencies.held ? await this.dependencies.held.spawn(file, args, options, { ...meta, ...(geminiTerminal ? { geminiSince: since } : {}) }).catch(() => null)
@@ -774,7 +786,7 @@ export class PtyManager {
       if (oneShot) run.oneShot = oneShot;
       // A new conversation has no last reply: an Undo its agent was never told of is not said to it.
       if (chat && !resumeId) this.dependencies.undoNotes?.told(session.sessionId);
-      if (chat) this.attachChat(run, pty as ChatProcess, codex ? { codex } : request.config.engine === 'gemini' ? { gemini: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}) } } : request.config.engine === 'custom' && acp ? { acp: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(request.config.forkOf ? { forkOf: request.config.forkOf } : {}), agent: acp } } : {}, level, held && keptChat ? { seed: keptChat.seed, pty: held as unknown as NotedChat } : undefined);
+      if (chat) this.attachChat(run, pty as ChatProcess, codex ? { codex } : gemini ? { gemini } : request.config.engine === 'custom' && acp ? { acp: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(request.config.forkOf ? { forkOf: request.config.forkOf } : {}), agent: acp } } : {}, level, held && keptChat ? { seed: keptChat.seed, pty: held as unknown as NotedChat } : undefined);
       else this.watchTerminal(run);
       // A side question is asked in Claude's plan mode (Codex's read-only sandbox), whatever the channel's permissions: it must not change the files the conversation it came from is working on.
       if (run.side) run.chat?.setReadOnly(true);
@@ -782,7 +794,8 @@ export class PtyManager {
       if (isAgentConfig(request.config)) this.dependencies.onStarted?.(session as AgentRunningSession, request.config, owner);
       this.send(owner, { type: 'started', ...session });
       const config = request.config;
-      if (chat && isBuiltInAgent(config) && config.resumeId) await this.inOrder(async () => {
+      // Gemini replays a conversation itself as it opens it (AcpStream `replay`): read from its file too, it would be told twice.
+      if (chat && isBuiltInAgent(config) && config.engine !== 'gemini' && config.resumeId) await this.inOrder(async () => {
         let history: Extract<ChatEvent, { type: 'history' }> | null = null; try { history = await this.dependencies.chatHistory?.(config) ?? null; } catch { /* Shown without its earlier messages. */ }
         if (history) try { this.dependencies.onChat?.(owner, { sessionId: session.sessionId, runId: session.runId, event: history }); } catch { this.dependencies.onEventError?.(); }
       }, true);
@@ -886,7 +899,7 @@ export class PtyManager {
    * journal (chat-tape.ts). `journal`: such a chat taken up again; it is replayed instead of started, and the result is
    * what the window needs (Replayed), or why it could not be (ReplayFailure). Otherwise null.
    */
-  private attachChat(run: ManagedRun, child: ChatProcess, protocol: { codex?: CodexThreadOptions; gemini?: { cwd: string; model: string; resumeId?: string }; acp?: { cwd: string; model: string; resumeId?: string; forkOf?: string; agent: AcpAgent } }, permissions: PermissionLevel, kept?: { seed: string; pty: NotedChat }, journal?: JournalEntry[]): Replayed | ReplayFailure | null {
+  private attachChat(run: ManagedRun, child: ChatProcess, protocol: { codex?: CodexThreadOptions; gemini?: GeminiChat; acp?: { cwd: string; model: string; resumeId?: string; forkOf?: string; agent: AcpAgent } }, permissions: PermissionLevel, kept?: { seed: string; pty: NotedChat }, journal?: JournalEntry[]): Replayed | ReplayFailure | null {
     const { sessionId, runId } = run.session;
     const ids = kept ? seededIds(kept.seed) : undefined;
     // What the window needs again once the chat is taken up, for a checkpoint: only with no turn, table or lowered permissions of Trace's own under way.
@@ -933,11 +946,24 @@ export class PtyManager {
       // A channel's message to a bot: nobody is asked (docs/bots.md, section 26). Its own read-only commands go through, anything else is declined, with a line in the thread.
       // One whose message has not gone yet says nothing of the turn under way: the one before it does.
       let now = event.type === 'permission' ? this.caps.get(sessionId) : undefined; while (now && !now.sent && !now.table) now = now.prior;
-      if (event.type === 'permission' && now?.alone && now.sent && !now.table) {
+      // Once the person wrote into that turn, what it may do goes through all the same, and the rest is asked of them, below.
+      const held = now?.alone ?? now?.joined;
+      if (event.type === 'permission' && held && now?.sent && !now.table) {
         // gh reads the repository of the folder it runs in, and another checkout may lie inside this one: so not from a folder in it.
-        const { cwd, engine } = run.session; const inner = event.folders?.some((folder) => !withinFolder(cwd, folder)); const rules = inner ? now.alone.filter((rule) => !rule.startsWith('Bash(gh ')) : now.alone;
-        const allow = !event.beyond && allowedAlone(rules, toolAsked(engine, event.tool ?? event.toolName), event.input, cwd, [], (files) => printable(files, cwd, event.folders)); run.chat?.answer(event.requestId, allow, false, undefined, allow ? undefined : DECLINED_ALONE, 'trace');
-        if (!allow) emit({ type: 'notice', text: `Declined ${askMessage(event).replace(/^(Approve|Question:) /, '')}: nobody is asked while the bot works on a channel’s message. Write here to be asked.` }); return;
+        const { cwd, engine } = run.session; const inner = event.folders?.some((folder) => !withinFolder(cwd, folder)); const rules = inner ? held.filter((rule) => !rule.startsWith('Bash(gh ')) : held;
+        const allow = !event.beyond && allowedAlone(rules, toolAsked(engine, event.tool ?? event.toolName), event.input, cwd, [], (files) => printable(files, cwd, event.folders));
+        if (allow || now.alone) {
+          run.chat?.answer(event.requestId, allow, false, undefined, allow ? undefined : DECLINED_ALONE, 'trace');
+          if (!allow) emit({ type: 'notice', text: `Declined ${askMessage(event).replace(/^(Approve|Question:) /, '')}: nobody is asked while the bot works on a channel’s message. Write here to be asked.` }); return;
+        }
+      }
+      // A Codex turn from Discord asks even to print a file (seen with codex-cli 0.172): Trace accepts a plain read itself, and the rest waits for the person (docs/bots.md, 19.1).
+      // In a folder inside the chat's own only files are read: it may be a link out of it, or another checkout.
+      if (event.type === 'permission' && run.session.engine === 'codex' && run.strict && now?.strict && now.sent && !now.table && fromDiscord(now.marker) && !event.beyond) {
+        // The files that came with the message are not in it: Trace keeps them, and only those very ones are read, whatever they are.
+        const { cwd } = run.session; const folders = event.folders ?? [cwd]; const printing = READ_RULES.filter((rule) => rule.endsWith(':*)')); const tool = toolAsked('codex', event.tool ?? event.toolName); const root = this.dependencies.attachmentRoot; const sent = now.files ?? [];
+        if (allowedAlone(event.folders ? printing : READ_RULES, tool, event.input, cwd, [], (files) => folders.every((folder) => files.every((file) => sourceFile(cwd, path.resolve(folder, file)) !== undefined)))
+          || root && sent.length && allowedAlone(printing, tool, event.input, root, [], (files) => files.every((file) => sent.includes(file) && keptFile(root, file)))) { run.chat?.answer(event.requestId, true, false, undefined, undefined, 'trace'); return; }
       }
       if (event.type === 'permission') { const handled = this.tables.observe({ sessionId, runId, event }) ?? this.chains.observe({ sessionId, runId, event }); if (handled !== null) { if (handled) emit({ type: 'notice', text: handled }); return; } }
       // Cut where it is made, as for a terminal's prompt: a whole shell command can be kilobytes.
@@ -950,7 +976,7 @@ export class PtyManager {
       else if (event.type === 'permission-done') run.open?.delete(event.requestId);
       else if (event.type === 'done' && run.open?.size) { const still = new Set(event.open ?? []); for (const id of [...run.open.keys()]) if (!still.has(id)) run.open.delete(id); }
       // A Hermes turn's end is its prompt's answer (hermesTurn): a `done` also ends each message only waiting behind it.
-      if (event.type === 'done') { run.turnOpen = false; run.stopped = false; if (!run.hermesSession) { run.turnEnded?.(); run.turnEnded = undefined; } this.turnCapEnded(run); }
+      if (event.type === 'done') { run.turnOpen = false; run.turnFrom = undefined; run.stopped = false; if (!run.hermesSession) { run.turnEnded?.(); run.turnEnded = undefined; } this.turnCapEnded(run); }
       try { this.dependencies.onChat?.(run.owner, { sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); }
       // After the window has it, so a reply that ends a round reaches the window before the next round starts.
       if (event.type !== 'permission') { try { this.tables.observe({ sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } try { this.chains.observe({ sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } }
@@ -960,7 +986,9 @@ export class PtyManager {
     const showEffort = !kept && !run.side && !run.oneShot;
     // So a kept chat, which is never asked, still knows the effort it started on. Not when taken back: another may have been chosen since, and its checkpoint says which.
     const effort = !journal && run.config?.engine === 'claude' ? run.config.effort : undefined;
-    const inner: ChatStream = protocol.codex ? new CodexStream(write, emit, { ...protocol.codex, ...(ids ? { ids } : {}) }) : protocol.gemini ? new GeminiStream(write, emit, { ...protocol.gemini, permissions, safeCommands: this.dependencies.safeActions?.() !== false }) : protocol.acp ? new AcpStream(write, emit, { cwd: protocol.acp.cwd, model: protocol.acp.model, ...(protocol.acp.resumeId ? { resumeId: protocol.acp.resumeId } : {}), ...(protocol.acp.forkOf ? { forkOf: protocol.acp.forkOf } : {}), ...(run.agentId === HERMES_ID ? { onTurn: (id: string, running: boolean) => this.hermesTurn(run, id, running) } : {}), permissions }, protocol.acp.agent) : new ClaudeStream(write, emit, permissions, permissions, ids, tape?.timers, showEffort, effort);
+    const inner: ChatStream = protocol.codex ? new CodexStream(write, emit, { ...protocol.codex, ...(ids ? { ids } : {}) }) : protocol.gemini ? new GeminiStream(write, emit, { ...protocol.gemini, permissions, ...(ids ? { ids } : {}), ...(tape ? { timers: tape.timers } : {}) }) : protocol.acp ? new AcpStream(write, emit, { cwd: protocol.acp.cwd, model: protocol.acp.model, ...(protocol.acp.resumeId ? { resumeId: protocol.acp.resumeId } : {}), ...(protocol.acp.forkOf ? { forkOf: protocol.acp.forkOf } : {}), ...(run.agentId === HERMES_ID ? { onTurn: (id: string, running: boolean) => this.hermesTurn(run, id, running) } : {}), permissions }, protocol.acp.agent) : new ClaudeStream(write, emit, permissions, permissions, ids, tape?.timers, showEffort, effort);
+    // What a channel's message was allowed (TurnCap.joined) is not the person's next turn's, though one reply spans both.
+    inner.onward = () => { for (let cap = this.caps.get(sessionId); cap; cap = cap.prior) if (cap.joined) cap.joined = []; };
     const stream = tape ? tape.wrap(inner) : inner;
     run.chat = stream;
     const listen = () => {
@@ -1011,22 +1039,28 @@ export class PtyManager {
       if (late.size > LATE_CAPS) late.delete(late.keys().next().value!);
     }
   }
+  /** Whether a message from Discord must wait for this chat: a Codex one at work, also in a turn it began by itself (capSend). Asked first where the window sends, which could only say that it was not sent. */
+  strictBusy(sessionId: string) { const run = this.runs.get(sessionId); return run?.session.engine === 'codex' && !run.finished && (run.turnOpen === true || run.chat?.atWork?.() === true); }
   /** Before a message goes to a chat: at most the routine level while a routine's cap holds, or for a routine's message that comes after its cap ended (rememberCap); else the person's level. */
   private capSend(run: ManagedRun, text: string) {
     const id = run.session.sessionId; const cap = this.caps.get(id);
+    // Codex takes its policy only as a turn starts: a message from Discord never joins one under way (one it began by itself too), which runs at the person's level. Before any cap is changed, so that turn goes on as it was.
+    const strict = cap?.strict && text.includes(cap.marker) || [...this.lateCaps.get(id) ?? []].some(([marker, late]) => late.strict && text.includes(marker));
+    if (strict && this.strictBusy(id)) throw new HubError('STRICT_BUSY', 'Codex is working in this chat, so the message from Discord was not sent. Send it again once it has finished.');
+    if (!run.turnOpen) run.turnFrom = { at: new Date().toISOString(), head: text.trimStart().split('\n', 1)[0].slice(0, 200) };
     if (cap && !cap.sent && !cap.table && Date.now() > cap.until) { this.rememberCap(id, { ...cap, prior: undefined }); if (cap.prior) this.caps.set(id, cap.prior); else this.caps.delete(id); }
     if (!this.caps.has(id) || !text.includes(this.caps.get(id)!.marker)) { const late = [...this.lateCaps.get(id) ?? []].find(([marker]) => text.includes(marker)); if (late) this.capTurn(id, late[1].level, late[0], undefined, late[1].strict, late[1].alone); }
     // The first message after a turn nobody was asked in: that turn's hold ends, and the chat is at the person's level again before a cap of this message's own. In a turn Claude began itself, it ends with that turn.
     const working = run.turnOpen || run.chat?.atWork?.() === true; let above: TurnCap | undefined; let over = this.caps.get(id); while (over && !over.ended) { above = over; over = over.prior; }
     if (over && !above && (working || text.includes(over.marker))) over.ended = undefined; else if (over) { if (above) above.prior = undefined; else this.caps.delete(id); if (!working) { this.restoreLevel(run); this.unstrict(run); } }
     const live = this.caps.get(id); if (!live || !run.chat) { if (!run.turnOpen) { if (run.restoreLevel !== undefined) this.restoreLevel(run); this.unstrict(run); } else if (this.asksAlways(run)) this.holdAsk(run, true); return; }
-    // A turn from Discord asks as Claude's default mode, whatever the person's own; a chat that cannot is not sent to.
+    // A turn from Discord asks as Claude's default mode (Codex: read-only, asking for the rest), whatever the person's own; a chat that cannot is not sent to.
     if (live.strict) { if (!run.chat.strictAsk) throw new HubError('STRICT_ASK', 'This chat cannot be made to ask before every edit and command, so the message from Discord was not sent.'); run.chat.strictAsk(true); run.strict = true; }
     // A turn held at Ask really asks, in every chat that can (a table's Gemini seat only reads at Ask). Before the level is lowered, so the person's own mode is never sent.
     this.holdAsk(run, live.level === 'ask' || this.asksAlways(run));
-    // The person's own words (not a waiting message's own) joined the channel's turn, whatever waits above it: they are there, so it asks them again.
-    if (text.includes(live.marker)) { live.sent = true; live.runId = run.session.runId; }
-    else { let joins: TurnCap | undefined = live; while (joins && !joins.sent && !joins.table && !text.includes(joins.marker)) joins = joins.prior; if (joins?.sent && joins.alone) { joins.alone = undefined; joins.joined = true; } }
+    // The person's own words (not a waiting message's own) joined the channel's turn, whatever waits above it: they are there, so it asks them what it may not do by itself. In one the agent began by itself (`over`), everything.
+    if (text.includes(live.marker)) { live.sent = true; live.runId = run.session.runId; if (live.strict) live.files = splitFiles(text).files; }
+    else { let joins: TurnCap | undefined = live; while (joins && !joins.sent && !joins.table && !text.includes(joins.marker)) joins = joins.prior; if (joins?.sent && joins.alone) { joins.joined = joins === over ? [] : joins.alone; joins.alone = undefined; } }
     if (live.alone) { if (!run.agentHeld && run.restoreLevel !== undefined) run.tape?.record({ do: 'back', level: null }); run.agentHeld = true; } else if (run.restoreLevel === undefined) run.agentHeld = false;
     const current = run.chat.permissions(); if (LEVEL_RANK[current] <= LEVEL_RANK[live.level]) return;
     const own = run.restoreLevel ?? current; this.goesBackTo(run, own); run.chat.setPermissions(live.level);
@@ -1123,8 +1157,8 @@ export class PtyManager {
     const session: RunningSession = { ...meta.session, pid: pty.pid };
     let resolveExit!: () => void; const exit = new Promise<void>((resolve) => { resolveExit = resolve; });
     const run: ManagedRun = { owner, session, pty, ...(meta.nativeKey ? { nativeKey: meta.nativeKey } : {}), outputTail: '', pendingData: '', exit, resolveExit, stopping: null, finished: false, unacked: 0, paused: false, held: true, ...(typeof meta.launchStamp === 'string' ? { stamp: meta.launchStamp } : {}), config };
-    const usable = journal && !journal.overflowed && kept && SEED.test(kept.seed) && isChatRun(config) && (config.engine === 'claude' || (config.engine === 'codex' && kept.codex));
-    const replayed = usable ? this.attachChat(run, pty as ChatProcess, config.engine === 'codex' ? { codex: kept.codex! } : {}, kept.level, { seed: kept.seed, pty: pty as unknown as NotedChat }, journal.entries) : null;
+    const usable = journal && !journal.overflowed && kept && SEED.test(kept.seed) && isChatRun(config) && (config.engine === 'claude' || (config.engine === 'codex' && kept.codex) || (config.engine === 'gemini' && kept.gemini));
+    const replayed = usable ? this.attachChat(run, pty as ChatProcess, config.engine === 'codex' ? { codex: kept.codex! } : config.engine === 'gemini' ? { gemini: kept.gemini! } : {}, kept.level, { seed: kept.seed, pty: pty as unknown as NotedChat }, journal.entries) : null;
     if (!replayed || typeof replayed === 'string') {
       await this.discard(pty);
       const why = !journal ? 'what it did meanwhile could not be read' : journal.overflowed ? `its record passed the ${JOURNAL_BYTES / 1024 / 1024} MB Trace keeps for a chat` : replayed === 'table' ? 'it was at a Round Table' : 'Trace could not follow what it did meanwhile';
@@ -1133,7 +1167,7 @@ export class PtyManager {
     this.runs.set(session.sessionId, run); if (replayed.ready) this.rememberReady(run, replayed.ready); if (replayed.open.size) run.open = new Map(replayed.open);
     // Its journal may end with a Discord turn's strict Ask on (strictAsk), but no cap outlives a restart: the person's mode comes back.
     if (!this.caps.has(session.sessionId)) this.unstrict(run);
-    if (config.engine === 'codex') void this.codexShot(run);
+    if (config.engine === 'codex' || config.engine === 'gemini') void this.keptShot(run, config.engine);
     pty.onExit(({ exitCode, signal }) => this.finish(run, exitCode, signal));
     try { this.dependencies.onAdopted?.(session, meta, owner); } catch { this.dependencies.onEventError?.(); }
     this.send(owner, { type: 'started', ...session });
@@ -1154,14 +1188,15 @@ export class PtyManager {
   }
 
   /**
-   * What a taken-up Codex chat's suggested replies are asked through (suggestFor): its CLI and environment, found again as
-   * start finds them (a Codex chat's own launch adds no variables), since the runner keeps neither. Not waited for: a
-   * reply that ends before they are found gets no suggestion, and none at all when Codex cannot be found.
+   * What a taken-up Codex or Gemini chat's suggested replies are asked through (suggestFor): its CLI and environment, on its
+   * own account, found again as start finds them (neither chat's own launch adds a variable they need), since the runner
+   * keeps neither. Not waited for: a reply that ends before they are found gets no suggestion, and none at all when the CLI
+   * cannot be found.
    */
-  private async codexShot(run: ManagedRun) {
+  private async keptShot(run: ManagedRun, name: 'codex' | 'gemini') {
     try {
-      const env = await this.environment(); const engine = await this.discover('codex', env);
-      if (engine.executable && !run.finished) run.oneShot = { engine: 'codex', executable: engine.executable, env: { ...env, ...engine.executable.extraEnv } };
+      const base = await this.environment(); const env = this.dependencies.profileEnvironment?.(base, run.session.accountProfileId, name) ?? base; const engine = await this.discover(name, env);
+      if (engine.executable && !run.finished) run.oneShot = { engine: name, executable: engine.executable, env: { ...env, ...engine.executable.extraEnv } };
     } catch { /* No suggestions for it. */ }
   }
 
@@ -1233,10 +1268,10 @@ export class PtyManager {
   seatedAtTable(sessionId: string): boolean { const run = this.runs.get(sessionId); return Boolean(run && this.leadsTableOrSeat(run.session.runId)); }
   /** Stops the reply under way in a chat, as its Stop does, when one is (Discord's stop, docs/bots.md section 19): whether there was one. */
   interruptTurn(sessionId: string, by: StopBy = 'discord'): boolean { const run = this.runs.get(sessionId); if (!run?.chat || run.finished || !run.turnOpen) return false; run.stopped = true; run.chat.interrupt(by); return true; }
-  /** A running chat's run, whether a turn is under way, and whether it waits on the person (an approval or a question); null when no chat runs there. */
-  chatState(sessionId: string): { runId: string; turnOpen: boolean; awaiting: boolean; restarted?: true } | null {
+  /** A running chat's run, whether a turn is under way (`turn`: since when, and its message's first line, when Trace saw it start), and whether it waits on the person (an approval or a question); null when no chat runs there. */
+  chatState(sessionId: string): { runId: string; turnOpen: boolean; awaiting: boolean; turn?: { at: string; head: string }; restarted?: true } | null {
     const run = this.runs.get(sessionId); if (!run?.chat || run.finished || run.stopping) return null;
-    return { runId: run.session.runId, turnOpen: run.turnOpen === true, awaiting: run.chat.awaiting?.() === true || Boolean(run.open?.size), ...(run.session.restarted ? { restarted: true as const } : {}) };
+    return { runId: run.session.runId, turnOpen: run.turnOpen === true, awaiting: run.chat.awaiting?.() === true || Boolean(run.open?.size), ...(run.turnOpen && run.turnFrom ? { turn: run.turnFrom } : {}), ...(run.session.restarted ? { restarted: true as const } : {}) };
   }
   /**
    * A window that loaded again while a bot's chat ran on (HOST_OWNER: a reload does not stop it) has nothing of its

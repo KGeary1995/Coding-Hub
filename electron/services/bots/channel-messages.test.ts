@@ -57,7 +57,7 @@ describe('messages from channels', () => {
   it('asks nobody: the bot may run its own routines’ read-only commands and is told so; a routine’s run is not handed that', async () => {
     const env = await setup(); env.send('Check it'); await flush(); expect(env.turns[0].level).toBe('ask'); expect(env.turns[0].alone, 'printing lines, with no routine of its own').toEqual([PRINT_RULE]); expect(env.delivered[0].message).toContain('Nobody is asked to approve anything'); expect(env.delivered[0].message).toContain('You may also run `sed -n`. ');
     const template = botTemplate('pr-reviewer').routine!; const routine = (instruction: string): RoutineInput => ({ name: 'Review', instruction, trigger: { kind: 'github', repos: ['octo/app'], events: ['pr-opened'] }, target: 'chat', paused: false });
-    for (const chosen of [{ engine: 'claude', model: '' }, { engine: 'codex', model: '' }, { engine: 'custom', agent: 'hermes', model: '' }] as BotEngine[]) for (const [instruction, rules] of [[template.instruction, template.allow], ['Do as you like.', []]] as const) {
+    for (const chosen of [{ engine: 'claude', model: '' }, { engine: 'codex', model: '' }, { engine: 'gemini', model: '' }, { engine: 'custom', agent: 'hermes', model: '' }] as BotEngine[]) for (const [instruction, rules] of [[template.instruction, template.allow], ['Do as you like.', []]] as const) {
       // Rules come from a template's routine as shipped; one the person rewrote brings none, as on its own run.
       const { engine } = chosen; const own = await setup({ engine: chosen }); await own.service.execute({ action: 'bot-routine-save', botId: own.bram.id, routine: routine(instruction) });
       own.send('Check it'); await flush(); expect(own.turns[0].alone, engine).toEqual([...rules, PRINT_RULE]); expect(own.delivered[0].message.includes('`gh pr view`'), engine).toBe(rules.length > 0);
@@ -75,8 +75,15 @@ describe('messages from channels', () => {
     expect(env.service.channelBots(env.project).map((item) => [item.name, item.takes === true])).toEqual([['Bram', true], ['Off', false]]);
     expect(() => env.send('x', 'Elsewhere')).toThrow(/no bot of that name/); expect(() => env.send('x', 'Bram', env.from, env.other)).toThrow(/no bot of that name/); expect(env.send('x', ' bram ').name).toBe('Bram');
   });
-  it('refuses what the bot cannot take: paused, at a Round Table, or Gemini', async () => {
-    const env = await setup(); await env.make('Gem', { engine: { engine: 'gemini', model: '' } as BotEngine }); expect(() => env.send('x', 'Gem')).toThrow(/Gemini CLI bot/);
+  it('reaches a Gemini CLI bot’s chat too, with its instructions, never to edit for an agent', async () => {
+    const env = await setup(); const gem = await env.make('Gem', { engine: { engine: 'gemini', model: '' }, instructions: 'Read the docs first.' }); await env.service.execute({ action: 'bot-save', bot: input(gem), channelEdits: true });
+    expect(env.service.channelBot(env.project, 'Gem')).toEqual(expect.not.objectContaining({ builds: true })); env.send('Check it', 'Gem'); await flush();
+    expect(env.delivered.map((item) => item.sessionId)).toEqual([gem.chatSessionId]); expect(env.turns[0]).toMatchObject({ level: 'ask', alone: [PRINT_RULE] });
+    // `agy acp` takes no system prompt, so each message that is not the person's brings them, as an added agent's does.
+    expect(env.delivered[0].message).toContain('Your instructions as Gem:'); expect(env.delivered[0].message).toContain('Read the docs first.');
+  });
+  it('refuses what the bot cannot take: paused, or at a Round Table', async () => {
+    const env = await setup();
     env.tables.add(env.bram.chatSessionId); expect(() => env.send('x')).toThrow(/Round Table/); env.tables.clear();
     await env.service.execute({ action: 'bot-pause', id: env.bram.id, paused: true }); expect(() => env.send('x')).toThrow(/It is paused/); await env.service.execute({ action: 'bot-pause', id: env.bram.id, paused: false });
     await env.service.execute({ action: 'bot-pause-all', paused: true }); expect(() => env.send('x')).toThrow(/Every bot is paused/); expect(env.delivered).toHaveLength(0);
@@ -106,7 +113,7 @@ describe('messages from channels', () => {
   });
   it('is read only where the person turned it on, also while it is paused', async () => {
     const env = await setup({}, false); expect(() => env.service.channelBot(env.project, 'Bram', true)).toThrow(/cannot be read from here.*has not let agents message it/);
-    await env.make('Gem', { engine: { engine: 'gemini', model: '' } as BotEngine }, true); expect(() => env.service.channelBot(env.project, 'Gem', true)).toThrow(/Gemini CLI bot/);
+    await env.make('Gem', { engine: { engine: 'gemini', model: '' } as BotEngine }, true); expect(env.service.channelBot(env.project, 'Gem', true).name).toBe('Gem');
     await env.service.execute({ action: 'bot-save', bot: input(env.bram), channels: true }); await env.service.execute({ action: 'bot-pause', id: env.bram.id, paused: true });
     expect(env.service.channelBot(env.project, 'Bram', true).name).toBe('Bram'); expect(() => env.service.channelBot(env.project, 'Bram')).toThrow(/It is paused/);
   });
@@ -124,12 +131,11 @@ describe('messages from channels', () => {
     const off = await setup(); off.send('first'); await flush(); off.send('second'); await off.service.execute({ action: 'bot-save', bot: input(off.bram), channels: false });
     off.service.chatEvent(off.bram.chatSessionId, 'done'); await vi.waitFor(() => expect(off.service.store.runs(off.bram.id).at(-1)!.result).toBe('skipped')); expect(off.delivered).toHaveLength(1); expect(off.service.store.runs(off.bram.id).at(-1)).toMatchObject({ result: 'skipped', note: 'Skipped: it no longer takes messages from channels.' });
   });
-  it('does not send one that waited to a bot that is a Gemini one, or at a Round Table, by its turn', async () => {
-    for (const [change, result, why] of [['gemini', 'skipped', 'takes no messages from channels'], ['table', 'failed', 'Not sent']] as const) {
-      const env = await setup(); env.send('first'); await flush(); env.send('second');
-      if (change === 'gemini') await env.service.execute({ action: 'bot-save', bot: { ...input(env.bram), engine: { engine: 'gemini', model: '' } } }); else env.tables.add(env.bram.chatSessionId);
-      env.service.chatEvent(env.bram.chatSessionId, 'done'); await env.service.tick(); await vi.waitFor(() => expect(env.service.store.runs(env.bram.id).at(-1)).toMatchObject({ result, note: expect.stringContaining(why) })); expect(env.delivered).toHaveLength(1);
-    }
+  it('does not send one that waited to a bot at a Round Table by its turn, and sends it to one that is a Gemini one by then', async () => {
+    const env = await setup(); env.send('first'); await flush(); env.send('second'); env.tables.add(env.bram.chatSessionId);
+    env.service.chatEvent(env.bram.chatSessionId, 'done'); await env.service.tick(); await vi.waitFor(() => expect(env.service.store.runs(env.bram.id).at(-1)).toMatchObject({ result: 'failed', note: expect.stringContaining('Not sent') })); expect(env.delivered).toHaveLength(1);
+    const moved = await setup(); moved.send('first'); await flush(); moved.send('second'); await moved.service.execute({ action: 'bot-save', bot: { ...input(moved.bram), engine: { engine: 'gemini', model: '' } } });
+    moved.service.chatEvent(moved.bram.chatSessionId, 'done'); await moved.service.tick(); await vi.waitFor(() => expect(moved.delivered).toHaveLength(2)); expect(moved.delivered[1].message).toContain('Your instructions as Bram:');
   });
   it('counts what the bot hands on as from outside text, one step further in the message’s chain', async () => {
     const env = await setup(); const tess = await env.make('Tess', {}, false); const takes = (acceptsOutside?: true) => env.service.execute({ action: 'bot-save', bot: input(tess), handoff: { acceptsFrom: [env.bram.id], instruction: 'Test it.', target: 'chat', paused: false, ...(acceptsOutside ? { acceptsOutside } : {}) } });

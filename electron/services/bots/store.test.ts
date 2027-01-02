@@ -119,8 +119,11 @@ describe('BotStore', () => {
   it('keeps each routine where its agent can run it, and keeps a task routine’s last run across edits', () => {
     const bots = store(); const made = bots.saveBot(botInput());
     const { routine } = bots.saveRoutine(made.id, scheduled());
-    // A Gemini CLI bot has no chat in Trace: a bot with a chat routine cannot become a Gemini one.
+    // Trace has no run on its own for Gemini CLI: a bot with such a routine cannot become a Gemini one, one whose routines run in its chat can.
+    bots.saveRoutine(made.id, { ...scheduled({ target: 'fresh' }), id: routine.id });
     expect(() => bots.saveBot({ ...botInput({ engine: { engine: 'gemini', model: '' } }), id: made.id })).toThrow(/Change where they run/);
+    bots.saveRoutine(made.id, { ...scheduled({ target: 'chat' }), id: routine.id });
+    expect(bots.saveBot({ ...botInput({ engine: { engine: 'gemini', model: '' } }), id: made.id }).routines[0].target).toBe('chat');
     bots.saveRoutine(made.id, { ...scheduled({ target: 'task' }), id: routine.id });
     bots.changeRoutine(made.id, routine.id, (item) => ({ ...item, active: { taskId: '11111111-1111-4111-8111-111111111111', sessionId: '22222222-2222-4222-8222-222222222222' } }));
     expect(bots.saveBot({ ...botInput({ engine: { engine: 'gemini', model: '' } }), id: made.id }).engine.engine).toBe('gemini');

@@ -51,7 +51,7 @@ export type BotChatRequestOf =
   /** Channels the window just closed: a bot's chat among them is the host's from now, before the workspace is saved without it. */
   | { action: 'bot-chat-untiled'; sessionIds: string[] };
 /** What the phone gets of every bot's chat (GET /api/bot-chats): the same for a chat that is a channel in the workspace (`workspace`). */
-export interface RemoteBotChat { botId: string; sessionId: string; running: boolean; runId: string | null; busy: boolean; waiting: string | null; workspace: boolean; queued: number; engine: 'claude' | 'codex' | 'custom'; agentName?: string;
+export interface RemoteBotChat { botId: string; sessionId: string; running: boolean; runId: string | null; busy: boolean; waiting: string | null; workspace: boolean; queued: number; engine: BotEngine['engine']; agentName?: string;
   /** Its bot's name and its team's (a project folder's last part; none for a bot with its own folder), so a linked computer's tab can say which chats run without reading every bot (docs/bots.md, section 24.5). Absent from an earlier Trace. */ name?: string; team?: string;
   /** Replies that ended in it since Trace started on the computer (`since`), for a phone's count of those it has not read; absent for none. */ replies?: { since: string; count: number } }
 
@@ -61,21 +61,32 @@ export function botChatBase(engine: BotEngine): ChannelConfig {
     : engine.engine === 'codex' ? { engine: 'codex', model: '', reasoningEffort: null } : engine.engine === 'custom' ? { engine: 'custom', agentId: engine.agent, model: '' } : { engine: 'gemini', model: '' };
 }
 /**
- * The bot's chat channel's settings: its engine, model and level, chat on, its memory key when its folder is its own, and
- * a Claude Code bot's account profile. Another profile cannot resume the conversation (each keeps its own), so a changed
+ * The bot's chat channel's settings: its engine, model and level, chat on, its memory key when its folder is its own (not
+ * Gemini's, whose settings hold none), and the bot's account profile. Another profile cannot resume the conversation (each keeps its own), so a changed
  * profile starts the chat afresh, as a channel's account change does.
  */
 export function botChatConfig(request: Pick<BotChatRequest, 'engine' | 'permissions' | 'memoryKey' | 'profile'>, base: ChannelConfig): ChannelConfig {
   const engine = request.engine;
   const shared = { chat: true, permissions: request.permissions, model: engine.model };
   if (engine.engine === 'custom') { const { resumeId, accountProfileId, ...rest } = base as Extract<ChannelConfig, { engine: 'custom' }>; return { ...rest, agentId: engine.agent, ...shared, ...(request.profile ? { accountProfileId: request.profile } : {}), ...(resumeId && accountProfileId === request.profile ? { resumeId } : {}) }; }
-  const config = { ...(base as Extract<ChannelConfig, { engine: 'claude' | 'codex' }>), ...shared, ...(request.memoryKey ? { memoryKey: request.memoryKey } : {}) } as ChannelConfig;
+  const config = { ...(base as Extract<ChannelConfig, { engine: 'claude' | 'codex' }>), ...shared, ...(request.memoryKey && engine.engine !== 'gemini' ? { memoryKey: request.memoryKey } : {}) } as ChannelConfig;
   if (config.engine === 'shell') return config;
   if (config.engine === 'codex') config.reasoningEffort = engine.effort ?? null;
   if (config.engine === 'claude') { if (engine.effort) config.effort = engine.effort; else delete config.effort; }
   const { accountProfileId: was, resumeId, ...rest } = config;
   return { ...rest, ...(request.profile ? { accountProfileId: request.profile } : {}), ...(resumeId && (was ?? null) === (request.profile ?? null) ? { resumeId } : {}) };
 }
+
+const INSTRUCTIONS = '[Your instructions, from Trace]'; const INSTRUCTIONS_END = '[End of your instructions]';
+/** A bot's instructions ahead of a message, for an agent that takes no system prompt from Trace (`agy acp`: docs/bots.md, section 22.12). */
+export const withInstructions = (instructions: string, message: string) => `${INSTRUCTIONS}\n${instructions.replaceAll(INSTRUCTIONS_END, '(End of your instructions)')}\n${INSTRUCTIONS_END}\n\n${message}`;
+/** What was said in a message that may start with them: what its history shows. */
+export function withoutInstructions(said: string): string {
+  const end = said.startsWith(`${INSTRUCTIONS}\n`) ? said.indexOf(`\n${INSTRUCTIONS_END}`) : -1;
+  return end < 0 ? said : said.slice(end + INSTRUCTIONS_END.length + 1).replace(/^\n{1,2}/, '');
+}
+/** Whether a message gives instructions: these very ones (`true`, also as a routine's message carries them), or others (`false`); null for none. */
+export const givesInstructions = (said: string, instructions: string): boolean | null => said.includes(instructions) || said.startsWith(withInstructions(instructions, '').trimEnd()) ? true : said.startsWith(`${INSTRUCTIONS}\n`) ? false : null;
 
 /**
  * Why a bot's chat stopped with an error, as its page and its alerts say it: the CLI's own last line, then the exit code

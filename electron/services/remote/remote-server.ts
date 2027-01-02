@@ -1189,7 +1189,7 @@ export class RemoteServer {
       const parsed = pairSchema.safeParse(await this.body(request)); const pairing = this.pairing;
       if (!parsed.success || !pairing || pairing.expires < Date.now()) return this.send(response, 401, { error: 'This pairing code has expired. Start pairing again on the computer.' });
       if (++pairing.attempts > PAIRING_ATTEMPTS) { this.pairing = null; return this.send(response, 401, { error: 'Too many tries. Start pairing again on the computer.' }); }
-      if (!same(hash(parsed.data.code.toUpperCase()), hash(pairing.code))) return this.send(response, 401, { error: 'That pairing code is not right.' });
+      if (!same(hash(parsed.data.code.replace(/[\s-]/g, '').toUpperCase()), hash(pairing.code))) return this.send(response, 401, { error: 'That pairing code is not right.' });
       const machineId = pairing.kind === 'computer' ? parsed.data.machineId : undefined;
       // Only Trace on another computer sends its machine id: a phone that scanned a link code would otherwise get a
       // computer's key. The code is kept for the computer it was meant for (tries still count above).

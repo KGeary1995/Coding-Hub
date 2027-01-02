@@ -13,7 +13,7 @@ export type ChatItem =
   | { kind: 'assistant'; id: string; order?: number; blocks: ChatBlock[]; streaming: string }
   /** `answers`: a Claude question's answers as the host sent them (permission-done), from whichever window answered. */
   /** `toolUseId`: the tool call it asks about, where the CLI said (requestLinks). */
-  | { kind: 'permission'; id: string; order?: number; toolName: string; description: string; input: Record<string, unknown>; canAllowEdits: boolean; answer: 'allowed' | 'denied' | 'closed' | null; answers?: Record<string, string>; toolUseId?: string }
+  | { kind: 'permission'; id: string; order?: number; toolName: string; description: string; input: Record<string, unknown>; canAllowEdits: boolean; answer: 'allowed' | 'denied' | 'closed' | null; answers?: Record<string, string>; toolUseId?: string; tool?: string; beyond?: true; folders?: string[] }
   /** `withdrawn`: the error of a message that was not taken and went back in the box (chatFailed's `sent`). */
   | { kind: 'notice'; id: string; order?: number; text: string; error: boolean; withdrawn?: true };
 /** `ended`: no result came before the reply or the run ended (stopped, crashed): the card says so instead of running for ever. */
@@ -275,7 +275,7 @@ export function applyChatEvent({ sessionId, runId, event }: ChatEnvelope) {
         return { ...current, agents: { ...current.agents, [event.parentId]: { steps: over ? steps.slice(over) : steps, first: (agent?.first ?? event.index) + over, ended: false } } };
       }
       // Once: a window that loaded again is told the approvals still open (PtyManager.replayChat), one of which it may have heard live.
-      case 'permission': return items.some((item) => item.kind === 'permission' && item.id === event.requestId) ? current : { ...current, suggestion: null, items: [...items, { kind: 'permission', order: ++counter, id: event.requestId, toolName: event.toolName, description: event.description, input: event.input, canAllowEdits: event.canAllowEdits, answer: null, ...(event.toolUseId ? { toolUseId: event.toolUseId } : {}) }] };
+      case 'permission': return items.some((item) => item.kind === 'permission' && item.id === event.requestId) ? current : { ...current, suggestion: null, items: [...items, { kind: 'permission', order: ++counter, id: event.requestId, toolName: event.toolName, description: event.description, input: event.input, canAllowEdits: event.canAllowEdits, answer: null, ...(event.toolUseId ? { toolUseId: event.toolUseId } : {}), ...(event.tool ? { tool: event.tool } : {}), ...(event.beyond ? { beyond: true as const } : {}), ...(event.folders?.length ? { folders: event.folders } : {}) }] };
       // Answers come only with a question answered (in any window): every window then shows it answered, with them.
       case 'permission-done': { const answers = answersOf(event.answers); return { ...current, items: items.map((item) => item.kind !== 'permission' || item.id !== event.requestId ? item : answers ? { ...item, answer: 'allowed', answers } : event.skipped ? { ...item, answer: 'denied' } : item.answer ? item : { ...item, answer: 'closed' }) }; }
       case 'notice': return { ...current, items: [...items, { kind: 'notice', order: ++counter, id: nextId(), text: event.text, error: false }] };
