@@ -42,7 +42,7 @@ import { inProject } from '../cli/task-tools';
 import { directory as realFolder, load, save } from '../workbench/local-store';
 import type { WatchedRoutine } from './github';
 import { DEFAULT_NOTIFY, inQuietHours, neutralised, notifyInstruction, notifyMessage, parseNotify, replyBody, type RunEnd } from '../../../shared/bot-notify';
-import { approvalMinutes, takesDiscord, talksFromDiscord, type DiscordBotSettings, type DiscordState } from '../../../shared/bot-discord';
+import { approvalMinutes, discordCeiling, takesDiscord, talksFromDiscord, type DiscordBotSettings, type DiscordState } from '../../../shared/bot-discord';
 import { BotExtra, discordSchema, handoffSchema, notifyPolicySchema, quietHoursSchema, webhookInputSchema, type WebhookOwner } from './extra';
 import { checkUrl, sendWebhook, WebhookSecrets } from './send';
 import type { SecretCipher } from '../remote/screen-sharing';
@@ -2490,13 +2490,13 @@ export class BotService {
   // ---- Discord (docs/bots.md, section 19) ----
   /**
    * An owner's message from Discord as a turn in the bot's chat, at no more than `level` (the caller's: Ask or Allow edits,
-   * never above the bot's own level). 'busy' while one of its routines is being started or runs (one at a time per bot);
+   * never above the bot's own level, and a Gemini CLI bot's always Ask: discordCeiling). 'busy' while one of its routines is being started or runs (one at a time per bot);
    * 'held' when the window holds it (the person writes there, it replies, or it waits on an approval). Not a run: it does
-   * not count toward runsPerDay. Only Claude Code and Codex bots (talk.ts says why).
+   * not count toward runsPerDay. No custom agent's bot (talk.ts says why).
    */
   async discordTurn(botId: string, message: string, images: ChatImage[], level: BotLevel, marker: string): Promise<'sent' | 'held' | 'busy'> {
-    const bot = this.store.bot(botId); if (!takesDiscord(bot.engine.engine)) throw new HubError('DISCORD_ENGINE', 'From Discord, only Claude Code and Codex bots take messages.');
-    const capped: BotLevel = LEVEL_ORDER[level] > LEVEL_ORDER.edits ? 'edits' : LEVEL_ORDER[level] > LEVEL_ORDER[bot.permissions] ? bot.permissions : level;
+    const bot = this.store.bot(botId); if (!takesDiscord(bot.engine.engine)) throw new HubError('DISCORD_ENGINE', 'From Discord, only Claude Code, Codex and Gemini CLI bots take messages.');
+    const capped = [level, discordCeiling(bot.engine.engine), bot.permissions].reduce((low, item) => LEVEL_ORDER[item] < LEVEL_ORDER[low] ? item : low);
     // Busy while one of its routines starts or runs, and while Trace holds every run (an update installing, a backup).
     if (this.active.has(botId) || this.starting.has(botId) || this.host.held()) return 'busy';
     if (this.host.atTable?.(bot.chatSessionId)) throw new HubError('DISCORD_TABLE', `${bot.name} is at a Round Table; message it in Trace.`);

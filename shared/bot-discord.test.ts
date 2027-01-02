@@ -171,6 +171,7 @@ describe('Talking from Discord (section 19)', () => {
   it('a turn’s level is Ask unless Allow edits is chosen and the bot allows it; never Full access', () => {
     expect(discordLevel(null, 'full')).toBe('ask'); expect(discordLevel({}, 'full')).toBe('ask'); expect(discordLevel({ level: 'edits' }, 'full')).toBe('edits');
     expect(discordLevel({ level: 'edits' }, 'edits')).toBe('edits'); expect(discordLevel({ level: 'edits' }, 'ask')).toBe('ask'); expect(discordLevel({ level: 'full' as never }, 'full')).toBe('ask');
+    for (const engine of ['claude', 'codex'] as const) expect(discordLevel({ level: 'edits' }, 'full', engine)).toBe('edits'); expect(discordLevel({ level: 'edits' }, 'full', 'gemini')).toBe('ask');
     expect(talksFromDiscord(null)).toBe(false); expect(talksFromDiscord({})).toBe(true); expect(talksFromDiscord({ talk: false })).toBe(false);
     expect(approvalMinutes({})).toBe(15); expect(approvalMinutes({ minutes: 5 })).toBe(5); expect(approvalMinutes({ minutes: 61 })).toBe(15); expect(approvalMinutes({ minutes: 4 })).toBe(15);
   });

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { botMemoryKey, LEVEL_ORDER, type Bot, type BotChatRequest, type BotLevel } from '../../../shared/bots';
 import { BOT_CHAT_IDLE_MS, BOT_CHAT_LIMIT, BOT_CHAT_QUEUE, BOT_CHAT_SILENT_MS, BOT_CHAT_WRITING_MS, botChatBase, botChatConfig, CONTINUE_REQUEST, exitReason, type BotChatView } from '../../../shared/bot-chat';
+import { discordCeiling } from '../../../shared/bot-discord';
 import { sameFolder } from '../../../shared/channel-name';
 import { teamKey } from '../../../shared/bot-teams';
 import { validResumeId } from '../../../shared/agent-definition';
@@ -143,8 +144,6 @@ const word = (error: unknown, fallback: string) => error instanceof HubError ? e
 const moved = (name: string) => new HubError('BOT_MOVED', `${name} moved to another folder after this was asked, so Trace did not send it there. Ask again if it still needs doing.`);
 /** A cut-off turn that was the person's own (`quit.turns` `by`): the only one asked to go on as theirs; a run's or Discord's has its own recovery. */
 const PERSON = 'person';
-/** The most a turn from Discord may run at, whatever the bot's own level (BotService.discordTurn; docs/bots.md, section 19.1). */
-const DISCORD_CEILING: BotLevel = 'edits';
 
 export class BotChats {
   private chats = new Map<string, Chat>(); private starts = new Map<string, Promise<Chat>>(); private writingAt = new Map<string, number>(); private typedAt = new Map<string, number>();
@@ -679,8 +678,8 @@ export class BotChats {
         // A turn from Discord goes on at its own cap, in a strict Ask, with its first line (so the cap is that turn's), while start channels again is on.
         else if (cut.by === 'discord' && cut.level && cut.marker && this.host.continueOn?.() !== false) {
           const asked = { botId: bot.id, sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: this.host.folderOf(bot), permissions: bot.permissions, message: `${cut.marker}\n\n${CONTINUE_REQUEST}` };
-          // The note's level is never trusted alone: at most Allow edits (Discord's ceiling, as BotService.discordTurn) and the bot's own level.
-          const level = [cut.level, DISCORD_CEILING, bot.permissions].reduce((low, item) => LEVEL_ORDER[item] < LEVEL_ORDER[low] ? item : low);
+          // The note's level is never trusted alone: at most its agent's ceiling (as BotService.discordTurn) and the bot's own level.
+          const level = [cut.level, discordCeiling(bot.engine.engine), bot.permissions].reduce((low, item) => LEVEL_ORDER[item] < LEVEL_ORDER[low] ? item : low);
           if (await this.deliver(asked, { level, marker: cut.marker, strict: true, discord: true }) === 'sent') resumed++;
         }
       } catch { /* Said on its chat (error). */ }

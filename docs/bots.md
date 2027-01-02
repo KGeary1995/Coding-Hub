@@ -1764,8 +1764,8 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
   ` (sent while Trace was away)` after it (closed, asleep or offline). `botPrompt` tells the bot a `[Discord` message is the person writing from
   Discord: answer briefly, in plain text. The owner's words are the person's own, so they are not fenced.
 - **The cap:** `PtyManager.capTurn` with that first line as the marker, at the bot's **Discord level**: Ask unless its
-  settings say Allow edits and its chat's own level is at least Allow edits (`discordLevel`); `BotService.discordTurn` lowers
-  anything above Allow edits, or above the bot's level, again. Never Full access, whatever the bot's level.
+  settings say Allow edits and its chat's own level is at least Allow edits (`discordLevel`; a Gemini CLI bot's is always
+  Ask); `BotService.discordTurn` lowers anything above that ceiling (`discordCeiling`), or above the bot's level, again. Never Full access, whatever the bot's level.
 - **What each level does unasked** (the owner's rule: from Discord a bot may edit files and must ask before commands). At
   **Ask** it asks before editing files or running commands; read-only commands run without asking, as in Claude's default
   mode. At **Allow edits** it edits files, and Claude Code's own accept-edits file commands inside its folder (mkdir, touch,
@@ -1778,7 +1778,7 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
   own mode is default already), and the person's mode comes back when the cap ends. A fresh chat's init comes only after
   its first message, so before any init has been seen, a strict Ask sends `default` whatever the own mode; the side effect:
   the person's own mode is then not learned for that chat (a mode was set before its init), so its Ask stays Claude's
-  default until the chat restarts (stricter, never looser). A chat that cannot (neither Claude's nor Codex's) refuses the message
+  default until the chat restarts (stricter, never looser). A chat that cannot (not Claude's, Codex's or Gemini's) refuses the message
   ("This chat cannot be made to ask …"). Claude refusing any lowering sent while the strict cap holds (Ask's default mode,
   or accept edits for an Allow edits turn) stops that turn (`interrupt`) with `STRICT_REFUSED`; the chat's `notice` events
   reach Discord's side (main.ts), so the owner is told why in the channel. The change is sent just before the message, so
@@ -1811,7 +1811,7 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
     else asks: options, pipes, several commands, `rg`, `ls src`, `git diff`, a network. Few on purpose, as an accepted
     command may run outside Codex's read-only sandbox (an accepted `touch` did write). `git status` runs what the
     repository's own Git settings name (a file system monitor, a filter), as it does in Claude's default mode.
-    Claude Code needs none of this: its default mode reads unasked. Gemini CLI and custom agents take no messages here.
+    Claude Code needs none of this: its default mode reads unasked, and so does Gemini CLI's plan mode.
   - **Never in a turn under way:** Codex takes a policy only as a turn starts, and a message sent meanwhile joins the turn
     as it is. So a message from Discord waits for the reply to end, and for a turn Codex began by itself (`STRICT_BUSY`
     in `PtyManager.capSend`, before any cap changes; `BotChats.deliver` holds it and it is tried again in 30 seconds). A
@@ -1830,9 +1830,15 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
     next message from Discord ("My answer: …"), capped as any.
   - **After a restart** a chat the runner kept is as for Claude Code: its strict turn is not followed on, the person's
     level comes back once that turn has ended, and the next message from Discord is strict again.
-- **Custom agents and Gemini CLI stay refused,** with why (`refusal`, `takesDiscord`); commands work for every bot. A
+- **Gemini CLI bots, at Ask only** (refused until they had a chat: section 22.12). A turn from Discord always runs in
+  agy's `plan` mode, whatever its settings or its own level say (`discordCeiling`): it reads and answers, Trace declines its
+  edits, and its commands ask, Trace's safe ones too. Above Ask, agy goes by its own permission settings, which Trace cannot
+  set for a chat, so Trace cannot be sure that it asks before commands; the bot's settings say so and offer no Allow edits.
+  The person's own agy rules still apply, so a command they allow runs unasked. Its approvals have Yes and No only. A
+  command is shown whole, any other tool with all it was given (a server's tool with its arguments), and one that names
+  nothing, is too long or asks for more than a command in the chat's folder is left to Trace.
+- **Custom agents stay refused,** with why (`refusal`, `takesDiscord`); commands work for every bot. A
   custom agent's levels are the modes its definition names, or none, so Trace cannot be sure that it asks before commands.
-  A Gemini CLI bot has no chat in Trace (section 2).
 - **Not a run:** it does not count toward `runsPerDay` and makes no run record. At most **60 a day per bot** (this
   computer's day, `discord.json` `today.turns`); past that, Trace says so and sends nothing.
 - **One at a time per bot:** up to 5 messages wait; the queue and the day's limit are checked before any picture or file is
@@ -1867,7 +1873,7 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
   or password), at most 4, at most 5 MB each (Discord's `size` and the bytes read), downloaded with no Trace credential, no
   redirect followed and 15 seconds, and kept only when their first bytes are a PNG, JPEG, GIF or WebP. What was left out
   is said in one line.
-- **Other files** (after 1.132.1) go to Claude Code and Codex bots as files attached in a Trace chat do: at most 10 of at
+- **Other files** (after 1.132.1) go to Claude Code, Codex and Gemini CLI bots as files attached in a Trace chat do: at most 10 of at
   most 30 MB (`shared/attached-files.ts`), downloaded under the same rules, all within 2 minutes. Each is kept with the
   other files sent for chats (`chat/attachments.ts`: in Trace's profile, outside every project, readable by this person
   only, removed after 14 days) as `file-1.csv`, a name of Trace's own, and the message ends with their `@"path"` lines.
@@ -1877,7 +1883,7 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
     and EPUB files are zip files inside and are taken; scripts that are source text (.py, .sh, .js) are text. Trace runs and unpacks nothing.
   - **Claude Code** opens a text file named with `@` unasked. **Codex** asks before reading outside its folder, so Trace
     accepts `cat` and `sed -n` of exactly the files that came with the turn's own message (`TurnCap.files`, `keptFile`).
-    Opening one in another way, or in a later turn, asks.
+    Opening one in another way, or in a later turn, asks. **Gemini CLI** opens it with its own tools, and may ask first.
   - **Nothing goes back:** a bot's files are never sent to Discord; only a long answer goes as `result.md`.
 
 ### 19.2 Commands
@@ -1909,7 +1915,7 @@ says so; other late messages and commands are answered. Commands work while Talk
   (Claude's Bash requests often have none). One over 1,500 characters is not shown cut: the message says it is too long
   and to answer in Trace, with no buttons (nobody approves what they cannot read). Then "Answer within N minutes, or it
   counts as No.", and an action row: **Yes** (success), **No** (danger) and, when the request allows it and the bot's chat
-  may edit (not a bot at Ask, nor a Codex bot: section 19.1), **Yes, and allow edits for this chat** (secondary). An AskUserQuestion with one
+  may edit (not a bot at Ask, nor a Codex or Gemini CLI bot: section 19.1), **Yes, and allow edits for this chat** (secondary). An AskUserQuestion with one
   single-choice question of up to 5 options, each with a label: one button per option (at most 80 characters); any other
   question: "Answer in Trace", no buttons and no timer.
 - **custom_id:** `ap:<32 hex: 128 random bits>:<y|n|e|0-4>`, mapped in memory to the bot, chat, run, request, channel
@@ -1954,7 +1960,7 @@ it seen at once. Talk on by default stays: the owner chose it, and approvals go 
 `bots-extra.json` `bots.<id>.discord` gains `talk: false` (Talk off), `level: 'edits'`, `minutes` and `live: false` (only
 what differs from on, Ask, 15 and shown while written is kept; `level` cannot be `full`: the schema has only `ask` and `edits`). A bot's settings show
 **Talk to this bot from Discord**, **From Discord it may** (Allow edits disabled while its chat may only ask), **An
-approval waits (minutes)** and **Show its reply while it writes** (changing it restarts no chat), for a Codex bot with its own words; a custom agent or Gemini CLI bot is told why it takes no messages. The card says "you can
+approval waits (minutes)** and **Show its reply while it writes** (changing it restarts no chat), for a Codex or Gemini CLI bot with its own words (Gemini's offers Ask alone, with the reason); a custom agent's bot is told why it takes no messages. The card says "you can
 write to it there". Settings → Discord shows **Messages to bots today** and **Approvals from Discord today**, and setup's
 step 3 says to leave the app's **Interactions Endpoint URL** empty: with one set, Discord sends interactions there and not
 over the Gateway. An older Trace drops the new keys (a later Trace's keys are dropped, section 14.5).
@@ -1986,12 +1992,12 @@ over the Gateway. An older Trace drops the new keys (a later Trace's keys are dr
 Tests: `discord/talk.test.ts` (against the stand-in Discord: an owner's message to a turn with its marker at Ask, the
 reply masked, typing; a `done` before the message was taken; Allow edits only when chosen and allowed; strangers, bots and
 webhooks ignored; one at a time, busy said once and tried again; 60 a day; pictures by host, size, count and bytes; other
-files kept, refused, too large or not kept, and the download's rules; a Codex bot taking messages, with Yes and No only and its late answers as turns; a custom agent and a Gemini CLI bot refused, their commands working; every command; Yes, No, Allow edits, a used nonce, a non-owner's
+files kept, refused, too large or not kept, and the download's rules; a Codex bot taking messages, with Yes and No only and its late answers as turns; a Gemini CLI bot at Ask only, its requests shown whole or left to Trace; a custom agent's bot refused, its commands working; every command; Yes, No, Allow edits, a used nonce, a non-owner's
 ephemeral refusal; answered in Trace; no answer counting as No; question buttons, and Answer in Trace past 5; a routine's
 approvals posted and the person's own not; catch-up after a restart, late, once; a reply shown while it is written: how often, a key
 cut in half, parts, a long one, failed edits and posts, an approval or a message in the middle, stopped, a restart, off), `service.test.ts` (the settings kept in
 `bots-extra.json` only when they differ, Full access refused; `discordTurn` never above Allow edits or the bot's level, not
-a run, busy during a routine or while Trace holds runs, Codex strict, custom agents and Gemini CLI refused; `stopAll` naming who, `discordStatus`; `run` of a
+a run, busy during a routine or while Trace holds runs, Codex strict, Gemini CLI at Ask, custom agents refused; `stopAll` naming who, `discordStatus`; `run` of a
 Full access routine refused; Talk restarting the chat), `talk.test.ts`'s release-review block (the command shown with no
 description, masked, too long left to Trace; no Allow edits button at Ask; a digit on a Yes/No approval and a bad token
 refused; an empty option label; approvals only while Talk is on; message types; six digits to the bot, not pairing; stop
@@ -2851,6 +2857,8 @@ bot's. What is different:
 - **The background runner** keeps its chat through a quit as it does a Claude Code or Codex bot's, with the same preference
   on ([background-runner.md](background-runner.md), section 10). Its routines still wait while Trace is closed: they have no
   run on their own.
+- **From Discord** it takes its owners' messages at Ask only, with the reason in its settings (section 19.1). One with Post
+  to Discord on takes them from this version, as Talk is on unless turned off.
 - **Where it shows:** the Bots page, the wizard, the phone and a linked computer's Bots show and open its chat as any
   bot's; the editor and the wizard say under Agent what differs (`GEMINI_NOTE`).
 - **Older Traces:** a linked computer with an older Trace opens the chat but names its agent Claude. On this computer, one from before this finds `bot-chats.json` unreadable once a Gemini bot's conversation is in it (it

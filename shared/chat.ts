@@ -313,7 +313,7 @@ export function toolSummary(name: string, given: unknown) {
   const value = (key: string) => typeof input[key] === 'string' ? input[key] as string : '';
   const short = (path: string) => path.split(/[\\/]/).slice(-3).join('/');
   // Codex's and Gemini CLI's commands are named Shell: in full too (a command cut at 120 characters is not one to approve).
-  if ((name === 'Bash' || name === 'Shell') && value('command')) return value('command');
+  if ((name === 'Bash' || name === 'Shell') && (value('command') || value('CommandLine'))) return value('command') || value('CommandLine');
   // Codex's file-change approvals name the files (the description gives only their names, without folders).
   if (Array.isArray(input.files) && input.files.every((item) => typeof item === 'string')) return input.files.join('\n');
   if (['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(name)) return short(value('file_path') || value('notebook_path'));

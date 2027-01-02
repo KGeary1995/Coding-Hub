@@ -559,6 +559,12 @@ describe('BotChats: a quit that cuts off a turn that was not the person’s (aud
     expect(capped).toEqual([{ level: 'edits', marker: '[Discord · kevin]', strict: true }, { level: 'ask', marker: '[Discord · kevin]', strict: true }]);
   });
 
+  it('goes on with a Gemini CLI bot’s cut-off Discord turn at Ask, whatever the note and its own level say', async () => {
+    const { bots: [scout], root, host, use, capped } = setup(); scout.engine = { engine: 'gemini', model: '' }; scout.permissions = 'full';
+    fs.writeFileSync(path.join(root, BOT_CHATS_FILE), JSON.stringify({ chats: {}, quit: { interrupted: [], turns: [{ sessionId: scout.chatSessionId, by: 'discord', level: 'edits', marker: '[Discord · kevin]' }] } }));
+    const next = new BotChats(root, host); use(next); expect(await next.takeUp()).toEqual({ kept: 0, resumed: 1 }); expect(capped).toEqual([{ level: 'ask', marker: '[Discord · kevin]', strict: true }]);
+  });
+
   it('with the runner keeping a chat whose Discord reply ended while Trace was closed: nothing is stopped, told or sent again', async () => {
     const { bots: [scout], chats, root, host, use, runs, state, interrupted, notices, sent } = setup();
     expect(await chats.deliver(request(scout, '[Discord · kevin]\n\nFix it.'), discord)).toBe('sent'); chats.quitting([scout.chatSessionId]); runs.clear();

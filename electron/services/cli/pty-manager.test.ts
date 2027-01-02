@@ -521,7 +521,9 @@ describe('Chat channels', () => {
     reply('initialize', {}); reply('session/new', { sessionId: 'G1', configOptions: [{ id: 'model', currentValue: 'gemini-4-argon' }, { id: 'mode', currentValue: 'default' }] }); expect(switched()).toBe('accept-edits');
     const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn(sessionId, 'ask', head, undefined, false, ['Bash(gh pr view:*)', PRINT_RULE]); send(`${head}\n\nCheck it.`); expect(prompts()).toBe(0); expect(switched()).toBe('plan'); expect(prompts()).toBe(1);
     expect([ask('gh pr view 12'), ask('sed -n 5p package.json'), ask('gh pr merge 12'), ask('sed -n 5p ../other.ts'), ask('gh pr view 12', { Cwd: os.tmpdir() }), ask('gh pr view 12', { Env: 'X=1' })]).toEqual(['allow', 'allow', 'deny', 'deny', 'deny', 'deny']); expect(chats.some((chat) => chat.event.type === 'permission')).toBe(false); ended();
-    send('Mine.'); expect(switched()).toBe('accept-edits'); expect(ask('gh pr view 12')).toBe('asked'); ended();
+    send('Mine.'); expect(switched()).toBe('accept-edits'); expect(ask('gh pr view 12')).toBe('asked'); expect(ask('git status')).toBe('allow'); ended();
+    // From Discord: plan mode, and Trace's safe commands ask there too.
+    manager.capTurn(sessionId, 'ask', '[Discord · Kim]', undefined, true); send('[Discord · Kim]\nCheck.'); expect(switched()).toBe('plan'); expect(ask('git status')).toBe('asked'); ended(); expect(switched()).toBe('accept-edits');
     // A panel's turn must ask before every edit and command: plan mode does.
     manager.capTurn(sessionId, 'ask', '[Team room]', undefined, true); send('[Team room]\nReview.'); expect(switched()).toBe('plan'); expect(ask('gh pr view 12')).toBe('asked'); ended(); expect(switched()).toBe('accept-edits');
   });

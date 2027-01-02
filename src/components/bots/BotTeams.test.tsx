@@ -362,10 +362,10 @@ describe('teams with a record: a pause, a lead, and no bots yet (section 21)', (
     expect(about(lead)).toContain('<dt>Role</dt><dd>Team lead<small>Scout leads the App team. The lead answers what you ask in the team room, or hands it to the right bot.</small></dd>'); expect(about(lead)).toContain('>Stop leading the team</button>');
     expect(about(reviewer)).toContain('<dt>Role</dt><dd>Reviewer<small>Scout leads the App team. The lead answers what you ask in the team room, or hands it to the right bot.</small></dd>'); expect(about(reviewer)).toContain('>Lead the team instead of Scout</button>');
   });
-  it('says under About that a Claude Code or Codex bot can be written to in its Discord channel, and no other', () => {
+  it('says under About that a Claude Code, Codex or Gemini CLI bot can be written to in its Discord channel, and no other', () => {
     const about = (engine: BotView['engine']) => renderToStaticMarkup(<BotDesk bot={{ ...scout, engine, discord: { on: true, full: false, handoffs: false, channel: 'scout', note: null, talk: true, level: 'ask', minutes: 15 } } as BotView} team={teams[1]} data={{ bots, pausedAll: false }} learned={{ on: true, items: [] }} runs={[]} tab="about" busy={false} started={null} local="UTC" agentName={() => 'Codex'} actions={actions} />);
-    for (const engine of ['claude', 'codex'] as const) expect(about({ engine, model: '' })).toContain('Posts to Discord in #scout; you can write to it there.');
-    for (const engine of [{ engine: 'gemini', model: '' }, { engine: 'custom', agent: 'hermes', model: '' }] as const) expect(about(engine)).toContain('Posts to Discord in #scout.');
+    for (const engine of ['claude', 'codex', 'gemini'] as const) expect(about({ engine, model: '' })).toContain('Posts to Discord in #scout; you can write to it there.');
+    expect(about({ engine: 'custom', agent: 'hermes', model: '' })).toContain('Posts to Discord in #scout.');
   });
   it('keeps Team actions and Add a bot in reach at every width, each with its whole name', () => {
     const css = readFileSync(resolve(__dirname, '../../styles/bots.css'), 'utf8');

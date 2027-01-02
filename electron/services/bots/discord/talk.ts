@@ -183,15 +183,14 @@ export class DiscordTalk {
     await this.port.reply(bot.id, full ? `${plain(bot.name)} already has ${MAX_WAITING} messages waiting, so this one was not sent. Send it again once it has answered.` : `${plain(bot.name)} has had its ${DISCORD_TURNS_PER_DAY} messages from Discord today, so this one was not sent. Write to it in Trace, or here again tomorrow.`);
   }
   /**
-   * Why a bot cannot take a message from Discord, or null. Only Claude Code and Codex, which Trace can make ask before every
-   * command that changes anything (strictAsk: Claude's default or accept-edits mode; Codex read-only and `untrusted`, whatever
-   * its own settings). A custom agent's levels are its own modes, or none, so it may not keep the owner's rule (edit at most,
-   * ask before commands), and a Gemini CLI bot has no chat: their messages are refused, saying so; commands still work.
+   * Why a bot cannot take a message from Discord, or null. Only Claude Code, Codex and Gemini CLI, which Trace can make ask
+   * before every command that changes anything (strictAsk: Claude's default or accept-edits mode; Codex read-only and
+   * `untrusted`, whatever its own settings; Gemini's plan mode, so at Ask only). A custom agent's levels are its own modes, or
+   * none, so it may not keep the owner's rule (edit at most, ask before commands): refused, saying so; commands still work.
    */
   private refusal(bot: TalkBot): string | null {
     const name = plain(bot.name);
-    if (bot.engine === 'gemini') return `${name} is a Gemini CLI bot, which has no chat (it runs only tasks), so messages can’t go to it. Commands work: send help.`;
-    if (bot.engine && !takesDiscord(bot.engine)) return `${name} isn’t a Claude Code or Codex bot. An added agent’s permission levels are its own, so Trace cannot be sure that it asks before running commands, and sends it no messages from Discord. Talk to ${name} in Trace; commands work here: send help.`;
+    if (bot.engine && !takesDiscord(bot.engine)) return `${name} isn’t a Claude Code, Codex or Gemini CLI bot. An added agent’s permission levels are its own, so Trace cannot be sure that it asks before running commands, and sends it no messages from Discord. Talk to ${name} in Trace; commands work here: send help.`;
     if (!bot.engine || !bot.chatSessionId) return `${name} can’t take messages from Discord.`;
     return null;
   }
@@ -240,7 +239,7 @@ export class DiscordTalk {
     }
     const bot = this.bot(botId); if (!bot || !talksFromDiscord(bot.discord) || this.refusal(bot)) { this.waiting.delete(botId); return; }
     if (this.port.turnsToday(botId) >= DISCORD_TURNS_PER_DAY) { list!.shift(); await this.port.reply(botId, `${plain(bot.name)} has had its ${DISCORD_TURNS_PER_DAY} messages from Discord today, so this one was not sent. Write to it in Trace, or here again tomorrow.`); return this.pump(botId); }
-    const marker = discordMarker(next.author); const level = discordLevel(bot.discord, bot.permissions ?? 'ask');
+    const marker = discordMarker(next.author); const level = discordLevel(bot.discord, bot.permissions ?? 'ask', bot.engine);
     const text = `${marker}${next.late ? ` ${AWAY}` : ''}\n${next.text}`;
     // The turn is known before it is sent: a chat that is running says it took the message (its 'user' event) before turn() answers.
     const turn: Turn = { botId, sessionId: bot.chatSessionId!, marker, late: next.late, seen: false, reply: '', typing: null, limit: null, live: { text: '', part: null, whole: false, channel: '', message: null, shown: '', since: null, timer: null, work: null, moved: false, off: false, more: false } };
@@ -372,15 +371,18 @@ export class DiscordTalk {
     const question = questions?.length === 1 && !questions[0].multiSelect && questions[0].options.length >= 1 && questions[0].options.length <= MAX_BUTTONS && questions[0].options.every((option) => option.label.trim()) ? questions[0] : null;
     const name = plain(bot.name);
     if (questions && !question) { const asked = redactSecrets(questions[0].question).text; await this.post(channelId, `**${name}** asks:\n${block(asked.length > APPROVAL_TEXT ? `${asked.slice(0, APPROVAL_TEXT)}…` : asked)}\nAnswer in Trace: this question’s choices can’t be shown as buttons.`, []).catch(() => null); return; }
-    // Codex's that the message could not show whole: an edit whose files it did not name, or a request for more than it names.
-    const unsaid = bot.engine !== 'codex' || question ? null : event.beyond ? 'asks for more than one command or edit in its folder (another folder, the network or other access)' : event.toolName === 'File changes' && !toolSummary(event.toolName, event.input) ? 'wants to edit files, but did not say which files' : null;
+    const tool = event.tool ?? event.toolName;
+    // Gemini's other tools (agy's `call_mcp_tool`: a server, a tool and its arguments) are shown with all they were given: the summary is only its first words.
+    const whole = bot.engine !== 'gemini' || question ? toolSummary(tool, event.input) : event.toolName === 'Shell' && (event.input.command || event.input.CommandLine) ? toolSummary('Shell', event.input) : Object.keys(event.input).length ? JSON.stringify(event.input, null, 1) : '';
+    // Codex's and Gemini's that the message could not show whole: an edit whose files it did not name, a request for more than it names, or one that names nothing.
+    const unsaid = !(bot.engine === 'codex' || bot.engine === 'gemini') || question ? null : event.beyond ? 'asks for more than one command or edit in its folder (another folder, the network or other access)' : event.toolName === 'File changes' && !toolSummary(event.toolName, event.input) ? 'wants to edit files, but did not say which files' : bot.engine === 'gemini' && !whole ? `wants to use **${plain(event.toolName)}**, but did not say what for` : null;
     if (unsaid) { await this.post(channelId, `**${name}** ${unsaid}. Answer in Trace.`, []).catch(() => null); return; }
-    const tool = event.tool ?? event.toolName; const summary = redactSecrets(question ? question.question : toolSummary(tool, event.input) || event.description).text; const described = question ? '' : redactSecrets(event.description).text.trim();
+    const summary = redactSecrets(question ? question.question : whole || event.description).text; const described = question ? '' : redactSecrets(event.description).text.trim();
     if (summary.length > APPROVAL_TEXT) { await this.post(channelId, `**${name}** wants to use **${plain(event.toolName)}**, with ${summary.length.toLocaleString('en')} characters that are too long to show here. Answer in Trace.`, []).catch(() => null); return; }
     const content = question ? `**${name}** asks:\n${block(summary)}` : `**${name}** wants to use **${plain(event.toolName)}**:\n${block(summary)}${described && described !== summary ? `\n${described.slice(0, 300)}` : ''}`;
     const nonce = randomBytes(16).toString('hex'); const id = (choice: string) => `ap:${nonce}:${choice}`;
-    // Claude's alone: Codex's would be "this command, for the session", so it would run unasked in later turns from here.
-    const edits = event.canAllowEdits && bot.engine !== 'codex' && bot.permissions !== undefined && bot.permissions !== 'ask';
+    // Claude's alone: Codex's would be "this command, for the session", so it would run unasked in later turns from here; Gemini stays at Ask.
+    const edits = event.canAllowEdits && bot.engine !== 'codex' && bot.engine !== 'gemini' &&bot.permissions !== undefined && bot.permissions !== 'ask';
     const buttons = question ? question.options.map((option, index) => ({ type: COMPONENT.BUTTON, style: BUTTON_STYLE.PRIMARY, label: option.label.slice(0, MAX_LABEL), custom_id: id(String(index)) }))
       : [{ type: COMPONENT.BUTTON, style: BUTTON_STYLE.SUCCESS, label: 'Yes', custom_id: id('y') }, { type: COMPONENT.BUTTON, style: BUTTON_STYLE.DANGER, label: 'No', custom_id: id('n') }, ...(edits ? [{ type: COMPONENT.BUTTON, style: BUTTON_STYLE.SECONDARY, label: 'Yes, and allow edits for this chat', custom_id: id('e') }] : [])];
     const minutes = approvalMinutes(bot.discord);
@@ -468,7 +470,7 @@ export class DiscordTalk {
   }
   private help(bot: TalkBot) {
     const name = plain(bot.name); const talks = talksFromDiscord(bot.discord) && !this.refusal(bot);
-    return [talks ? `Write to ${name} here and it answers here. It works at ${discordLevelWords(bot.engine, discordLevel(bot.discord, bot.permissions ?? 'ask'))}.${bot.engine === 'claude' ? ' Trace’s safe commands (npm test, build and the like) are not allowed unasked while you can talk to it here.' : ''} An approval nobody answers counts as No after ${approvalMinutes(bot.discord)} minutes.` : `Messages here don’t go to ${name}${this.refusal(bot) ? '' : ' (Talk to this bot from Discord is off in its settings)'}.`,
+    return [talks ? `Write to ${name} here and it answers here. It works at ${discordLevelWords(bot.engine, discordLevel(bot.discord, bot.permissions ?? 'ask', bot.engine))}.${bot.engine === 'claude' ? ' Trace’s safe commands (npm test, build and the like) are not allowed unasked while you can talk to it here.' : ''} An approval nobody answers counts as No after ${approvalMinutes(bot.discord)} minutes.` : `Messages here don’t go to ${name}${this.refusal(bot) ? '' : ' (Talk to this bot from Discord is off in its settings)'}.`,
       'Commands: **run** <routine> · **pause** · **resume** · **resume all** · **stop** (pauses every bot and stops what they are doing) · **status** · **help**',
       (bot.routines ?? []).length ? `Routines: ${bot.routines!.map(plain).join(', ')}.` : ''].filter(Boolean).join('\n');
   }

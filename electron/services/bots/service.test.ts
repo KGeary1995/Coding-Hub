@@ -1369,10 +1369,11 @@ describe('Discord (section 18)', () => {
     const codex = (await env.service.execute({ action: 'bot-save', bot: botInput({ name: 'Coder', engine: { engine: 'codex', model: '' } }) }) as BotData).bots.find((item) => item.name === 'Coder')!;
     // A Codex bot's the same, always strict: at Allow edits too.
     for (const level of ['ask', 'edits'] as const) { expect(await env.service.discordTurn(codex.id, 'hi', [], level, '[Discord · Kim]')).toBe('sent'); expect(env.delivered.at(-1)!.sessionId).toBe(codex.chatSessionId); expect(env.turns.at(-1)).toEqual({ level: codex.permissions === 'ask' ? 'ask' : level, marker: '[Discord · Kim]', strict: true, discord: true }); }
-    for (const engine of [{ engine: 'gemini', model: '' }, { engine: 'custom', agent: 'hermes', model: '' }] as const) {
-      const other = (await env.service.execute({ action: 'bot-save', bot: botInput({ name: engine.engine, engine }) }) as BotData).bots.find((item) => item.name === engine.engine)!; const before = env.turns.length;
-      await expect(env.service.discordTurn(other.id, 'hi', [], 'ask', '[Discord · Kim]')).rejects.toMatchObject({ code: 'DISCORD_ENGINE' }); expect(env.turns).toHaveLength(before);
-    }
+    // A Gemini CLI bot's at Ask, whatever was asked for and its own level.
+    const gemini = (await env.service.execute({ action: 'bot-save', bot: botInput({ name: 'Gem', permissions: 'full', engine: { engine: 'gemini', model: '' } }) }) as BotData).bots.find((item) => item.name === 'Gem')!;
+    for (const level of ['ask', 'edits', 'full'] as const) { expect(await env.service.discordTurn(gemini.id, 'hi', [], level, '[Discord · Kim]')).toBe('sent'); expect(env.delivered.at(-1)!.sessionId).toBe(gemini.chatSessionId); expect(env.turns.at(-1)).toEqual({ level: 'ask', marker: '[Discord · Kim]', strict: true, discord: true }); }
+    const custom = (await env.service.execute({ action: 'bot-save', bot: botInput({ name: 'custom', engine: { engine: 'custom', agent: 'hermes', model: '' } }) }) as BotData).bots.find((item) => item.name === 'custom')!; const before = env.turns.length;
+    await expect(env.service.discordTurn(custom.id, 'hi', [], 'ask', '[Discord · Kim]')).rejects.toMatchObject({ code: 'DISCORD_ENGINE' }); expect(env.turns).toHaveLength(before);
   });
 
   it('run from Discord keeps the routine’s level but never Full access; a turn is busy while Trace holds runs', async () => {

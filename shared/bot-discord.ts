@@ -200,8 +200,14 @@ export const INTERACTION = { MESSAGE_COMPONENT: 3, CHANNEL_MESSAGE: 4, UPDATE_ME
 export const APPROVAL_TEXT = 1500;
 /** Whether the owners' messages in a bot's channel go to it: Post to Discord on, and Talk not turned off. */
 export const talksFromDiscord = (settings: DiscordBotSettings | null | undefined) => Boolean(settings) && settings!.talk !== false;
-/** A turn from Discord's level: Allow edits only when chosen and the bot's own level is at least that; Ask otherwise. Never Full access. */
-export const discordLevel = (settings: DiscordBotSettings | null | undefined, botLevel: 'ask' | 'edits' | 'full'): DiscordLevel => settings?.level === 'edits' && botLevel !== 'ask' ? 'edits' : 'ask';
+/**
+ * The most a turn from Discord may run at, whatever is chosen and the bot's own level: Allow edits, never Full access. Gemini
+ * CLI's is Ask: above it agy goes by its own permission settings, which Trace cannot set for a chat (GEMINI_MODE,
+ * gemini-stream.ts), so Trace cannot be sure that it asks before commands.
+ */
+export const discordCeiling = (engine: DiscordEngine | undefined): DiscordLevel => engine === 'gemini' ? 'ask' : 'edits';
+/** A turn from Discord's level: Allow edits only when chosen, within its agent's ceiling and the bot's own level is at least that; Ask otherwise. */
+export const discordLevel = (settings: DiscordBotSettings | null | undefined, botLevel: 'ask' | 'edits' | 'full', engine?: DiscordEngine): DiscordLevel => settings?.level === 'edits' && botLevel !== 'ask' ? discordCeiling(engine) : 'ask';
 /** How long an approval waits in Discord: its bot's choice within 5 to 60 minutes, else 15. */
 export const approvalMinutes = (settings: DiscordBotSettings | null | undefined) => { const value = settings?.minutes; return typeof value === 'number' && Number.isInteger(value) && value >= APPROVAL_MIN && value <= APPROVAL_MAX ? value : APPROVAL_MINUTES; };
 /** A turn from Discord's first line, which tells the bot (and caps the turn: pty-manager capTurn). The name loses brackets and line breaks. */
@@ -298,14 +304,16 @@ const CODEX_LEVEL_WORDS: Record<DiscordLevel, string> = {
   ask: `Ask: it asks before editing files or running commands (${CODEX_READS})`,
   edits: `Allow edits, but Codex cannot edit files unasked and still ask before every command, so from Discord it asks before both, as at Ask (${CODEX_READS})`,
 };
+/** Gemini CLI's, at Ask only (discordCeiling). */
+const GEMINI_LEVEL_WORDS = 'Ask: it reads and answers; Trace declines its edits, and it asks before running commands';
 type DiscordEngine = 'claude' | 'codex' | 'gemini' | 'custom';
 /** What a bot's agent does unasked at a Discord level, for its `help` and its settings. */
-export const discordLevelWords = (engine: DiscordEngine | undefined, level: DiscordLevel) => (engine === 'codex' ? CODEX_LEVEL_WORDS : DISCORD_LEVEL_WORDS)[level];
+export const discordLevelWords = (engine: DiscordEngine | undefined, level: DiscordLevel) => engine === 'gemini' ? GEMINI_LEVEL_WORDS : (engine === 'codex' ? CODEX_LEVEL_WORDS : DISCORD_LEVEL_WORDS)[level];
 /**
- * Whether a bot of this agent takes messages from Discord: only one that Trace can make ask before commands. A custom
- * agent's levels are its own modes, or none; a Gemini CLI bot has no chat.
+ * Whether a bot of this agent takes messages from Discord: only one that Trace can make ask before commands (Gemini CLI at
+ * Ask alone: discordCeiling). A custom agent's levels are its own modes, or none.
  */
-export const takesDiscord = (engine: DiscordEngine | undefined) => engine === 'claude' || engine === 'codex';
+export const takesDiscord = (engine: DiscordEngine | undefined) => engine === 'claude' || engine === 'codex' || engine === 'gemini';
 /** Snowflakes compared as the numbers they are (their order is their time). */
 export const laterId = (a: string, b: string | null | undefined) => !b || BigInt(a) > BigInt(b);
 /**
