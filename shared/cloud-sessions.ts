@@ -27,7 +27,23 @@ export function sameMessage(read: string, own: string): boolean {
 const BACKGROUND = /"run_in_background":\s*true/; const IN_BACKGROUND = /^(?:Command running in background|Async agent launched)/;
 /** The ID that result names it by, as its notice will (a recorded agent's is the same in both: chat/fixtures/claude/background.json). */
 const ITS_ID = /^(?:Command running in background with ID: |Async agent launched[^]*?\bagentId: )([\w-]{1,100})/;
-const started = (item: CloudItem): { id?: string } | null => item.kind !== 'tool' || !(BACKGROUND.test(item.input) || IN_BACKGROUND.test(item.output ?? '')) ? null : { id: ITS_ID.exec(item.output ?? '')?.[1] };
+/**
+ * What a session started in the background, each with the place of the call that says so. Of calls made side by side (`together`)
+ * one may hold another's result, so the one asked to go there and the one answered so can be two calls for one start: such a
+ * group counts the answers, and only what was asked beyond those. One asked for whose result was not given counts always: it may run.
+ */
+function startsOf(items: readonly CloudItem[]): { id?: string; at: number }[] {
+  const all: { id?: string; at: number }[] = []; let answered: typeof all = []; let wanted: typeof all = [];
+  const close = () => { all.push(...answered, ...wanted.slice(answered.length)); answered = []; wanted = []; };
+  items.forEach((item, at) => {
+    if (item.kind === 'tool') {
+      if (!item.together) close(); if (BACKGROUND.test(item.input)) (item.output === undefined ? all : wanted).push({ at }); if (IN_BACKGROUND.test(item.output ?? '')) answered.push({ id: ITS_ID.exec(item.output ?? '')?.[1], at });
+      if (!item.together) close();
+    }
+    if (item.kind === 'user' || item.last) close();
+  });
+  close(); return all;
+}
 /** How long after its last word a session may still go on by itself. */
 const MAY_GO_ON = 3_600_000;
 /**
@@ -41,9 +57,9 @@ export function mayGoOn(session: Pick<CloudSession, 'engine' | 'state' | 'items'
   if (session.engine !== 'claude' || session.state !== 'done') return null;
   const last = Date.parse(session.items.map((item) => item.at).filter(Boolean).at(-1) ?? ''); const asked = session.items.map((item) => item.kind).lastIndexOf('user');
   // `brought`: the turn has a message or a notice; of the first one read, what brought it may not have been read.
-  const runs: { id?: string; at: number }[] = []; let turn = 0; let brought = true; const done = (at: number) => { if (at >= 0) runs.splice(at, 1); };
+  const starts = startsOf(session.items); const runs: typeof starts = []; let turn = 0; let brought = true; const done = (at: number) => { if (at >= 0) runs.splice(at, 1); };
   session.items.forEach((item, at) => {
-    const begun = started(item); if (begun) runs.push({ ...begun, at });
+    runs.push(...starts.filter((one) => one.at === at));
     if (item.kind === 'user') brought = true;
     // One that names another than these, as one started before what was read, can only be of one without an ID.
     if (item.kind === 'note' && item.told) { brought = true; const named = item.task ? runs.findIndex((one) => one.id === item.task) : 0; done(named < 0 ? runs.findIndex((one) => !one.id) : named); }

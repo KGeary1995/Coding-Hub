@@ -134,7 +134,7 @@ import { restartRefusal, updateRefusal, type RemoteGate } from './services/updat
 import { dropControlNote, dropStartNote, saveControlNote, takeControlNote } from './services/remote/trace-control-note';
 import { hiddenStartWindow, relaunchArgs } from './relaunch-args';
 import { closingQuits, holdsQuit, neverHeldBack, quitOutcome } from './quit-plan';
-import { countsAsShown } from './window-shown';
+import { shownWatch } from './window-shown';
 import { CHANNEL_TOOL_SECONDS, codexChannelToolsArgs } from './services/hub/channel-address';
 import { ScreenShare } from './services/remote/screen-share';
 import { MAX_DISPLAYS, SCREEN_PORT, SCREEN_SERVICE_PATH, SCREEN_SERVICE_PORT, type TraceStartStatus } from '../shared/screen';
@@ -999,9 +999,6 @@ function sendToRenderer(channel: string, value: unknown, owner?: number): boolea
     target.send(channel, value); return true;
   } catch { hostHealth?.record('renderer-event-delivery-failed', channel); return false; }
 }
-let locked = false;
-/** Tells the window whether it can be seen (window-shown.ts). */
-function tellShown() { if (window && !window.isDestroyed()) sendToRenderer(IPC_CHANNELS.windowShown, countsAsShown({ visible: window.isVisible(), minimized: window.isMinimized(), locked, hiddenTest: TEST_HIDDEN })); }
 function reportStorageError(message: string) { sendToRenderer(IPC_CHANNELS.storageError, message); }
 /**
  * On a Mac, installing Trace.app does not replace the copy named AI Coding Hub.app from before the rename (Windows'
@@ -1545,6 +1542,8 @@ async function quitFromTrace(stopChannels = false) {
  * but is never shown, brought forward or put in the Dock or the menu bar, so a smoke test does not open Trace over their work.
  */
 const TEST_HIDDEN = process.env.CODING_HUB_TEST_HIDDEN === '1';
+/** Tells the window whether it can be seen. */
+const shownWindow = shownWatch(TEST_HIDDEN, (shown) => { sendToRenderer(IPC_CHANNELS.windowShown, shown); });
 // As early as it can be: a background app from the start, with no Dock icon even for a moment, never made the active app.
 if (TEST_HIDDEN && process.platform === 'darwin') { try { app.dock?.hide(); app.setActivationPolicy?.('accessory'); } catch { /* Set again once ready. */ } }
 // Nor does it open the person's browser: a link it would open is only noted (a test that checks one replaces this itself).
@@ -1663,9 +1662,7 @@ function createWindow(hidden = false) {
   current.webContents.once('did-finish-load', () => current.webContents.setZoomLevel(0));
   // Whether a screen reader runs (Electron turns accessibility support on for one), after every load, so terminals build xterm's accessibility tree.
   current.webContents.on('did-finish-load', () => sendToRenderer(IPC_CHANNELS.screenReader, app.isAccessibilitySupportEnabled()));
-  current.webContents.on('did-finish-load', tellShown); current.on('show', tellShown); current.on('hide', tellShown); current.on('minimize', tellShown); current.on('restore', tellShown);
-  // A window minimized while it filled the screen may come back with only one of these (Windows).
-  current.on('maximize', tellShown); current.on('focus', tellShown);
+  shownWindow.window(current);
   // A window that loaded or reloaded is told where each of its running channels is in its turn (Working or Ready).
   current.webContents.on('did-finish-load', () => manager.resendTurns(owner));
   const owner = current.webContents.id;
@@ -1825,7 +1822,7 @@ else app.whenReady().then(() => {
   // About once a second: a main process blocked 250 ms or more is recorded with the job that ran (see timed()).
   mainStalls.start((ms, job) => hostHealth?.stall('main', 'main-stall', ms, job));
   powerMonitor.on('suspend', () => mainStalls.skip()); powerMonitor.on('resume', () => { mainStalls.skip(); linked?.resumed(); connector?.wake(); });
-  powerMonitor.on('lock-screen', () => { locked = true; tellShown(); }); powerMonitor.on('unlock-screen', () => { locked = false; tellShown(); });
+  shownWindow.power(powerMonitor);
   powerMonitor.on('on-ac', () => awake.apply()); powerMonitor.on('on-battery', () => awake.apply());
   Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu()));
   // The kept process lister starts a few seconds in, so the first Stop does not wait for PowerShell to start (windows-tree.ts).

@@ -152,6 +152,29 @@ describe('events of a long session', () => {
     expect(waits(test, ...begins(), ...ends)).toBe(true); expect(waits(test, ...begins(), ...ends, ...ends)).toBe(false); expect(waits(test, ...begins(), ...ends, notice('b9'), ...ends), 'of one not known by its ID').toBe(false);
     expect(waits(test, ...begins(), ...begins('b1'), ...ends, notice('b1'), ...ends)).toBe(true); expect(waits(test, ...begins(), ...begins('b1'), ...ends, notice('b1'), ...ends, ...ends)).toBe(false); expect(waits(test, ...begins('b1'), ...ends, on, ...begins(), notice('b1'), ...ends), 'an older one, and one without an ID').toBe(true);
   });
+  it('counts what calls made side by side started once, whichever of them got its answer', () => {
+    const bash = event('Claude calls Bash', '{"command":"npm test","run_in_background":true}'); const ran = (id: string) => out(`Command running in background with ID: ${id}.`); const notice = (id: string) => say(`<task-notification>\n<task-id>${id}</task-id>\n<summary>It finished</summary>\n</task-notification>`);
+    const ends = [event('Claude', 'Done.'), event('turn ended')]; const test = say('Test it'); const read = call('Read');
+    const runs = (...events: string[]) => events.map((_, at) => { const items = inTurn(events.slice(0, at).join(''), events.slice(at).join('')); return mayGoOn({ engine: 'claude', state: 'done', items }, Date.parse('2027-01-01T22:23:00Z')) !== null; }).reduce((all, one) => { expect(one, 'however the pages fall').toBe(all); return all; });
+    for (const [what, group] of [['the background one first', [read, bash, ran('b1'), out('text')]], ['in their order', [read, bash, out('text'), ran('b1')]], ['the other way round', [bash, read, out('text'), ran('b1')]], ['gone there by itself', [read, call('Bash'), ran('b1'), out('text')]], ['with words between', [read, event('Claude', 'And the tests.'), bash, ran('b1'), out('text')]]] as const) {
+      expect(runs(test, ...group, ...ends), what).toBe(true); expect(runs(test, ...group, ...ends, notice('b1'), ...ends), `${what}, its notice came`).toBe(false); expect(runs(test, ...group, ...ends, ...ends), `${what}, a turn by itself`).toBe(false); expect(runs(test, ...group, notice('b1'), ...ends), `${what}, in the same turn`).toBe(false);
+      expect(runs(test, ...group, ...ends, notice('b0'), ...ends), `${what}, the notice of another`).toBe(true); expect(runs(test, ...group, ...ends, say('Go on'), ...ends), `${what}, written to since`).toBe(false);
+    }
+    // Its notice may come while the other is still at work.
+    expect(runs(test, read, bash, ran('b1'), notice('b1'), out('text'), ...ends)).toBe(false);
+    for (const [first, second] of [['b1', 'b2'], ['b2', 'b1']]) { const two = [test, bash, bash, ran(first), ran(second), ...ends]; expect(runs(...two)).toBe(true); for (const id of ['b1', 'b2']) expect(runs(...two, notice(id), ...ends), 'one of two').toBe(true); expect(runs(...two, notice('b2'), ...ends, notice('b1'), ...ends)).toBe(false); expect(runs(...two, ...ends)).toBe(true); expect(runs(...two, ...ends, ...ends)).toBe(false); }
+    // One asked for and one that went there by itself, and two such groups one after the other.
+    const mixed = [test, bash, call('Bash'), ran('b1'), ran('b2'), ...ends]; expect(runs(...mixed, notice('b1'), ...ends)).toBe(true); expect(runs(...mixed, notice('b1'), notice('b2'), ...ends)).toBe(false);
+    const groups = [test, read, bash, ran('b1'), out('text'), read, bash, ran('b2'), out('text'), ...ends]; expect(runs(...groups, notice('b2'), ...ends)).toBe(true); expect(runs(...groups, notice('b2'), notice('b1'), ...ends)).toBe(false);
+    // A result not given yet: what was asked to go there counts, by itself and beside one that is answered.
+    expect(runs(test, bash, ...ends)).toBe(true); expect(runs(test, bash, ...ends, ...ends)).toBe(false); const unread = [test, bash, bash, ran('b1'), ...ends]; expect(runs(...unread, notice('b1'), ...ends)).toBe(true); expect(runs(...unread, notice('b1'), notice('b2'), ...ends)).toBe(false);
+    expect(runs(test, call('Bash'), bash, ran('b1'), ...ends, notice('b1'), ...ends), 'the one answered may have gone there by itself').toBe(true);
+  });
+  it('waits on when a notice without an ID came after the person wrote: it takes the older one', () => {
+    const begins = (id: string) => [event('Claude calls Bash', '{"run_in_background":true}'), out(`Command running in background with ID: ${id}.`)]; const ends = [event('Claude', 'Done.'), event('turn ended')]; const notice = say('<task-notification>\n<summary>It finished</summary>\n</task-notification>');
+    const waits = (...events: string[]) => mayGoOn({ engine: 'claude', state: 'done', items: readEvents(events.join('')).items }, Date.parse('2027-01-01T22:23:00Z')) !== null; const all = [say('Test it'), ...begins('b1'), ...ends, say('Go on'), ...begins('b2'), ...ends, notice, ...ends];
+    expect(waits(...all)).toBe(true); expect(waits(...all, notice, ...ends)).toBe(false);
+  });
   it('keeps the ID of what a notice is about, also cut short or with backslashes, and takes none from its words', () => {
     const noted = (text: string) => readEvents(event(EITHER, text, true)).items[0]; expect(noted('<\\task-notification>\n<\\task-id>b1_x-2<\\/task-id>\n<\\summary>Done')).toEqual({ kind: 'note', text: 'Done', at: '2027-01-01T22:22:00.000Z', told: true, task: 'b1_x-2' });
     expect(noted('<task-notification>\n<summary>It wrote <task-id>b7</task-id></summary>')).not.toHaveProperty('task');

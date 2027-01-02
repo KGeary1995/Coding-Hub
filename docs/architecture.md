@@ -69,7 +69,7 @@ shared/  typed contracts and pure logic used by both sides
 
 **Application menu (`applicationMenu`):** Trace sets its own menu: Edit, and View with zoom and full screen (DevTools only in source runs); on a Mac also the app menu and Window. There is no Reload, Force Reload or Close Window, so Ctrl+R / Ctrl+W (Cmd on a Mac) cannot reload or close the window and stop every channel. On Windows and Linux the menu stays hidden until Alt is pressed. `scripts/desktop-smoke.cjs` checks that the menu has no Reload, Force Reload or Close Window item and no Ctrl+R / Ctrl+W accelerator, then presses the keys as well.
 
-**Main window:** `backgroundThrottling: false`, so terminals keep processing output while the window is hidden or minimized. `document.visibilityState` can therefore stay `visible` while the window is minimized. Whether it can be seen is told by the host (`window-shown`, `onWindowShown`): not while it is hidden or minimized or the computer is locked (`countsAsShown` in `electron/window-shown.ts`).
+**Main window:** `backgroundThrottling: false`, so terminals keep processing output while the window is hidden or minimized. `document.visibilityState` can therefore stay `visible` while the window is minimized. Whether it can be seen is told by the host (`window-shown`, `onWindowShown`): not while it is hidden or minimized or the computer is locked (`shownWatch` and `countsAsShown` in `electron/window-shown.ts`).
 
 **Workspace flush:** main sends `workspace-flush`, and the renderer answers with `finishWorkspaceFlush(workspace)` within 2 s.
 

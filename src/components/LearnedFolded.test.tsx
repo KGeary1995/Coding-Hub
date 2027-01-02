@@ -39,6 +39,15 @@ describe('lessons in effect, folded', () => {
     await draw([one(1)]); await open(row('l1')); await undo('l1'); await draw([{ ...one(1), status: 'undone' }]); expect(page.contains(document.activeElement)).toBe(true); expect(document.activeElement).not.toBe(document.body);
     const other = document.createElement('button'); document.body.append(other); await draw(some(2)); await open(row('l2')); await undo('l2'); other.focus(); await draw(some(1)); expect(document.activeElement).toBe(other); other.remove();
   });
+  it('gives it to the words said when none is left, as the last lesson is undone', async () => {
+    const list = (items: LearnedItem[]) => act(async () => { root.render(<LearnedFolded items={items} from={() => ''} onUndo={(item) => undone.push(item.id)} none="No lessons yet" />); });
+    await list([one(1)]); await open(row('l1')); await undo('l1'); await list([]); const line = page.querySelector('.learned-line')!; expect(line.textContent).toBe('No lessons yet'); expect(document.activeElement).toBe(line);
+  });
+  it('undoes a skill by its name, and gives the focus to the other one', async () => {
+    const skill = (n: number, name: string) => one(n, { kind: 'skill', text: `How to ${name}.`, skill: { name, description: '', instructions: `How to ${name}.` } }); const two = [skill(2, 'read checks'), skill(1, 'sort issues')];
+    await draw(two); await open(row('l2')); expect(row('l2').querySelector('summary')!.textContent).toBe('Skill: read checks'); expect(row('l2').querySelector('button')!.getAttribute('aria-label')).toBe('Undo the skill read checks');
+    await undo('l2'); expect(undone).toEqual(['l2']); await draw([two[1]]); expect(document.activeElement).toBe(row('l1').querySelector('summary'));
+  });
   const ids = (name: string) => [...part(name).querySelectorAll('li[data-learned]')].map((item) => item.getAttribute('data-learned')); const more = (name: string) => part(name).querySelector<HTMLButtonElement>(':scope > button'); const press = (name: string) => act(async () => { const button = more(name)!; button.focus(); button.click(); });
   const day = (n: number, change: Partial<LearnedItem> = {}) => one(n, { at: new Date(2026, 0, n, 12).toISOString(), ...change }); const many = (count: number, change: Partial<LearnedItem> = {}) => Array.from({ length: count }, (_, index) => day(index + 1, change));
   it('shows a long part ten at a time, and gives the focus to the first new row', async () => {
