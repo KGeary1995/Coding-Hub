@@ -1798,12 +1798,22 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
 - **Codex bots, always strict** (after 1.132.1; refused before). Codex's own Ask may be the person's Codex settings, which
   may never ask, and its Allow edits runs commands in its sandbox unasked. So a turn from Discord is sent a read-only
   sandbox and the `untrusted` approval policy with its `turn/start`, whatever the level (`CodexStream.strictAsk`): Codex
-  asks before every edit and every command it does not know to only read, at Allow edits too. The next turn is sent the
-  chat's own policy again.
+  asks before every edit and nearly every command, at Allow edits too. The next turn is sent the chat's own policy again.
+  - **Plain reads run unasked:** Codex asks even for `cat note.txt` there (seen with codex-cli 0.172), so Trace accepts a
+    few itself, with no card or message (`READ_RULES`, read by `allowedAlone` as for channels' messages): `cat` and
+    `sed -n` of files, and exactly `ls`, `pwd`, `git status`, `git status --short` and `git rev-parse HEAD`, alone or in the
+    shell Codex names (zsh, bash, sh, PowerShell; not cmd). Each file must be an ordinary source or text file in the
+    chat's folder (`sourceFile`, as for a team lead's file requests): no link, dot folder, JSON or YAML file, agents'
+    instructions, or name that says it holds a secret. In a folder inside the chat's own only files are read. Anything
+    else asks: options, pipes, several commands, `rg`, `ls src`, `git diff`, a network. Few on purpose, as an accepted
+    command may run outside Codex's read-only sandbox (an accepted `touch` did write). `git status` runs what the
+    repository's own Git settings name (a file system monitor, a filter), as it does in Claude's default mode.
+    Claude Code needs none of this: its default mode reads unasked. Gemini CLI and custom agents take no messages here.
   - **Never in a turn under way:** Codex takes a policy only as a turn starts, and a message sent meanwhile joins the turn
     as it is. So a message from Discord waits for the reply to end, and for a turn Codex began by itself (`STRICT_BUSY`
     in `PtyManager.capSend`, before any cap changes; `BotChats.deliver` holds it and it is tried again in 30 seconds). A
-    bot chat still open as a channel in the workspace answers that it was not sent instead.
+    bot chat still open as a channel in the workspace waits the same way (`PtyManager.strictBusy`, asked before the window
+    is); only if Codex begins a turn in the moment between is the message answered as not sent.
   - **A policy Codex refuses** ends the turn before it runs anything, and its error is posted in the channel.
   - **No "for this session":** Codex's would let that command run unasked in later turns too, so a Codex request has only
     Yes and No in Discord (a routine's too), and its card in Trace during such a turn has no **Allow for this session**.
@@ -1958,15 +1968,17 @@ at once with its notice; paused bots; the queue before pictures and one summary;
 said, `seen` past all; old run and stop refused; stale approvals edited after a restart; Claude refusing to ask; the
 one-time notice), `claude-stream.test.ts` (strictAsk: default sent, restored, a refusal interrupting), `codex-stream.test.ts`
 (the policy in the message's own turn, no "for this session", a refusal), `chats.test.ts` (held while Codex works by itself), `pty-manager.test.ts`
-(a strict cap's strictAsk on and off; Codex's policy before, during and after, also after a restart), `isolate.test.ts` (no permission rule dropped), `shared/safe-actions.test.ts`
+(a strict cap's strictAsk on and off; Codex's policy before, during and after, also after a restart; its plain reads accepted
+and hostile ones asked, on a real folder; `strictBusy`), `shared/bot-channel.test.ts` (`READ_RULES`), `isolate.test.ts` (no permission rule dropped), `shared/safe-actions.test.ts`
 (`claudeSafeRules`), `shared/bot-discord.test.ts` (commands,
 levels, markers, picture types and hosts, snowflakes), `rest.test.ts` (one route for every interaction callback, no token
 kept), `BotsPanel.test.tsx` (the new fields).
 
 Not tried against the real Discord: buttons drawn and pressed in a real client, the 3-second answer over a real
 connection, editing with `components: []`, a picture from a phone, catch-up after a real gap, and a real Claude Code
-turn's approvals. Nor any of it with a real Codex: which commands it runs unasked at `untrusted`, whether an approved edit
-or command then works from the read-only sandbox, and whether an earlier "for this session" still counts there. The owner's first live run is the first real check.
+turn's approvals. With a real Codex (codex-cli 0.172, its app server alone, in an empty Git folder) an edit asked and named
+its file, an accepted edit and `touch` worked from the read-only sandbox, a declined one did not run, and `cat` asked. Not
+tried with it: Trace accepting a read, and whether an earlier "for this session" still counts there. The owner's first live run is the first real check.
 
 ## 20. Bot teams, stage 1: the teams page
 

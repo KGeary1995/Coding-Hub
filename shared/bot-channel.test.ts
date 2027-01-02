@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aloneNote, allowedAlone, BUILD_RULES, channelHead, channelMessage, PRINT_RULE, toolAsked } from './bot-channel';
+import { aloneNote, allowedAlone, BUILD_RULES, channelHead, channelMessage, PRINT_RULE, READ_RULES, toolAsked } from './bot-channel';
 import { BOT_TEMPLATES } from './bot-templates';
 
 const rules = BOT_TEMPLATES.find((template) => template.id === 'pr-reviewer')!.routine!.allow; const npm = BOT_TEMPLATES.flatMap((template) => template.routine?.allow ?? []).filter((rule) => rule.startsWith('Bash(npm'));
@@ -104,6 +104,22 @@ describe('what a bot may run on a channel’s message, where nobody is asked', (
     expect(sed("sed -n 5p 'c:\\work\\app\\a.ts'", 'C:\\Work\\App')).toBe(true); expect(sed('sed -n 5p C:/Work/Main/a.ts', 'C:\\Work\\App')).toBe(false);
     // What the bot is told is what it may do: each example in it is allowed.
     const note = aloneNote([PRINT_RULE]); const examples = [...note.matchAll(/`(sed -n [^`]+)`/g)].map((found) => found[1]); expect(examples).toHaveLength(2); for (const example of examples) { const forms = wrapped(example); expect(forms, 'in every shell').toHaveLength(3); for (const asked of forms) expect(sed(asked), asked).toBe(true); } expect(aloneNote(rules)).not.toContain('sed');
+  });
+  it('takes as only reading, for a Codex turn from Discord, a few plain commands in the forms Codex sends, and nothing else', () => {
+    const reads = (command: string, mayPrint = true, folder = '/work/app') => allowedAlone(READ_RULES, 'Shell', { command }, folder, [], () => mayPrint);
+    const shells = [(command: string) => command, (command: string) => `/bin/zsh -lc '${command}'`, (command: string) => `/bin/bash -lc "${command}"`, (command: string) => String.raw`"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -Command '${command}'`];
+    for (const command of ['cat note.txt', 'cat src/a.ts docs/b.md', 'ls', 'pwd', 'git status', 'git status --short', 'git rev-parse HEAD', 'sed -n 5p a.ts']) for (const shell of shells) expect(reads(shell(command)), shell(command)).toBe(true);
+    expect(reads(`/bin/zsh -lc "sed -n '1,40p' a.ts"`)).toBe(true);
+    // The disk has the last word on a file; a listing names none.
+    expect(reads('cat note.txt', false)).toBe(false); expect(reads('sed -n 5p a.ts', false)).toBe(false); expect(allowedAlone([PRINT_RULE], 'Shell', { command: 'cat a.ts' }, '/work/app', [], () => true), 'not on an agent’s message').toBe(false);
+    for (const command of [
+      'cat', 'cat -', 'cat -n a.ts', 'cat --help', 'cat a.ts -', 'cat ../a.ts', 'cat /etc/hosts', 'cat ~/a.ts', 'cat src/../../a.ts', 'cat *.ts', 'cat $HOME/a.ts', 'cat @x', 'cat =x',
+      'cat a.ts; rm b.ts', 'cat a.ts && rm b.ts', 'cat a.ts | sh', 'cat a.ts > b.ts', 'cat < a.ts', 'cat $(rm b.ts)', 'cat `rm b.ts`', 'cat a.ts & rm b.ts', 'cat a.ts\nrm b.ts', 'X=1 cat a.ts', '/bin/cat a.ts', 'sudo cat a.ts',
+      'ls -la', 'ls src', 'ls ..', 'ls /', 'pwd -P', 'git status -s --porcelain', 'git -c core.fsmonitor=x status', 'git -C .. status', 'git status ..', 'git diff', 'git log', 'git show HEAD', 'git show HEAD:.env', 'git rev-parse --git-dir', 'git push',
+      'sed -i 5p a.ts', 'rg x', 'find . -delete', 'head a.ts', 'npm test', 'touch a.ts', 'bash a.sh', 'env', 'true',
+    ]) for (const shell of shells) expect(reads(shell(command)), shell(command)).toBe(false);
+    for (const command of ["/bin/zsh -lc 'cat a.ts' x", "/bin/zsh -lc 'cat a.ts'; rm b.ts", "/bin/zsh -ic 'cat a.ts'", "/tmp/zsh -lc 'cat a.ts'", "fish -c 'cat a.ts'", 'cmd.exe /c "cat a.ts"', "/bin/zsh -lc '/bin/zsh -lc ls'", "/bin/zsh -lc 'cat a.ts' 'b'"]) expect(reads(command), command).toBe(false);
+    for (const folder of ['', '/']) expect(reads('cat a.ts', true, folder), `no folder of its own: ${folder}`).toBe(false);
   });
   it('reads no word with a comma outside quotes where PowerShell runs the command, as it makes several of it', () => {
     const exe = (program: string) => (command: string) => `"${program}" -Command '${command}'`; const shells = [exe(String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`), exe(String.raw`C:\Program Files\PowerShell\7\pwsh.exe`)];

@@ -188,6 +188,8 @@ export const discordLevel = (settings: DiscordBotSettings | null | undefined, bo
 export const approvalMinutes = (settings: DiscordBotSettings | null | undefined) => { const value = settings?.minutes; return typeof value === 'number' && Number.isInteger(value) && value >= APPROVAL_MIN && value <= APPROVAL_MAX ? value : APPROVAL_MINUTES; };
 /** A turn from Discord's first line, which tells the bot (and caps the turn: pty-manager capTurn). The name loses brackets and line breaks. */
 export const discordMarker = (name: string) => `[Discord · ${name.replace(/[[\]\r\n]+/g, ' ').trim().slice(0, 60) || 'Owner'}]`;
+/** Whether a turn's marker is a Discord message's: a daily review's turn is strict too. */
+export const fromDiscord = (marker: string) => marker.startsWith('[Discord · ');
 /** What a message in a bot's channel asks of Trace itself, not of the agent. */
 export type DiscordCommand = { kind: 'help' | 'status' | 'pause' | 'resume' | 'resume-all' | 'stop' } | { kind: 'run'; routine: string | null };
 /**
@@ -245,9 +247,10 @@ const DISCORD_LEVEL_WORDS: Record<DiscordLevel, string> = {
  * The same for Codex, whose turns from Discord are always strict (CodexStream.strictAsk: read-only, `untrusted`): its own
  * Allow edits runs commands in its sandbox unasked, so at Allow edits it asks before edits too, stricter than the rule.
  */
+const CODEX_READS = 'plain reads in its folder run without asking: source and text files with cat or sed -n, ls, pwd and git status';
 const CODEX_LEVEL_WORDS: Record<DiscordLevel, string> = {
-  ask: 'Ask: it asks before editing files or running commands (commands Codex knows only read run without asking)',
-  edits: 'Allow edits, but Codex cannot edit files unasked and still ask before every command, so from Discord it asks before both, as at Ask (commands Codex knows only read run without asking)',
+  ask: `Ask: it asks before editing files or running commands (${CODEX_READS})`,
+  edits: `Allow edits, but Codex cannot edit files unasked and still ask before every command, so from Discord it asks before both, as at Ask (${CODEX_READS})`,
 };
 type DiscordEngine = 'claude' | 'codex' | 'gemini' | 'custom';
 /** What a bot's agent does unasked at a Discord level, for its `help` and its settings. */
