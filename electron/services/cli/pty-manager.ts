@@ -337,7 +337,7 @@ export class PtyManager {
 
   constructor(
     private emit: (owner: number, event: SessionEvent) => void,
-    private dependencies: BotHooks & { onEventError?: () => void; /** A channel's program is about to be stopped: noted before anything is ended, so a Trace that ends mid-stop leaves where (host-health.json). */ onStopping?: (engine: string) => void; /** The person's safe commands setting (on unless false), for Gemini chats. */ safeActions?: () => boolean; onContextWindow?: (runId: string, size: number, used?: number) => void;stopDependencies?: StopDependencies; spawn?: Spawn; discover?: typeof discoverEngine; environment?: () => Record<string, string> | Promise<Record<string, string>>; profileEnvironment?: (base: Record<string, string>, id?: string, provider?: import('../../../shared/accounts').ProfileProvider) => Record<string, string>; onStarted?: (session: AgentRunningSession, config: AgentConfig, owner: number) => void; prepareLaunch?: (session: BuiltInRunningSession, config: CLIEngineConfig, info: EngineInfo, launch: { args: string[]; env: Record<string, string> }) => void;
+    private dependencies: BotHooks & { onEventError?: () => void; /** A channel's program is about to be stopped: noted before anything is ended, so a Trace that ends mid-stop leaves where (host-health.json). */ onStopping?: (engine: string) => void; /** The person's safe commands setting (on unless false), for Gemini chats. */ safeActions?: () => boolean; onContextWindow?: (runId: string, size: number, used?: number) => void;stopDependencies?: StopDependencies; spawn?: Spawn; discover?: typeof discoverEngine; environment?: () => Record<string, string> | Promise<Record<string, string>>; profileEnvironment?: (base: Record<string, string>, id?: string, provider?: import('../../../shared/accounts').ProfileProvider) => Record<string, string>; onStarted?: (session: AgentRunningSession, config: AgentConfig, owner: number) => void; prepareLaunch?: (session: BuiltInRunningSession, config: CLIEngineConfig, info: EngineInfo, launch: { args: string[]; env: Record<string, string>; /** A Gemini CLI bot's instructions, which go in its chat's messages (AcpOptions.bot). */ instructions?: string }) => void;
       /**
        * Work an agent launch waits for before prepareLaunch (a project's shared memory brought up to date), started with
        * discovery. Its errors are ignored, and a launch waits at most `beforeLaunchMilliseconds` (default 3 s) for it.
@@ -684,7 +684,7 @@ export class PtyManager {
         if (!(await stat(cwd)).isDirectory()) throw new Error('Not a directory');
       } catch { throw new HubError('INVALID_DIRECTORY', 'The working folder does not exist or is not accessible.'); }
       const baseEnvironment = await this.environment();
-      let file: string; let args: string[]; let env: Record<string, string>; let session: RunningSession; let level: PermissionLevel = 'ask'; let customStatus: AgentDefinition['status'] | null = null; let prompted = false; let oneShot: ManagedRun['oneShot'];
+      let file: string; let args: string[]; let env: Record<string, string>; let session: RunningSession; let level: PermissionLevel = 'ask'; let customStatus: AgentDefinition['status'] | null = null; let prompted = false; let instructions: string | undefined; let oneShot: ManagedRun['oneShot'];
       let agentName: string | undefined; let acp: AcpAgent | undefined;
       // A chat run: Claude Code or Codex in structured mode, or an agent protocol (ACP) server: Gemini's, or a custom agent's.
       const chat = isChatRun(request.config);
@@ -729,7 +729,7 @@ export class PtyManager {
         await ready;
         // A Codex chat is the app server; its model, reasoning and resumed thread go in its protocol, not on the command line.
         const codexChat = chat && request.config.engine === 'codex'; const geminiSeat = chat && request.config.engine === 'gemini';
-        const launch = cloud ? { args: cloudArguments(cloud, engine.info), env: {} } : codexChat ? { args: [] as string[], env: {} as Record<string, string> } : geminiSeat ? buildGeminiSeatLaunch(engine.info) : buildLaunch(request.config, engine.info);
+        const launch: { args: string[]; env: Record<string, string>; instructions?: string } = cloud ? { args: cloudArguments(cloud, engine.info), env: {} } : codexChat ? { args: [] as string[], env: {} as Record<string, string> } : geminiSeat ? buildGeminiSeatLaunch(engine.info) : buildLaunch(request.config, engine.info);
         // First, as --mcp-config must stay last (AGENTS.md, rule 4).
         if (request.teleport) { if (!engine.info.supportsCloud) throw new HubError('CLOUD_UNAVAILABLE', 'This version of Claude Code has no cloud sessions. Update it, then try again.'); launch.args.unshift('--teleport', request.teleport); }
         if (!engine.executable) throw new HubError('ENGINE_UNAVAILABLE', 'The CLI executable is unavailable.');
@@ -742,7 +742,7 @@ export class PtyManager {
           if (request.teleport) agent.teleport = true;
           prepared = agent; this.dependencies.prepareLaunch?.(agent, request.config, engine.info, launch);
         }
-        session = agent;
+        session = agent; instructions = launch.instructions;
         const mergedEnvironment = { ...discoveryEnvironment, ...engine.executable.extraEnv, ...launch.env };
         env = { ...(profileEnvironment ? profileEnvironment(mergedEnvironment, profileId, request.config.engine) : mergedEnvironment), TERM: 'xterm-256color', COLORTERM: 'truecolor' };
         file = engine.executable.file; args = [...engine.executable.prefixArgs, ...(codexChat ? ['app-server', ...(engine.info.supportsConfig && !('forkOf' in request.config && request.config.forkOf) ? ['--config', 'features.default_mode_request_user_input=true'] : [])] : geminiSeat ? [] : chat ? CHAT_ARGS : []), ...launch.args];
@@ -780,7 +780,7 @@ export class PtyManager {
       if (oneShot) run.oneShot = oneShot;
       // A new conversation has no last reply: an Undo its agent was never told of is not said to it.
       if (chat && !resumeId) this.dependencies.undoNotes?.told(session.sessionId);
-      if (chat) this.attachChat(run, pty as ChatProcess, codex ? { codex } : request.config.engine === 'gemini' ? { gemini: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}) } } : request.config.engine === 'custom' && acp ? { acp: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(request.config.forkOf ? { forkOf: request.config.forkOf } : {}), agent: acp } } : {}, level, held && keptChat ? { seed: keptChat.seed, pty: held as unknown as NotedChat } : undefined);
+      if (chat) this.attachChat(run, pty as ChatProcess, codex ? { codex } : request.config.engine === 'gemini' ? { gemini: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(instructions ? { bot: { instructions } } : {}) } } : request.config.engine === 'custom' && acp ? { acp: { cwd, model: request.config.model, ...(request.config.resumeId ? { resumeId: request.config.resumeId } : {}), ...(request.config.forkOf ? { forkOf: request.config.forkOf } : {}), agent: acp } } : {}, level, held && keptChat ? { seed: keptChat.seed, pty: held as unknown as NotedChat } : undefined);
       else this.watchTerminal(run);
       // A side question is asked in Claude's plan mode (Codex's read-only sandbox), whatever the channel's permissions: it must not change the files the conversation it came from is working on.
       if (run.side) run.chat?.setReadOnly(true);
@@ -893,7 +893,7 @@ export class PtyManager {
    * journal (chat-tape.ts). `journal`: such a chat taken up again; it is replayed instead of started, and the result is
    * what the window needs (Replayed), or why it could not be (ReplayFailure). Otherwise null.
    */
-  private attachChat(run: ManagedRun, child: ChatProcess, protocol: { codex?: CodexThreadOptions; gemini?: { cwd: string; model: string; resumeId?: string }; acp?: { cwd: string; model: string; resumeId?: string; forkOf?: string; agent: AcpAgent } }, permissions: PermissionLevel, kept?: { seed: string; pty: NotedChat }, journal?: JournalEntry[]): Replayed | ReplayFailure | null {
+  private attachChat(run: ManagedRun, child: ChatProcess, protocol: { codex?: CodexThreadOptions; gemini?: { cwd: string; model: string; resumeId?: string; bot?: { instructions: string } }; acp?: { cwd: string; model: string; resumeId?: string; forkOf?: string; agent: AcpAgent } }, permissions: PermissionLevel, kept?: { seed: string; pty: NotedChat }, journal?: JournalEntry[]): Replayed | ReplayFailure | null {
     const { sessionId, runId } = run.session;
     const ids = kept ? seededIds(kept.seed) : undefined;
     // What the window needs again once the chat is taken up, for a checkpoint: only with no turn, table or lowered permissions of Trace's own under way.

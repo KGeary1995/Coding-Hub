@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChatEvent } from '../../../shared/chat';
 const GEMINI_MODEL = 'gemini-4-argon-high';
 import { GEMINI_MODE, GeminiStream } from './gemini-stream';
+import { withInstructions } from '../../../shared/bot-chat';
 
 /** What agy 1.5.6's ACP server said in a real session (paths and account details taken out): scripts/fixtures/agy-acp-1.5.6.jsonl. */
 type Recorded = { file: string; dir: 'in' | 'out'; message: Record<string, unknown> };
@@ -206,9 +207,9 @@ describe('Gemini seat over ACP (agy acp)', () => {
 describe('a Gemini chat that may edit (lead or driver)', () => {
   const OPENED = { sessionId: 's1', modes: { currentModeId: 'default', availableModes: ['default', 'accept-edits', 'auto', 'plan'].map((id) => ({ id, name: id })) }, configOptions: [{ id: 'model', currentValue: 'gemini-4-neon' }, { id: 'thought_level', currentValue: 'high' }, { id: 'mode', currentValue: 'default' }] };
   const REQUEST = { sessionId: 's1', toolCall: { toolCallId: 't1', name: 'run_command', kind: 'execute', title: 'git status --short', rawInput: { CommandLine: 'git status --short' } }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] };
-  function peer(options: { permissions?: 'ask' | 'edits' | 'full'; resumeId?: string; confirmMs?: number; safeCommands?: boolean } = {}) {
+  function peer(options: { permissions?: 'ask' | 'edits' | 'full'; resumeId?: string; confirmMs?: number; safeCommands?: boolean; instructions?: string } = {}) {
     const written: Record<string, unknown>[] = []; const events: ChatEvent[] = [];
-    const stream = new GeminiStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), { cwd: '/project', permissions: options.permissions ?? 'edits', ...(options.resumeId ? { resumeId: options.resumeId } : {}), ...(options.confirmMs ? { confirmMs: options.confirmMs } : {}), ...(options.safeCommands === false ? { safeCommands: false } : {}) });
+    const stream = new GeminiStream((line) => written.push(JSON.parse(line)), (event) => events.push(event), { cwd: '/project', permissions: options.permissions ?? 'edits', ...(options.resumeId ? { resumeId: options.resumeId } : {}), ...(options.confirmMs ? { confirmMs: options.confirmMs } : {}), ...(options.safeCommands === false ? { safeCommands: false } : {}), ...(options.instructions ? { bot: { instructions: options.instructions } } : {}) });
     const sent = (method: string) => written.filter((item) => item.method === method);
     const push = (message: Record<string, unknown>) => stream.push(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
     const reply = (method: string, result: Record<string, unknown> = {}) => push({ id: sent(method).at(-1)!.id, result });
@@ -318,6 +319,50 @@ describe('a Gemini chat that may edit (lead or driver)', () => {
     reply('session/load', { ...OPENED, sessionId: resumeId });
     expect(events.find((event) => event.type === 'history')).toEqual({ type: 'history', results: {}, messages: [{ role: 'user', text: '/plan Make hello.txt', images: 0 }, { role: 'assistant', messageId: 'gemini-replay-1', blocks: [{ type: 'text', text: 'Made it.' }] }] });
     switched(); expect(events).toContainEqual({ type: 'ready', conversationId: resumeId, model: 'gemini-4-neon-high' });
+  });
+  describe('a bot’s chat', () => {
+    const instructions = 'You are Gem: a bot in Trace.\n\nYour instructions:\nAnswer in one line.'; const resumeId = '70253404-1a63-473e-8348-dd2f445bd93c';
+    const texts = (chat: ReturnType<typeof peer>) => chat.sent('session/prompt').map((item) => (item.params as { prompt: { text?: string }[] }).prompt.at(-1)!.text);
+    const end = (chat: ReturnType<typeof peer>) => chat.reply('session/prompt', { stopReason: 'end_turn' });
+    it('puts the bot’s instructions ahead of its first message, as agy takes no system prompt, and again after the conversation is compacted', () => {
+      const chat = peer({ instructions }); chat.open();
+      // A command must come first for agy to run it, so the instructions wait for the next message.
+      chat.stream.send('/plan', []); end(chat); chat.stream.send('Hello', [{ mediaType: 'image/png', data: 'AAAA' }]); end(chat); chat.stream.send('And now?', []); end(chat);
+      chat.stream.send('/compact', []); end(chat); chat.stream.send('Go on.', []);
+      expect(texts(chat)).toEqual(['/plan', withInstructions(instructions, 'Hello'), 'And now?', '/compact', withInstructions(instructions, 'Go on.')]);
+      expect((chat.sent('session/prompt')[1].params as { prompt: { type: string }[] }).prompt.map((part) => part.type)).toEqual(['image', 'text']);
+    });
+    it('does not repeat instructions a message carries already, and sends them again when agy refused the message with them', () => {
+      const routine = peer({ instructions }); routine.open(); routine.stream.send(`Your instructions as Gem:\n${instructions}\n\n[Routine "Check" · schedule]`, []); end(routine); routine.stream.send('Hi', []);
+      expect(texts(routine)[0]).not.toContain(withInstructions(instructions, '').trim()); expect(texts(routine)[1]).toBe('Hi');
+      const refused = peer({ instructions }); refused.open(); refused.stream.send('Hi', []); refused.push({ id: refused.sent('session/prompt')[0].id, error: { code: -32603, message: 'no quota' } }); refused.stream.send('Hi again', []);
+      expect(texts(refused)).toEqual([withInstructions(instructions, 'Hi'), withInstructions(instructions, 'Hi again')]);
+    });
+    it('on a resumed conversation sends them only when it does not hold these very ones, and never shows them', () => {
+      const resumed = (...said: string[]) => {
+        const chat = peer({ instructions, resumeId }); chat.stream.start(); chat.reply('initialize');
+        for (const text of said) { chat.update({ sessionUpdate: 'user_message_chunk', content: { type: 'text', text } }); chat.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Yes.' } }); }
+        chat.reply('session/load', { ...OPENED, sessionId: resumeId }); chat.switched(); chat.stream.send('Hi', []);
+        return { sent: texts(chat)[0], shown: (chat.events.find((event) => event.type === 'history') as Extract<ChatEvent, { type: 'history' }>).messages.flatMap((message) => message.role === 'user' ? [message.text] : []) };
+      };
+      const again = withInstructions(instructions, 'Hi');
+      expect(resumed(withInstructions(instructions, 'Hello'), 'More')).toEqual({ sent: 'Hi', shown: ['Hello', 'More'] });
+      expect(resumed(withInstructions('You are Gem, as before.', 'Hello'))).toEqual({ sent: again, shown: ['Hello'] });
+      expect(resumed(withInstructions(instructions, 'Hello'), '/compact')).toEqual({ sent: again, shown: ['Hello', '/compact'] });
+      // Changed, then changed back: the newest ones it holds are others.
+      expect(resumed(withInstructions(instructions, 'Hello'), withInstructions('Other.', 'More'))).toEqual({ sent: again, shown: ['Hello', 'More'] });
+    });
+    it('runs Trace’s memory and look-only tools without asking at Ask too, as a Claude Code or Codex bot’s, and nothing else', () => {
+      const bot = peer({ permissions: 'ask', instructions }); bot.open(); bot.stream.send('Check.', []);
+      const tool = (ServerName: string, ToolName: string) => [{ ServerName, ToolName }, 'call_mcp_tool'] as const;
+      bot.ask(50, ...tool('trace_memory', 'write_handoff')); expect(bot.written.at(-1)).toMatchObject({ id: 50, result: { outcome: { optionId: 'allow' } } });
+      bot.ask(51, ...tool('trace_channels', 'list_tasks')); expect(bot.written.at(-1)).toMatchObject({ id: 51, result: { outcome: { optionId: 'allow' } } });
+      expect(bot.events.some((event) => event.type === 'permission')).toBe(false);
+      bot.ask(52, ...tool('trace_channels', 'send_to_channel')); expect(bot.events.at(-1)).toMatchObject({ type: 'permission', requestId: 'gemini-52' });
+      bot.ask(53, { CommandLine: 'git status' }); expect(bot.events.at(-1)).toMatchObject({ type: 'permission', requestId: 'gemini-53' });
+      // Any other Gemini chat at Ask still asks.
+      const plain = peer({ permissions: 'ask' }); plain.open(); plain.stream.send('Check.', []); plain.ask(54, ...tool('trace_memory', 'write_handoff')); expect(plain.events.at(-1)).toMatchObject({ type: 'permission', requestId: 'gemini-54' });
+    });
   });
   it('says why when agy cannot load the conversation, or will not switch mode', () => {
     const lost = peer({ resumeId: '70253404-1a63-473e-8348-dd2f445bd93c' }); lost.stream.start(); lost.reply('initialize');

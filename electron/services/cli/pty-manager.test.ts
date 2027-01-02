@@ -5,7 +5,7 @@ import type { ChatEnvelope, ChatEvent } from '../../../shared/chat';
 import { SUBMIT_DELAY_MS, submitDelay, type ChannelConfig, type CLIEngine } from '../../../shared/types';
 import { spawnChatProcess } from '../chat/chat-process';
 import { MAX_CHANNELS } from '../../../shared/schemas';
-import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
+import { BOT_CHAT_LIMIT, withInstructions } from '../../../shared/bot-chat';
 import { roomDirectMessage, roomHandedMessage, roomHead } from '../../../shared/bot-room';
 import { HERMES_STEER } from '../../../shared/hermes';
 import { exitTail, HIGH_WATER, HOST_OWNER, isWithinDirectory, LOW_WATER, PtyManager, shellProgram, sideDeclined, suspendsAgent, type HeldMeta, type HeldRun, type HeldTerminals, type NotedChat } from './pty-manager';
@@ -496,6 +496,17 @@ describe('Chat channels', () => {
     reply('initialize', {}); reply('session/load', { sessionId: resumeId, configOptions: [{ id: 'model', currentValue: 'gemini-4-argon' }, { id: 'mode', currentValue: 'plan' }] });
     expect(chats.map((chat) => chat.event.type)).toEqual(['ready']);
     expect(await manager.replayChat('gem-chat')).toBe(true); expect(asked).toEqual([expect.objectContaining({ engine: 'gemini', resumeId })]); expect(replays.map((chat) => chat.event)).toEqual([history, expect.objectContaining({ type: 'ready', conversationId: resumeId })]);
+  });
+  it('gives a Gemini bot’s chat the instructions its launch was prepared with, and shows the person’s message without them', async () => {
+    const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const chats: ChatEnvelope[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => engines('gemini'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawnChat: () => pty as unknown as IPty, geminiKnown: () => [], onChat: (_owner, envelope) => chats.push(envelope),
+      prepareLaunch: (_run, _config, _info, launch) => { launch.instructions = 'You are Gem.'; } });
+    managers.push(manager); const { runId, sessionId } = await manager.start(HOST_OWNER, { sessionId: 'gem-bot', cwd: process.cwd(), config: { engine: 'gemini', chat: true, model: '', permissions: 'ask' }, cols: 80, rows: 24 });
+    const lines = () => pty.write.mock.calls.map(([line]) => JSON.parse(String(line)) as { id: number; method?: string; params?: { prompt?: { text: string }[] } }); const reply = (method: string, result: object) => pty.data(JSON.stringify({ jsonrpc: '2.0', id: lines().find((line) => line.method === method)!.id, result }) + '\n');
+    reply('initialize', {}); reply('session/new', { sessionId: 'G1', configOptions: [{ id: 'model', currentValue: 'gemini-4-argon' }, { id: 'mode', currentValue: 'plan' }] });
+    manager.chatRemote({ action: 'send', sessionId, runId, text: 'Hello', images: [] });
+    expect(lines().find((line) => line.method === 'session/prompt')!.params!.prompt).toEqual([{ type: 'text', text: withInstructions('You are Gem.', 'Hello') }]);
+    expect(JSON.stringify(chats)).toContain('Hello'); expect(JSON.stringify(chats)).not.toContain('You are Gem.');
   });
   it('holds a Gemini chat to Ask for an agent’s message and for a panel, and reads the command agy asks for', async () => {
     const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const chats: ChatEnvelope[] = [];

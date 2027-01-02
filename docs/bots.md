@@ -1201,7 +1201,7 @@ also drops shared memory, the model and the person's sandbox settings.
 **Hermes and other custom agents:** unchanged. Hermes loads its own tools and skills from its own configuration; Trace
 knows no verified switch to keep them out, so the switch is not offered for them.
 
-**Gemini CLI:** unchanged (a Gemini CLI bot runs only task routines). agy 1.5.25 cannot leave out the person's MCP
+**Gemini CLI:** unchanged, in its chat too (section 22.12). agy 1.5.25 cannot leave out the person's MCP
 servers or plugins (`--settings` refuses `mcpServers` and `plugins`; reference.md, suggested replies).
 
 **Task routines** open an ordinary channel with no bot prompt (section 4.1), so it loads what any channel loads; only
@@ -2833,8 +2833,19 @@ bot's. What is different:
 - **Its routines** run in its chat or as a task; one made before it had a chat stays a task until you change it. There is no
   run on its own: none in Docker, none by the background runner while Trace is closed, no daily review and no Team
   Objective. Those stay Claude Code's and Codex's.
-- **Its instructions** go in each routine, job, channel's message and Team room request, as a custom agent's do (`agy acp`
-  takes no system prompt).
+- **Its instructions** (section 3: who it is, its skills, facts, lessons and note titles) go in its messages, as `agy acp`
+  takes no system prompt: ahead of the first message of a conversation, between two marker lines (`withInstructions`,
+  `shared/bot-chat.ts`), and in each routine, job, channel's message and Team room request, as a custom agent's do. They go
+  again when they have changed, after `/compact`, and after a message agy refused; a conversation taken up again that holds
+  these very ones does not get them twice. The thread, the history and search leave them out; agy's own screens show them.
+  If agy compacts the conversation by itself, Trace does not know, and they go again only with the next routine, job or
+  request.
+- **Its memory** is the bot's own notes for a bot with its own folder, else the folder's, through Trace's agy plugin: with
+  the plugin turned off in agy it has no memory tools. They, and the channel tools that only look, run without asking at Ask
+  too, as a Claude Code or Codex bot's do (a Gemini channel at Ask still asks).
+- **Only its own skills and apps: not possible.** agy cannot leave out the person's own MCP servers, plugins and skills
+  (section 15.2), so a Gemini bot has them beside its own, and the switch is not offered. Its apps are named in its
+  instructions but not connected, as for Codex.
 - **At Ask it only reads:** in plan mode its edits are declined and its commands ask, so a panel's turn needs nothing more
   (`GeminiStream.strictAsk`). On a channel's message its command is read from `CommandLine` (`allowedAlone`), and it is not
   told why Trace declined one.

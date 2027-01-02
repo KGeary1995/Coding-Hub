@@ -10,6 +10,7 @@ import { climbs, withinFolder } from './codex-stream';
 import type { BasicLevel, PermissionLevel } from '../../../shared/types';
 import { basicLevel } from '../../../shared/schemas';
 import { acpCommands } from '../../../shared/chat-commands';
+import { givesInstructions, withInstructions, withoutInstructions } from '../../../shared/bot-chat';
 
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 const record = (value: unknown) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
@@ -105,7 +106,7 @@ function beyondCommand(input: Record<string, unknown>, places: readonly string[]
   return !places.every(here) || (input.command != null && input.CommandLine != null && input.command !== input.CommandLine) || Object.entries(input).some(([key, value]) => value != null && value !== '' && (FOLDER_KEYS.includes(key) ? !here(value) : !COMMAND_KEYS.includes(key)));
 }
 /** `safeCommands`: the person's "Let agents run safe commands without asking" (on unless false). */
-export interface AcpOptions { cwd: string; model?: string; resumeId?: string; /** A side question's copy: the session to fork (ACP `session/fork`, unstable in the spec; Hermes Agent offers it). */ forkOf?: string; permissions?: PermissionLevel; confirmMs?: number; safeCommands?: boolean; /** Where its run tag comes from (random); a replay gives the same one (runner step 2). */ ids?: () => string; /** A turn went out in this session (`running`), or its answer came (Hermes runs turns in its gateway, which outlive the program: hermes-gateway.ts). */ onTurn?: (sessionId: string, running: boolean) => void }
+export interface AcpOptions { cwd: string; model?: string; resumeId?: string; /** A side question's copy: the session to fork (ACP `session/fork`, unstable in the spec; Hermes Agent offers it). */ forkOf?: string; permissions?: PermissionLevel; confirmMs?: number; safeCommands?: boolean; /** A bot's chat: its instructions go ahead of a message (agy takes no system prompt: `instruct`), and Trace's own tools that `allows` names run without asking at every level, as in a Claude Code or Codex bot's. */ bot?: { instructions: string }; /** Where its run tag comes from (random); a replay gives the same one (runner step 2). */ ids?: () => string; /** A turn went out in this session (`running`), or its answer came (Hermes runs turns in its gateway, which outlive the program: hermes-gateway.ts). */ onTurn?: (sessionId: string, running: boolean) => void }
 
 /**
  * A chat run over the Agent Client Protocol: JSON-RPC over the program's stdin and stdout, one message per line. Gemini
@@ -271,6 +272,7 @@ export class AcpStream implements ChatStream {
       if (resume) this.replay = [];
       this.request(fork ? 'session/fork' : resume ? (resumes ? 'session/resume' : 'session/load') : 'session/new', { ...(fork ? { sessionId: fork } : resume ? { sessionId: resume } : {}), cwd: this.options.cwd, mcpServers: this.agent.mcpServers ?? [] }, (created) => {
         const result = record(created.result); const sessionId = created.error ? '' : text(result.sessionId) || resume || '';
+        for (const message of this.replay ?? []) if (message.role === 'user') { this.heardInstructions(message.text); message.text = withoutInstructions(message.text); }
         const earlier = (this.replay ?? []).slice(-REPLAYED); this.replay = null;
         if (sessionId && earlier.length) this.emit({ type: 'history', messages: earlier, results: {} });
         if (!sessionId) return this.fail(fork ? (busyCopy(created) ? `${name} could not copy this conversation: it copies one only between turns, and the chat was still at work. Ask again once its reply ends.` : `${name} could not copy this conversation (${this.errorText(created)}).`) : resume ? `${name} could not open this conversation again (${this.errorText(created)}). Clear the resume in the channel's settings (in a bot's chat, send /clear) to start a new one.` : `${name} did not open a session (${this.errorText(created)}).`);
@@ -351,14 +353,29 @@ export class AcpStream implements ChatStream {
     if (this.turn.busy) { this.after.push(() => this.send(message, images)); return; }
     this.begin(message, images);
   }
+  /** Whether the conversation holds the bot's instructions (`bot`) as they are now: not in a new one, nor once it is compacted (agy may have left them out). */
+  private instructed = false;
+  private heardInstructions(said: string) {
+    const bot = this.options.bot; if (!bot) return;
+    if (/^\s*\/compact\b/.test(said)) this.instructed = false; else this.instructed = givesInstructions(said, bot.instructions) ?? this.instructed;
+  }
+  /** The message as it goes: with the bot's instructions ahead of it while the conversation lacks them. A command goes as it is, as agy runs one only when it comes first. */
+  private instruct(message: string) {
+    const bot = this.options.bot; this.heardInstructions(message);
+    if (!bot || this.instructed || /^\s*\//.test(message)) return message;
+    this.instructed = true; return withInstructions(bot.instructions, message);
+  }
   /** Whether a turn went out (an image-only message to an agent without images ends at once, with no turn). */
   private begin(message: string, images: ChatImage[]): boolean {
     // An agent that does not take images gets the text, and the thread says so.
     if (images.length && !this.offers.images) { this.emit({ type: 'notice', text: `${this.agent.name} does not take images, so only the text was sent.` }); images = []; if (!message) { this.emit({ type: 'done', isError: true, error: `${this.agent.name} does not take images.` }); return false; } }
+    message = this.instruct(message);
     const prompt = [...images.map((image) => ({ type: 'image', mimeType: image.mediaType, data: image.data })), ...(message ? [{ type: 'text', text: message }] : [])];
     this.stopBy = null; this.turn = { busy: true, count: this.turn.count + 1, messageId: '', text: '', thinking: '', segment: 0, heard: false, joined: false }; this.prompting = true; this.said = { id: '', text: '' }; this.drifts = 0; this.answered = null;
     const count = this.turn.count; const sessionId = this.sessionId!; const said = this.use.begins({ model: this.model }); if (said) this.emit({ type: 'notice', text: said });
     this.request('session/prompt', { sessionId, prompt }, (response) => {
+      // Refused: whether the agent kept the message is not known.
+      if (response.error) this.instructed = false;
       if (count !== this.turn.count) { this.options.onTurn?.(sessionId, false); return; }
       this.prompting = false; this.ended(sessionId, response);
     });
@@ -610,7 +627,7 @@ export class AcpStream implements ChatStream {
     this.approvals.set(requestId, { id: message.id as number | string, options });
     // Full access on a run that may edit: allowed at once, with no approval card, as Claude's and Codex's full access never ask.
     // Allow edits, for an agent whose own mode does not already say so: its file changes likewise.
-    if (!this.readOnly && (this.level === 'full' || (this.level === 'edits' && ((this.agent.allowEdits && WRITES.has(kind)) || this.agent.allows?.(call, this.options.safeCommands !== false))))) { this.answer(requestId, true, false, undefined, undefined, undefined, false); return; }
+    if (!this.readOnly && (this.level === 'full' || (this.level === 'edits' && ((this.agent.allowEdits && WRITES.has(kind)) || this.agent.allows?.(call, this.options.safeCommands !== false))) || (this.options.bot && this.agent.allows?.(call, false)))) { this.answer(requestId, true, false, undefined, undefined, undefined, false); return; }
     const paths = known?.paths.length ? known.paths : this.paths(call); const title = text(call.title) || text(call.name) || known?.title || '';
     const toolName = WRITES.has(kind) ? 'File changes' : kind === 'execute' ? 'Shell' : title || 'Tool';
     // A chat at Ask is read-only: a file change is declined, and said. (A table's read-only seat is the table's to decline.)

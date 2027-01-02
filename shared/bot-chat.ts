@@ -77,6 +77,17 @@ export function botChatConfig(request: Pick<BotChatRequest, 'engine' | 'permissi
   return { ...rest, ...(request.profile ? { accountProfileId: request.profile } : {}), ...(resumeId && (was ?? null) === (request.profile ?? null) ? { resumeId } : {}) };
 }
 
+const INSTRUCTIONS = '[Your instructions, from Trace]'; const INSTRUCTIONS_END = '[End of your instructions]';
+/** A bot's instructions ahead of a message, for an agent that takes no system prompt from Trace (`agy acp`: docs/bots.md, section 22.12). */
+export const withInstructions = (instructions: string, message: string) => `${INSTRUCTIONS}\n${instructions.replaceAll(INSTRUCTIONS_END, '(End of your instructions)')}\n${INSTRUCTIONS_END}\n\n${message}`;
+/** What was said in a message that may start with them: what its history shows. */
+export function withoutInstructions(said: string): string {
+  const end = said.startsWith(`${INSTRUCTIONS}\n`) ? said.indexOf(`\n${INSTRUCTIONS_END}`) : -1;
+  return end < 0 ? said : said.slice(end + INSTRUCTIONS_END.length + 1).replace(/^\n{1,2}/, '');
+}
+/** Whether a message gives instructions: these very ones (`true`, also as a routine's message carries them), or others (`false`); null for none. */
+export const givesInstructions = (said: string, instructions: string): boolean | null => said.includes(instructions) || said.startsWith(withInstructions(instructions, '').trimEnd()) ? true : said.startsWith(`${INSTRUCTIONS}\n`) ? false : null;
+
 /**
  * Why a bot's chat stopped with an error, as its page and its alerts say it: the CLI's own last line, then the exit code
  * (a run's diagnostic is "CLI exited with code N." and under it the end of what the CLI printed).

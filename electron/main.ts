@@ -699,7 +699,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   hermesTurn: (id, running, profile) => { if (running) hermesTurns(profile).started(id); else hermesTurns(profile).ended([id]); }, cancelHermes, watchHermes,
   // Hermes' suggestions are in its state.db, which the day's totals read (DayUsage.readHermes): not told twice.
   onSuggestionUsage: (runId, id, usage, engine, conversation) => { if (engine !== 'hermes') dayUsage.addSuggestion(id, engine, usage, conversation); try { hub?.telemetry?.addSuggestion(runId, id, usage); } catch { hostHealth?.record('telemetry-read-failed'); } },
-  beforeLaunch: (cwd, config) => autoMemory ? autoMemory.ready(cwd, config.engine === 'gemini' || config.engine === 'custom' ? undefined : config.memoryKey) : Promise.resolve(),
+  beforeLaunch: (cwd, config) => { const own = config.engine === 'gemini' && config.chat ? bots?.botOfFolder(cwd) : null; return autoMemory ? autoMemory.ready(cwd, own ? botMemoryKey(own.id) : config.engine === 'gemini' || config.engine === 'custom' ? undefined : config.memoryKey) : Promise.resolve(); },
   // A bot chat's Claude account, whatever the window sent, and how it was set up (docs/bots.md, section 15.5).
   refuseStart: (engine) => agentUpdates?.refuse(engine),
   asks: (sessionId) => Boolean(bots?.ownsChannel(sessionId)), botLevel: (sessionId) => bots?.botOfChat(sessionId)?.permissions ?? null,
@@ -714,8 +714,10 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   if (run.teleport) teleported.set(run.runId, { sessionId: run.sessionId, cwd: run.cwd }); else launchRules.check(run);
   // Gemini CLI resumes agy's own conversation. Its usage is read from that conversation's file once the run has started
   // (telemetry.startGemini). Shared memory and the channel tools come from Trace's agy plugin (gemini-plugin.ts), told
-  // this run's notes and channel through agy's environment; the memory key is always the folder's own.
+  // this run's notes and channel through agy's environment; the memory key is always the folder's own, or the bot's for a
+  // bot with its own folder, as Claude Code's and Codex's bots have it. A bot's instructions go in its chat's messages.
   if (config.engine === 'gemini') {
+    const bot = config.chat ? launchBot(run.sessionId, config) : null; if (bot) launch.instructions = bots!.promptFor(bot);
     if (config.resumeId) {
       const saved = new Map((storage?.load()?.sessions ?? []).map((session) => [session.id, session.config]));
       // A bot's chat is in no saved workspace: its conversation is the one kept for its bot.
@@ -723,7 +725,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
       if (!nativeSessions.source('gemini', config.resumeId, config.accountProfileId)) throw new HubError('NATIVE_SESSION', 'Gemini no longer has this conversation. Clear the resume, or pick another from Session history.');
     }
     const plugin = geminiPluginReady(config.accountProfileId);
-    if (plugin) { autoMemory?.prepare(run, config.model, info, launch); const toolsUrl = channelTools.register(run.runId); if (toolsUrl) launch.env.CODING_HUB_CHANNEL_TOOLS_URL = toolsUrl; }
+    if (plugin) { autoMemory?.prepare(run, config.model, info, launch, bot?.folder.kind === 'own' ? botMemoryKey(bot.id) : undefined); const toolsUrl = channelTools.register(run.runId); if (toolsUrl) launch.env.CODING_HUB_CHANNEL_TOOLS_URL = toolsUrl; }
     // At Allow edits (shared/safe-actions.ts): the safe commands, as agy matches them exactly, and Trace's own tools that
     // Codex runs without asking, beside the person's own rules. A terminal only: `agy acp` (a chat, a Round Table seat)
     // takes no --settings (agy 1.5.16 prints its help and exits 1). There Trace answers agy's requests for the same safe

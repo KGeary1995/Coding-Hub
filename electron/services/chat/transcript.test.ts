@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { KEPT_THUMBNAIL_DATA, KEPT_THUMBNAIL_MESSAGES } from '../../../shared/chat';
 import { chatHistory, chatText, geminiHistory, resumedHistory, taskHistory, writtenReplies } from './transcript';
+import { withInstructions } from '../../../shared/bot-chat';
 import { field, writeGeminiConversation } from './gemini-conversation.fixture';
 
 /** transcript.ts READ_LIMIT: the most read after a task's prompt. */
@@ -145,6 +146,11 @@ describe('Gemini conversations', { timeout: 60_000 }, () => {
     expect(geminiHistory(path.join(home(), 'missing.db'))).toBeNull();
     const notDatabase = path.join(home(), 'conversation.db'); fs.writeFileSync(notDatabase, 'not a database'); expect(geminiHistory(notDatabase)).toBeNull();
     expect(chatHistory('gemini', notDatabase)).toEqual({ type: 'history', messages: [], results: {} });
+  });
+  it('leaves out the instructions Trace put ahead of a bot\'s message, however long, and nothing the person wrote', () => {
+    const long = `You are Gem.\n${'x'.repeat(30000)}\n[End of your instructions]\nand more`; const quoted = `Why does it say ${withInstructions('You are Gem.', 'Hi')}?`;
+    const file = writeGeminiConversation(home(), [{ input: withInstructions(long, 'Hello') }, { parts: [withInstructions(long, 'From its parts')] }, { input: quoted }]);
+    expect(geminiHistory(file)).toEqual([{ role: 'user', text: 'Hello', images: 0 }, { role: 'user', text: 'From its parts', images: 0 }, { role: 'user', text: quoted, images: 0 }]);
   });
   it('writes nothing beside agy\'s file, which can be a write-ahead-log database at rest', () => {
     const root = home(); const file = writeGeminiConversation(root, [{ input: 'Hello' }], undefined, true);

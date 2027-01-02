@@ -57,7 +57,7 @@ export interface CodexCLIEngineConfig {
 /**
  * Gemini (`agy`): a terminal channel, or from 1.39 a chat channel that leads a Round Table. Shared memory and the
  * channel tools come from Trace's agy plugin (gemini-plugin.ts; the person's decision of 2026-11-24), always with the
- * folder's own memory key (no `memoryKey`). From 1.28 it can also sit at a Round Table (`chat`), as the person asked on
+ * folder's own memory key (no `memoryKey`; a bot with its own folder: the bot's, main.ts prepareLaunch). From 1.28 it can also sit at a Round Table (`chat`), as the person asked on
  * 2026-11-22 (1.20 had a fixed Gemini seat, removed in 1.21); from 1.39 it can lead a table and be the seat that edits
  * (the person's decision of 2026-11-24).
  * `model` is an agy model ID, which names its effort too (gemini-4-neon-high); empty uses agy's own default.
