@@ -79,7 +79,8 @@ use); tokens are input, cache included, and output. A model with no known price 
   Codex does not, so Trace prices it for the bot's model, and not at all when the bot has none chosen. A daily review's
   turns are such runs. One stopped before its end printed nothing, and has no usage.
 
-Claude Code, Gemini CLI and Hermes Agent log each reply with its time. Codex logs one running total, so what each report
+A Gemini CLI bot has no chat in Trace and runs only tasks, so each of its runs has its whole channel's. Claude Code's
+and Hermes Agent's replies are each recorded with their time. Codex logs one running total, so what each report
 added is kept beside it (`codex_steps` in `usage.db`, removed with the run's other usage after 366 days): a report
 repeated, or a total that starts again lower, adds nothing. Codex chat runs from before this was kept have no usage, and
 a Codex chat the background runner kept through a restart of Trace is not followed after it, so it reads low. A custom

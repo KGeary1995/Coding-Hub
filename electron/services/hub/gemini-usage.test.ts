@@ -161,6 +161,13 @@ describe('a Gemini CLI run’s own usage', () => {
     telemetry.close();
   });
 
+  it('gives a bot’s task run its whole channel’s tokens, cache included, and cost, and the bot’s cost by day', async () => {
+    const root = home(); const { telemetry } = service(root, [{ model: NEON, input: 1, output: 10, cacheRead: 0.1, cacheWrite: 0 }]);
+    telemetry.startGemini(run('r1', 's1') as never, seat as never); telemetry.setGeminiConversation('r1', ID); conversation(root, ID, [row(200, 20, 0, day(21, 9), 5000), row(300, 30, 2, day(22, 10))]); await telemetry.end('r1');
+    expect(telemetry.usageOf(['s1'])).toEqual(new Map([['s1', { input: 5500, output: 50, costUsd: expect.closeTo((500 + 500 + 500) / 1e6, 12) }]]));
+    expect(telemetry.dayCosts(['s1'], '2026-11-22')).toEqual([{ day: '2026-11-22', cost: expect.closeTo((300 + 300) / 1e6, 12) }]); telemetry.close();
+  });
+
   it('takes a seat’s context from what agy reports (usage_update: in use and the window), and makes none without a window', async () => {
     const root = home(); const { telemetry, published } = service(root);
     telemetry.startGemini(run('r1', 's1') as never, seat as never); telemetry.setGeminiConversation('r1', ID);
