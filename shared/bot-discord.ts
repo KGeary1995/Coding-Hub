@@ -152,8 +152,14 @@ export function discordMessages(text: string, max = DISCORD_MAX): { messages: st
   const parts = splitMessage(text, max);
   return parts.length <= MAX_PARTS ? { messages: parts } : { messages: [parts[0], parts[1], 'The rest is too long for a message, so the whole text is in the attached file.'], file: text };
 }
-/** Six digits on their own (not inside a longer number): what a pairing code may be. */
-export const codesIn = (text: string) => [...text.matchAll(/(?<!\d)\d{6}(?!\d)/g)].map((match) => match[0]);
+/** A pairing code as Settings shows it, in two halves. */
+export const shownCode = (code: string) => code.replace(/^(\d{3})/, '$1 ');
+/**
+ * Six digits on their own (not inside a longer number): what a pairing code may be, given without what stands between its
+ * halves. Typed together, or as shown: one space (also a no-break one) or hyphen in the middle, and then no more digits
+ * after another one, so part of a phone number is not taken for a code.
+ */
+export const codesIn = (text: string) => [...text.matchAll(/(?<!\d)\d{6}(?!\d)|(?<!\d[ \u00a0\u202f-]?)\d{3}[ \u00a0\u202f-]\d{3}(?![ \u00a0\u202f-]?\d)/g)].map((match) => match[0].replace(/\D/g, ''));
 
 /**
  * A bot's Discord choices (bots-extra.json `bots.<id>.discord`): an entry means Post to Discord is on. Talking to it from
@@ -260,7 +266,7 @@ export interface DiscordView {
   servers: { id: string; name: string }[];
   owners: { id: string; name: string }[];
   /** A pairing code waiting to be typed in the server, until it expires, is used, or 5 wrong codes cancel it. */
-  pairing: { code: string; expiresAt: string; triesLeft: number } | null;
+  pairing: { code: string; expiresAt: string; triesLeft: number; /** Trace read a message in the server that held no code since this one was made (never which, or its text). */ heard: boolean } | null;
   /** Each bot that posts: its channel's name once made, or why not. */
   channels: { botId: string; bot: string; channel: string | null; note: string | null }[];
   /** Messages Trace did not act on: from people who are not owners (and direct messages), and owners' outside the bots' channels. */

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SwitchField } from './Switch';
 import qrcode from 'qrcode-generator';
 import { CircleAlert, Smartphone, X } from 'lucide-react';
-import type { RemoteRequest, RemoteStatus, ServeProblem } from '../../shared/remote';
+import { shownPairingCode, type RemoteRequest, type RemoteStatus, type ServeProblem } from '../../shared/remote';
 import { unreachableWords } from '../../shared/phone-reach';
 import { workbench } from '../runtime/workbench';
 import { usePhoneReach } from '../state/phone-reach';
@@ -109,7 +109,7 @@ export function PhoneAccessCard() {
         <QrCode text={pairing.url} label="QR code that opens the pairing page on your phone" />
         <div>
           <p>Scan with your phone’s camera, or open {status.url ? <code>{status.url}</code> : 'the phone page'} and enter:</p>
-          <p className="phone-code" aria-label="Pairing code">{pairing.code.replace(/(.{5})/, '$1 ')}</p>
+          <p className="phone-code" aria-label="Pairing code">{shownPairingCode(pairing.code)}</p>
           <p className="ui-hint">Expires in {left(pairing.expiresAt, now)}. Works once.</p>
           <button className="quiet-button" disabled={busy} onClick={() => void run({ action: 'remote-cancel-pairing' })}>Cancel</button>
           {!tailscale.serving && <p className="ui-hint">Until Tailscale HTTPS is set up, this code only works from a browser on this computer.</p>}

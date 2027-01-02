@@ -2,7 +2,7 @@ import { HelpTip } from './HelpTip';
 import { SwitchField } from './Switch';
 import { useEffect, useState } from 'react';
 import { CircleAlert, Monitor, TriangleAlert, X } from 'lucide-react';
-import type { LinkedComputer, RemoteStatus } from '../../shared/remote';
+import { shownPairingCode, type LinkedComputer, type RemoteStatus } from '../../shared/remote';
 import type { ScreenShareStatus, TraceStartStatus } from '../../shared/screen';
 import { screen } from '../runtime/screen-channel';
 import { workbench } from '../runtime/workbench';
@@ -59,7 +59,7 @@ export function OtherComputersCard() {
     {ready && pairing && <div className="phone-pairing" role="group" aria-label="Link code">
       <div>
         <p>On the other computer, open Settings → Phone and computers and enter this code next to this computer’s name:</p>
-        <p className="phone-code" aria-label="Link code">{pairing.code.replace(/(.{5})/, '$1 ')}</p>
+        <p className="phone-code" aria-label="Link code">{shownPairingCode(pairing.code)}</p>
         <p className="ui-hint">Expires in {left(pairing.expiresAt, now)}. Works once. A computer linked with it can start and stop channels here.</p>
         <button className="quiet-button" disabled={busy} onClick={() => void act(async () => setRemote(await workbench<RemoteStatus>({ action: 'remote-cancel-pairing' })))}>Cancel</button>
       </div>

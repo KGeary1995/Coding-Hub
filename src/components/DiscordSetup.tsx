@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, CircleAlert, KeyRound, MessagesSquare, RefreshCw, Send, X } from 'lucide-react';
-import { MAX_OWNERS, type DiscordState, type DiscordView } from '../../shared/bot-discord';
+import { MAX_OWNERS, shownCode, type DiscordState, type DiscordView } from '../../shared/bot-discord';
 import { workbench } from '../runtime/workbench';
 import { useWorkspaceStore } from '../state/workspace-store';
 import { ConfirmStep } from './ConfirmStep';
@@ -23,6 +23,16 @@ function TokenField({ busy, onSave, label }: { busy: boolean; onSave: (token: st
     <input type="password" aria-label={label} autoComplete="off" spellCheck={false} maxLength={400} value={token} placeholder="Paste the bot token" onChange={(e) => setToken(e.target.value)} />
     <button className="button primary small" disabled={busy || !token.trim()}><KeyRound aria-hidden="true" />Check and save</button>
   </form>;
+}
+
+/** The code to type in the server, and whether Trace has read a message there that held none: it reads the channel, but the code was not in it. */
+export function PairingCode({ pairing, server, now, busy, onCancel }: { pairing: NonNullable<DiscordView['pairing']>; server: string; now: number; busy: boolean; onCancel: () => void }) {
+  return <div className="phone-pairing discord-pairing" role="group" aria-label="Pairing code"><div>
+    <p>Type this code in any channel of {server}:</p>
+    <p className="phone-code" aria-label="Pairing code">{shownCode(pairing.code)}</p>
+    <p className="ui-hint">Expires in {left(pairing.expiresAt, now)}. Works once. {pairing.triesLeft < 5 ? `${pairing.triesLeft} wrong ${pairing.triesLeft === 1 ? 'code' : 'codes'} more cancel it.` : 'Five wrong codes cancel it.'} Trace deletes the message once it has read it. In a private channel, add the Trace bot to the channel first, or it cannot read the code there.</p>
+    {pairing.heard && <p className="ui-hint" role="status">Trace read a message in {server}, but it had no code in it. Send the code by itself.</p>}
+    <button type="button" className="quiet-button small" disabled={busy} onClick={onCancel}>Cancel</button></div></div>;
 }
 
 /**
@@ -76,11 +86,7 @@ export function DiscordCard() {
       <li {...stepProps(pairStep)}><strong>Pair with your server.</strong> {invited || several ? 'Type the code below in any channel of your server.' : 'Trace then shows a code to type in any channel of your server.'} Whoever sends it becomes an owner; only owners and the bot see the bots’ channels.
         {(invited || several) && !view.pairing && !paired && <>{' '}<button type="button" className="button primary small" disabled={busy} onClick={() => void run({ action: 'discord-pair' })}>Make a pairing code</button></>}</li>
     </ol>}
-    {view.pairing && <div className="phone-pairing discord-pairing" role="group" aria-label="Pairing code"><div>
-      <p>Type this code in any channel of {view.server?.name ?? (several ? 'the server Trace should use' : 'your server')}:</p>
-      <p className="phone-code" aria-label="Pairing code">{view.pairing.code.replace(/(\d{3})/, '$1 ')}</p>
-      <p className="ui-hint">Expires in {left(view.pairing.expiresAt, now)}. Works once. {view.pairing.triesLeft < 5 ? `${view.pairing.triesLeft} wrong ${view.pairing.triesLeft === 1 ? 'code' : 'codes'} more cancel it.` : 'Five wrong codes cancel it.'} Trace deletes the message once it has read it.</p>
-      <button type="button" className="quiet-button small" disabled={busy} onClick={() => void run({ action: 'discord-pair-cancel' })}>Cancel</button></div></div>}
+    {view.pairing && <PairingCode pairing={view.pairing} server={view.server?.name ?? (several ? 'the server Trace should use' : 'your server')} now={now} busy={busy} onCancel={() => void run({ action: 'discord-pair-cancel' })} />}
     {tokenSaved && <dl className="settings-facts discord-facts">
       <dt>Bot</dt><dd>{view.bot?.name ?? 'Checking…'}</dd>
       <dt>Server</dt><dd>{view.server?.name ?? (several ? `Not chosen yet: it is in ${view.servers.map((item) => item.name).join(', ')}` : 'Not invited yet')}</dd>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { approvalMinutes, channelNames, channelSlug, type ChannelBot, codesIn, discordCommand, discordLevel, discordMarker, imageHostAllowed, imageType, laterId, talksFromDiscord, DISCORD_INTENTS, DISCORD_MAX, DISCORD_PERMISSIONS, discordMessages, gatewayAllowed, inviteUrl, MEMBER_ALLOW, MESSAGE_FLAGS, PERMISSIONS, splitMessage, TOKEN_SHAPE } from './bot-discord';
+import { approvalMinutes, channelNames, channelSlug, type ChannelBot, codesIn, discordCommand, discordLevel, discordMarker, imageHostAllowed, imageType, laterId, talksFromDiscord, DISCORD_INTENTS, DISCORD_MAX, DISCORD_PERMISSIONS, discordMessages, gatewayAllowed, inviteUrl, MEMBER_ALLOW, MESSAGE_FLAGS, PERMISSIONS, shownCode, splitMessage, TOKEN_SHAPE } from './bot-discord';
 
 describe('Discord numbers', () => {
   it('asks for the four intents and the eight permissions, as Discord numbers them', () => {
@@ -72,6 +72,13 @@ describe('Discord numbers', () => {
     expect(TOKEN_SHAPE.test('MTA5ODc2NTQzMjEwOTg3NjU0MzIx' + '.GaBcDe.' + 'abcdefghijklmnopqrstuvwxyz0123456789AB')).toBe(true);
     for (const text of ['', 'not a token', 'https://discord.com/api/webhooks/1/abc', 'a.b.c']) expect(TOKEN_SHAPE.test(text)).toBe(false);
     expect(codesIn('code 123456, not 1234567 or 12345; again 654321')).toEqual(['123456', '654321']);
+    // As the card shows it, and with a no-break space or a hyphen; never three and three digits of a longer number.
+    expect(shownCode('953032')).toBe('953 032');
+    for (const text of [shownCode('953032'), '953032', '953-032', '953\u00a0032', `here: **${shownCode('953032')}**!`]) expect(codesIn(text), text).toEqual(['953032']);
+    expect(codesIn(`${shownCode('953032')}, ${shownCode('111222')} and 333444`)).toEqual(['953032', '111222', '333444']);
+    for (const text of ['953 032 111', '1 953 032', '953-032-1111', '555-953-0321', '1953 032', '953 0321', '953  032', '953\n032', '953.032', '2027-01-02', 'hello']) expect(codesIn(text), text).toEqual([]);
+    // Six digits together count beside other numbers, as before: many guesses in one message are still seen.
+    expect(codesIn('2 953032 111222')).toEqual(['953032', '111222']);
     // Gateway addresses: wss on discord.gg only, unless a stand-in on 127.0.0.1 is allowed.
     for (const url of ['wss://gateway.discord.gg', 'wss://gateway-us-east1-b.discord.gg', 'wss://discord.gg/']) expect(gatewayAllowed(url)).toBe(true);
     for (const url of ['ws://gateway.discord.gg', 'wss://evil.example', 'wss://discord.gg.evil.example', 'wss://notdiscord.gg', 'wss://u:p@gateway.discord.gg', 'ws://127.0.0.1:1', 'not a url']) expect(gatewayAllowed(url)).toBe(false);
