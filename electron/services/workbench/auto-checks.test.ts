@@ -357,6 +357,21 @@ describe('automatic checks when Trace restarts or quits', () => {
     await checks.pause(); await checks.pause(); expect(saves.at(-1)).toMatchObject([{ owner: 's1' }]); expect(asked).toEqual(['s1', 's2']);
     checks.turnEnded('s3', folder); expect(saves.at(-1)![0]).toEqual({ folder, sessions: ['s1', 's2', 's3'], baseline: null, fixes: 0 }); await checks.pause(); expect(asked).toEqual(['s1', 's2', 's1', 's2', 's3']);
   });
+  it('does not ask a quit’s question again once its channels are stopped: what could not be told, or not in time, stays so until a turn ends or Trace stays open', async () => {
+    for (const first of [async () => null, () => new Promise<boolean | null>(() => {})]) {
+      vi.useFakeTimers(); let stopped = false; const { folder, checks, saves, asked } = held({ answer: (id) => stopped ? Promise.resolve(id === 's1') : first() }); files.state = 'after'; checks.turnEnded('s1', folder); checks.turnEnded('s2', folder);
+      const pausing = checks.pause(); await vi.advanceTimersByTimeAsync(10_100); await pausing; stopped = true; asked.length = 0;
+      // Try again, or an update's restart and then its quit.
+      await checks.pause(); expect(asked).toEqual([]); expect(saves.at(-1)).toEqual([{ folder, sessions: ['s1', 's2'], baseline: null, fixes: 0 }]);
+      checks.turnEnded('s2', folder); await checks.pause(); expect(asked).toEqual(['s1', 's2']); expect(saves.at(-1)).toMatchObject([{ owner: 's1' }]);
+      checks.resume(); asked.length = 0; await checks.pause(); expect(asked).toEqual(['s1', 's2']);
+    }
+  });
+  it('a second quit while the first still asks waits for that answer', async () => {
+    vi.useFakeTimers(); const { folder, checks, saves, asked } = held({ answer: (id) => new Promise((resolve) => { setTimeout(() => resolve(id === 's1'), 3000); }) }); files.state = 'after'; checks.turnEnded('s1', folder); checks.turnEnded('s2', folder);
+    void checks.pause(); await vi.advanceTimersByTimeAsync(1000); let done = false; void checks.pause().then(() => { done = true; }); await vi.advanceTimersByTimeAsync(1000); expect(done).toBe(false); await vi.advanceTimersByTimeAsync(1100); expect(done).toBe(true);
+    expect(asked).toEqual(['s1', 's2']); expect(saves.at(-1)).toMatchObject([{ owner: 's1' }]);
+  });
   it('leaves the first save when it cannot be told, the question fails, or the answer is later than ten seconds', async () => {
     for (const answer of [async () => null, async () => { throw new Error('git'); }, () => new Promise<boolean>((resolve) => { setTimeout(() => resolve(false), 10_500); })]) {
       vi.useFakeTimers(); const { folder, checks, saves } = held({ answer }); files.state = 'after'; checks.turnEnded('s1', folder); checks.turnEnded('s2', folder); let paused = false; void checks.pause().then(() => { paused = true; });

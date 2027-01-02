@@ -110,12 +110,14 @@ export interface CheckResult { passed: boolean; summary: string; tested: string 
 interface Turns { ended: string[]; since: number; restored: { to: string | null } | null; fresh: string[] }
 /** Whom a failure goes to (AutoChecks.ownerOf): null when no agent's turn changed the files, undefined when that is not known. */
 type Owner = string | null | undefined;
+interface Asked { over: boolean; done: Promise<void> }
 /**
  * `turn`: what a turn's run under way took of the turns here, until its result is known, the channel it shows on and its
  * `owner`. `held`: it waits for the window to be opened (release). `owner`: what pause found out for the next start, and
- * `asking` while it does. `settling`: the task pull requests waiting for the checks here.
+ * `asked` its question, `over` once answered or too late: kept until a turn ends or Trace stays open, as the quit stops the
+ * channels and a question after that could get a wrong answer. `settling`: the task pull requests waiting for the checks here.
  */
-interface FolderState extends Turns { setup?: string; baseline: string | null | undefined; timer: ReturnType<typeof setTimeout> | null; running: boolean; again: string | null; fixes: number; last: CheckResult | null; held: boolean; turn: Turns & { shown: string; owner?: Owner } | null; owner?: Owner; asking?: object; job: Job | null; settling: number }
+interface FolderState extends Turns { setup?: string; baseline: string | null | undefined; timer: ReturnType<typeof setTimeout> | null; running: boolean; again: string | null; fixes: number; last: CheckResult | null; held: boolean; turn: Turns & { shown: string; owner?: Owner } | null; owner?: Owner; asked?: Asked; job: Job | null; settling: number }
 
 /**
  * Automatic project checks (1.38.0): after an agent's turn ends with files changed since the last check, Trace runs the
@@ -147,23 +149,25 @@ export class AutoChecks {
       if (state.owner === undefined && state.turn && !state.ended.length) state.owner = state.turn.owner;
       const turns = this.dueTurns(state); if (turns.ended.length && state.owner === undefined && this.askable(turns).length) unknown.push([folder, state, turns]);
     }
-    this.keep(); const asks = this.deps.enabled() ? unknown.map(([folder, state, turns]) => { const asking = state.asking = {}; return { state, asking, done: this.learn(state, asking, turns, folder) }; }) : [];
+    this.keep(); const asks = this.deps.enabled() ? unknown.map(([folder, state, turns]) => state.asked ?? this.ask(state, turns, folder)).filter((asked) => !asked.over) : [];
     if (!jobs.length && !asks.length) return;
     for (const job of jobs) job.stop.abort();
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([Promise.all([...jobs.map((job) => job.ended), ...asks.map((ask) => ask.done)]), new Promise((resolve) => { timer = setTimeout(resolve, PAUSE_MS); })]); clearTimeout(timer);
     // Too late now: the first save stands.
-    for (const { state, asking } of asks) if (state.asking === asking) state.asking = undefined;
+    for (const asked of asks) asked.over = true;
   }
-  /** Saves whose change it was, unless Trace stayed open or a turn ended there meanwhile (`asking` is then another, or none). */
-  private async learn(state: FolderState, asking: object, turns: Turns, folder: string) {
-    const owner = await this.ownerOf(turns, folder, true).catch(() => undefined);
-    if (state.asking !== asking) return; state.asking = undefined; if (owner === undefined) return;
-    state.owner = owner; this.keep();
+  /** Saves whose change it was, unless it is too late, Trace stayed open or a turn ended there meanwhile (`asked` is then another, or none). */
+  private ask(state: FolderState, turns: Turns, folder: string): Asked {
+    const asked: Asked = state.asked = { over: false, done: this.ownerOf(turns, folder, true).catch(() => undefined).then((owner) => {
+      if (asked.over || state.asked !== asked) return; asked.over = true; if (owner === undefined) return;
+      state.owner = owner; this.keep();
+    }) };
+    return asked;
   }
   /** Trace stays open after all: what pause stopped runs again here, and only what waits for the window is left for the next start. */
   resume() {
-    if (!this.paused) return; this.paused = false; for (const state of this.folders.values()) state.owner = state.asking = undefined; this.keep(true);
+    if (!this.paused) return; this.paused = false; for (const state of this.folders.values()) state.owner = state.asked = undefined; this.keep(true);
     // One still ending (past PAUSE_MS) starts again by itself (check).
     for (const [folder, state] of this.folders) if (!state.held && !state.running && state.ended.length) this.due(state.ended[state.ended.length - 1], folder);
   }
@@ -208,7 +212,7 @@ export class AutoChecks {
   /** An agent's turn ended: checks run once turns have settled, if the files changed. */
   turnEnded(sessionId: string, folder: string) {
     if (!this.deps.enabled() || !detectChecks(folder).length) return;
-    const state = this.state(folder); state.fresh = [...state.fresh.filter((id) => id !== sessionId), sessionId]; state.owner = state.asking = undefined;
+    const state = this.state(folder); state.fresh = [...state.fresh.filter((id) => id !== sessionId), sessionId]; state.owner = state.asked = undefined;
     // What waited for the window runs with this turn's.
     if (state.held) { state.held = false; if (!this.paused) this.keep(true); }
     this.due(sessionId, folder);
