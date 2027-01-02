@@ -4290,10 +4290,14 @@ on Trace, whose project such assistants control, could not message Trace's bots 
   turn to Ask does not take them back. So such a message gets an answer, a review or
   a plan, not a change: for a change the person tells the bot, themselves or with **Send as me** (26.4), unless they let it
   build for agents (next). Once the person
-  writes in that chat while the reply runs, the rest of it asks them as usual, also while a routine waits for its turn there
-  (`capSend`; from 1.129.1). Claude Code can begin a turn by itself
+  writes in that chat while the reply runs, the rest of that turn asks them, also while a routine waits for its turn there
+  (`capSend`; from 1.129.1). After 1.132.1 it asks only about what would have been declined: what the message was allowed Trace
+  still accepts by itself, by the same rules and checks (`TurnCap.joined`), so a builder's `git add` or `git commit` in its own copy does not
+  wait for them. That is for this turn only. A message of theirs that the turn did not take in is answered in the next one, which
+  asks as usual, though the reply runs on (`onward`, from the chat's stream). Claude Code, Codex and Hermes Agent alike; other added
+  agents take no message during a reply, and a Gemini CLI bot gets no such message. Claude Code can begin a turn by itself
   after it (a command it left running ended): so the chat stays at that level, asking nobody, until its next message
-  (`ended`). One sent while such a turn runs has the rest of it ask the person, and the level comes back when the reply to it
+  (`ended`). One sent while such a turn runs has the rest of it ask the person about everything, and the level comes back when the reply to it
   ends: Claude may answer it in a turn of its own, at the lower level still. So too after a Stop that Claude never confirms. A
   higher level the person chooses meanwhile counts from that next message too. Quitting Trace stops such a chat, even
   with chats kept running in the background: it starts again at its own level. After a crash the background runner may

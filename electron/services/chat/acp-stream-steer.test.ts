@@ -79,6 +79,14 @@ describe('a message written while Hermes works', () => {
     expect(chat.events.filter((event) => event.type === 'agent-usage').map((event) => (event as Extract<ChatEvent, { type: 'agent-usage' }>).tokens)).toEqual([{ input: 100, output: 10, cached: 0, cacheWrite: 0, reasoning: null }, { input: 150, output: 20, cached: 0, cacheWrite: 0, reasoning: null }]);
     expect(chat.done()).toEqual([{ type: 'done', isError: false, error: null }]);
   });
+  it('says that the reply goes on in another turn for a message the turn did not take, and not for one it took', async () => {
+    for (const how of ['taken', 'refused', 'no turn left']) {
+      const chat = hermes(); await chat.ready(); let onward = 0; chat.stream.onward = () => { onward++; };
+      chat.stream.send('One', []); chat.say('Working'); chat.stream.send('Two', []);
+      if (how === 'taken') { chat.say(`${HERMES_STEER.taken}Two\n`, ''); await chat.answer(1); } else if (how === 'refused') await chat.answer(1, { error: { code: -32603, message: 'unsupported_control' } });
+      expect(onward, `${how}, while the turn runs`).toBe(0); await chat.answer(0); expect(onward, how).toBe(how === 'taken' ? 0 : 1); expect(chat.done(), how).toHaveLength(how === 'taken' ? 1 : 0);
+    }
+  });
   it('never sends again a message whose own turn failed once the turn before it had ended', async () => {
     const chat = hermes(); await chat.ready();
     chat.stream.send('One', []); chat.say('Working'); chat.stream.send('Two', []);

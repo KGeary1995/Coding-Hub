@@ -142,6 +142,7 @@ export class AcpStream implements ChatStream {
    * the agent said it took it in. The reply ends once none is left (settle).
    */
   private joining: { message: string; images: ChatImage[]; state: 'waiting' | 'steering' | 'joined' }[] = [];
+  onward?: () => void;
   /** The turn's own prompt has no answer yet; and why it ended, when an error or Stop ended it (said if the reply goes on). */
   private prompting = false; private ending: string | null = null;
   /** Who stopped this turn (interrupt's `by`), so its end says so; a new turn starts without it. */
@@ -387,6 +388,8 @@ export class AcpStream implements ChatStream {
   }
   /** The reply ends once the turn and every message sent during it have their answers; messages no turn took go on as the next turn (as Codex's do). */
   private settle(sessionId: string) {
+    // One not taken in is the next turn's, also where Hermes runs its `/steer` as that turn.
+    if (!this.prompting && this.joining.some((entry) => entry.state !== 'joined')) this.onward?.();
     if (this.prompting || this.joining.some((entry) => entry.state !== 'waiting')) return;
     this.turn.busy = false;
     this.questions.close();

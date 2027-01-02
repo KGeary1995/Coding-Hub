@@ -741,6 +741,48 @@ describe('Chat channels', () => {
       expect(chats.some((chat) => chat.event.type === 'permission')).toBe(false);
     }
   });
+  it.each(['claude', 'codex'] as const)('keeps what a channel’s message was allowed once the person writes into that turn, shows them the rest, and only in that turn (%s)', async (engine) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-joined-')); const app = path.join(root, 'app'); fs.mkdirSync(path.join(app, 'sub'), { recursive: true }); for (const file of ['secret.txt', 'app/a.ts']) fs.writeFileSync(path.join(root, file), 'x\n'); if (canSymlink) fs.symlinkSync(path.join(root, 'secret.txt'), path.join(app, 'away.ts'));
+    try {
+      const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const chats: ChatEnvelope[] = []; const events: SessionEvent[] = []; const thread = '01a24cce-b49a-7a41-8dd7-67d166eb3e4f';
+      const manager = new PtyManager((_owner, event) => events.push(event), { discover: async (name) => { const found = engines(name as 'claude' | 'codex'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), spawnChat: () => pty as unknown as IPty });
+      managers.push(manager); const base = { ...chatRequest(`chat-joined-${engine}`), cwd: app }; const { sessionId, runId, cwd } = await manager.start(1, engine === 'claude' ? { ...base, config: { ...base.config, permissions: 'edits' as const } } : { ...base, config: { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null, permissions: 'edits' as const } });
+      const push = (line: object) => pty.data(JSON.stringify(line) + '\n'); if (engine === 'codex') { push({ id: 1, result: {} }); push({ id: 2, result: { thread: { id: thread }, model: 'm' } }); }
+      const lines = () => pty.write.mock.calls.flatMap(([data]) => String(data).split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { id?: number | string; type?: string; uuid?: string; method?: string; params?: { clientUserMessageId?: string }; result?: { decision?: string }; response?: { request_id?: string; response?: { behavior?: string } } });
+      const last = (method: string) => lines().filter((line) => line.method === method).at(-1)!; const send = (text: string) => manager.chat(1, { action: 'send', sessionId, runId, text, images: [] }); let turn = 0; let asked = 0;
+      /** The turn of the message sent last begins, with that message taken in. */
+      const begins = () => { if (engine === 'claude') { push({ type: 'system', subtype: 'init', session_id: 'conv', model: 'm' }); takes(); } else push({ id: last('turn/start').id, result: { turn: { id: `t${++turn}` } } }); };
+      /** The message sent last is taken into the turn under way, or (Codex) refused there. Claude Code says nothing of one still waiting. */
+      const takes = () => { if (engine === 'claude') push({ type: 'user', isReplay: true, uuid: lines().filter((line) => line.type === 'user').at(-1)!.uuid, message: { role: 'user', content: 'x' } }); else { const steer = last('turn/steer'); push({ id: steer.id, result: { turnId: `t${turn}` } }); push({ method: 'item/completed', params: { threadId: thread, turnId: `t${turn}`, item: { type: 'userMessage', id: `u${turn}`, clientId: steer.params!.clientUserMessageId } } }); } };
+      const waits = () => { if (engine === 'codex') push({ id: last('turn/steer').id, error: { code: -32600, message: 'No.' } }); };
+      const ends = () => push(engine === 'claude' ? { type: 'result', subtype: 'success', is_error: false, result: 'ok' } : { method: 'turn/completed', params: { threadId: thread, turn: { id: `t${turn}`, status: 'completed' } } });
+      /** `trace`: accepted with no card, line or alert. `shown`: a card and an alert, nothing answered (then answered No, as the person). Else what was wrong. */
+      const ask = (command: string | null, folder = cwd) => { const id = `j${++asked}`; const alerts = events.filter((event) => event.type === 'attention').length; chats.length = 0;
+        push(engine === 'claude' ? { type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: command === null ? 'Write' : 'Bash', input: command === null ? { file_path: 'a.ts', content: 'x' } : { command } } }
+          : command === null ? { id, method: 'item/fileChange/requestApproval', params: { fileChanges: { 'a.ts': {} } } } : { id, method: 'item/commandExecution/requestApproval', params: { command: `/bin/zsh -lc '${command}'`, cwd: folder } });
+        const line = lines().find((item) => engine === 'claude' ? item.response?.request_id === id : item.id === id && item.result); const answer = line?.response?.response?.behavior ?? line?.result?.decision; const card = chats.find((chat) => chat.event.type === 'permission')?.event as { requestId: string } | undefined; const notices = chats.filter((chat) => chat.event.type === 'notice').length; const alerted = events.filter((event) => event.type === 'attention').length - alerts;
+        if (card) manager.chat(1, { action: 'answer', sessionId, runId, requestId: card.requestId, allow: false });
+        return card && !answer && !notices && alerted === 1 ? 'shown' : !card && !notices && !alerted && (answer === 'allow' || answer === 'accept') ? 'trace' : `${answer}, ${card ? 'card' : 'no card'}, ${notices} lines, ${alerted} alerts`; };
+      const head = '[Message from CH1 (Fix) · 0011aabb]'; const message = () => { manager.capTurn(sessionId, 'edits', head, undefined, false, [...BUILD_RULES, PRINT_RULE, 'Bash(gh pr view:*)']); send(`${head}\n\nFix it.`); begins(); };
+      const own = ['git add a.ts', 'git commit -m x', 'git switch -c fix/it', 'npm test', 'sed -n 5p a.ts', 'gh pr view 12'];
+      message(); for (const command of own) expect(ask(command), command).toBe('trace'); expect(ask('git push')).toMatch(/^(deny|decline), no card, 1 lines, 0 alerts$/);
+      // Still waiting to be taken in, and then taken in: the turn is the channel's message's all the same.
+      send('Also the docs.'); for (const command of own) expect(ask(command), `joined: ${command}`).toBe('trace'); takes(); for (const command of own) expect(ask(command), `taken in: ${command}`).toBe('trace');
+      for (const command of ['git push', 'git merge main', 'npx cowsay hi', 'git commit -m x --no-verify', 'git add ../main/a.ts', 'sed -n 5p ../secret.txt', 'rm a.ts', ...(canSymlink ? ['sed -n 5p away.ts'] : []), null]) expect(ask(command), `joined: ${command}`).toBe('shown');
+      if (engine === 'codex') { expect(ask('git add a.ts', root), 'in another folder').toBe('shown'); expect(ask('gh pr view 12', path.join(cwd, 'sub')), 'gh in a folder inside').toBe('shown'); }
+      // A second message of theirs changes nothing; the next one after that turn is their own, and asks.
+      send('And the tests.'); takes(); expect(ask('git add a.ts')).toBe('trace'); ends(); expect(chats.at(-1)?.event.type).toBe('done'); send('Mine.'); begins(); expect(ask('git add a.ts'), 'their own next message').toBe('shown'); ends();
+      // Not taken in, it is answered in the next turn, with no end between: that turn is the person's own.
+      message(); send('Later.'); waits(); expect(ask('git add a.ts'), 'still in the channel’s turn').toBe('trace'); ends(); expect(chats.some((chat) => chat.event.type === 'done'), 'the reply goes on').toBe(false); begins(); expect(ask('git add a.ts'), 'the turn after it').toBe('shown'); ends();
+      // So too in one the agent began by itself after the message's: asked everything, as before.
+      message(); ends(); push(engine === 'claude' ? { type: 'system', subtype: 'init', session_id: 'conv', model: 'm' } : { method: 'turn/started', params: { threadId: thread, turn: { id: `t${++turn}` } } }); expect(ask('git add a.ts'), 'the agent’s own turn').toBe('trace'); send('And this.'); expect(ask('git add a.ts'), 'joined, the agent’s own turn').toBe('shown'); takes(); ends();
+      if (engine === 'codex') return;
+      // Stopped, it may never say that its turn ended: what the person writes after that is theirs.
+      message(); manager.chat(1, { action: 'interrupt', sessionId, runId }); send('Instead, this.'); expect(ask('git add a.ts'), 'written after Stop').toBe('shown'); ends(); begins(); ends();
+      // Claude's turn is over while its reply waits for a subagent: what the person writes then starts a turn of its own.
+      message(); push({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 's', task_type: 'local_agent' }] }); ends(); expect(manager.chatState(sessionId)?.turnOpen, 'the reply is held').toBe(true); expect(ask('git add a.ts')).toBe('trace'); send('Meanwhile.'); begins(); expect(ask('git add a.ts'), 'written while the reply was held').toBe('shown');
+    } finally { await Promise.all(managers.splice(0).map((manager) => manager.dispose())); fs.rmSync(root, { recursive: true, force: true }); }
+  });
   it('prints on a channel’s message only ordinary files that are really in the run’s folder (Claude Code, Codex and an added agent)', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-print-')); const app = path.join(root, 'app'); const sub = path.join(app, 'sub'); fs.mkdirSync(sub, { recursive: true }); fs.mkdirSync(path.join(root, 'other'));
     fs.mkdirSync(path.join(sub, 'in')); const piped = process.platform !== 'win32'; if (piped) execFileSync('mkfifo', [path.join(app, 'pipe')]);

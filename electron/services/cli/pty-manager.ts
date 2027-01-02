@@ -280,7 +280,7 @@ interface TurnCap { level: PermissionLevel; marker: string; until: number; sent:
   /** A turn from Discord: Ask is Claude's default mode, whatever the person's own (strictAsk); a chat that cannot is refused. */ strict?: boolean;
   /** A channel's message to a bot (docs/bots.md, section 26): nobody is asked. What it holds is allowed (allowedAlone), the rest declined, until the person writes in the chat themselves. */ alone?: readonly string[];
   /** The files that came with a message from Discord, which a Codex turn may print unasked. */ files?: readonly string[];
-  /** The person wrote into such a turn: it asks them again, at its level still. */ joined?: true;
+  /** The person wrote into such a turn: what it held (`alone`) is allowed still, and they are asked the rest, at its level. Empty: they are asked everything. */ joined?: readonly string[];
   /** Such a turn is over, but its cap holds until the next message: Claude can start a turn by itself (a command it left running ended), still on the agent's request. */ ended?: true }
 /** How many ended caps a chat remembers (PtyManager.lateCaps); the oldest goes first. */
 const LATE_CAPS = 20;
@@ -939,11 +939,16 @@ export class PtyManager {
       // A channel's message to a bot: nobody is asked (docs/bots.md, section 26). Its own read-only commands go through, anything else is declined, with a line in the thread.
       // One whose message has not gone yet says nothing of the turn under way: the one before it does.
       let now = event.type === 'permission' ? this.caps.get(sessionId) : undefined; while (now && !now.sent && !now.table) now = now.prior;
-      if (event.type === 'permission' && now?.alone && now.sent && !now.table) {
+      // Once the person wrote into that turn, what it may do goes through all the same, and the rest is asked of them, below.
+      const held = now?.alone ?? now?.joined;
+      if (event.type === 'permission' && held && now?.sent && !now.table) {
         // gh reads the repository of the folder it runs in, and another checkout may lie inside this one: so not from a folder in it.
-        const { cwd, engine } = run.session; const inner = event.folders?.some((folder) => !withinFolder(cwd, folder)); const rules = inner ? now.alone.filter((rule) => !rule.startsWith('Bash(gh ')) : now.alone;
-        const allow = !event.beyond && allowedAlone(rules, toolAsked(engine, event.tool ?? event.toolName), event.input, cwd, [], (files) => printable(files, cwd, event.folders)); run.chat?.answer(event.requestId, allow, false, undefined, allow ? undefined : DECLINED_ALONE, 'trace');
-        if (!allow) emit({ type: 'notice', text: `Declined ${askMessage(event).replace(/^(Approve|Question:) /, '')}: nobody is asked while the bot works on a channel’s message. Write here to be asked.` }); return;
+        const { cwd, engine } = run.session; const inner = event.folders?.some((folder) => !withinFolder(cwd, folder)); const rules = inner ? held.filter((rule) => !rule.startsWith('Bash(gh ')) : held;
+        const allow = !event.beyond && allowedAlone(rules, toolAsked(engine, event.tool ?? event.toolName), event.input, cwd, [], (files) => printable(files, cwd, event.folders));
+        if (allow || now.alone) {
+          run.chat?.answer(event.requestId, allow, false, undefined, allow ? undefined : DECLINED_ALONE, 'trace');
+          if (!allow) emit({ type: 'notice', text: `Declined ${askMessage(event).replace(/^(Approve|Question:) /, '')}: nobody is asked while the bot works on a channel’s message. Write here to be asked.` }); return;
+        }
       }
       // A Codex turn from Discord asks even to print a file (seen with codex-cli 0.172): Trace accepts a plain read itself, and the rest waits for the person (docs/bots.md, 19.1).
       // In a folder inside the chat's own only files are read: it may be a link out of it, or another checkout.
@@ -975,6 +980,8 @@ export class PtyManager {
     // So a kept chat, which is never asked, still knows the effort it started on. Not when taken back: another may have been chosen since, and its checkpoint says which.
     const effort = !journal && run.config?.engine === 'claude' ? run.config.effort : undefined;
     const inner: ChatStream = protocol.codex ? new CodexStream(write, emit, { ...protocol.codex, ...(ids ? { ids } : {}) }) : protocol.gemini ? new GeminiStream(write, emit, { ...protocol.gemini, permissions, safeCommands: this.dependencies.safeActions?.() !== false }) : protocol.acp ? new AcpStream(write, emit, { cwd: protocol.acp.cwd, model: protocol.acp.model, ...(protocol.acp.resumeId ? { resumeId: protocol.acp.resumeId } : {}), ...(protocol.acp.forkOf ? { forkOf: protocol.acp.forkOf } : {}), ...(run.agentId === HERMES_ID ? { onTurn: (id: string, running: boolean) => this.hermesTurn(run, id, running) } : {}), permissions }, protocol.acp.agent) : new ClaudeStream(write, emit, permissions, permissions, ids, tape?.timers, showEffort, effort);
+    // What a channel's message was allowed (TurnCap.joined) is not the person's next turn's, though one reply spans both.
+    inner.onward = () => { for (let cap = this.caps.get(sessionId); cap; cap = cap.prior) if (cap.joined) cap.joined = []; };
     const stream = tape ? tape.wrap(inner) : inner;
     run.chat = stream;
     const listen = () => {
@@ -1043,9 +1050,9 @@ export class PtyManager {
     if (live.strict) { if (!run.chat.strictAsk) throw new HubError('STRICT_ASK', 'This chat cannot be made to ask before every edit and command, so the message from Discord was not sent.'); run.chat.strictAsk(true); run.strict = true; }
     // A turn held at Ask really asks, in every chat that can (a table's Gemini seat only reads at Ask). Before the level is lowered, so the person's own mode is never sent.
     this.holdAsk(run, live.level === 'ask' || this.asksAlways(run));
-    // The person's own words (not a waiting message's own) joined the channel's turn, whatever waits above it: they are there, so it asks them again.
+    // The person's own words (not a waiting message's own) joined the channel's turn, whatever waits above it: they are there, so it asks them what it may not do by itself. In one the agent began by itself (`over`), everything.
     if (text.includes(live.marker)) { live.sent = true; live.runId = run.session.runId; if (live.strict) live.files = splitFiles(text).files; }
-    else { let joins: TurnCap | undefined = live; while (joins && !joins.sent && !joins.table && !text.includes(joins.marker)) joins = joins.prior; if (joins?.sent && joins.alone) { joins.alone = undefined; joins.joined = true; } }
+    else { let joins: TurnCap | undefined = live; while (joins && !joins.sent && !joins.table && !text.includes(joins.marker)) joins = joins.prior; if (joins?.sent && joins.alone) { joins.joined = joins === over ? [] : joins.alone; joins.alone = undefined; } }
     if (live.alone) { if (!run.agentHeld && run.restoreLevel !== undefined) run.tape?.record({ do: 'back', level: null }); run.agentHeld = true; } else if (run.restoreLevel === undefined) run.agentHeld = false;
     const current = run.chat.permissions(); if (LEVEL_RANK[current] <= LEVEL_RANK[live.level]) return;
     const own = run.restoreLevel ?? current; this.goesBackTo(run, own); run.chat.setPermissions(live.level);

@@ -89,6 +89,7 @@ export class CodexStream implements ChatStream {
   private turning = false;
   /** Also one Codex began by itself, which opens no reply of Trace's. */
   atWork() { return this.turning; }
+  onward?: () => void;
   /**
    * Messages sent while a turn runs, by the id Trace gives each. Checked against codex-cli 0.171 (2026-12-05): turn/steer
    * (threadId, expectedTurnId, clientUserMessageId, input) answers `{ turnId }` and the message joins that turn; Codex
@@ -239,7 +240,7 @@ export class CodexStream implements ChatStream {
     // error); one Codex interrupted itself (after a declined request) keeps its own word.
     const stopped = error === 'Interrupted.' ? this.stopAsked : null; this.stopAsked = null;
     if (!this.steered.size) { const open = this.followUps.open; this.emit(stopped ? { type: 'done', isError, error: STOPPED, stopped } : { type: 'done', isError, error, ...(open.length ? { open } : {}) }); return; }
-    for (const message of this.steered.values()) if (message.state === 'joined') message.state = 'waiting';
+    this.onward?.(); for (const message of this.steered.values()) if (message.state === 'joined') message.state = 'waiting';
     if (isError) this.emit({ type: 'notice', text: `${error === 'Interrupted.' ? 'Stopped.' : error} Codex goes on with the message you sent since.` });
     this.next();
   }
