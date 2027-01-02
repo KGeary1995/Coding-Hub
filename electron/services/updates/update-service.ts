@@ -26,7 +26,8 @@ interface Dependencies {
   platform?: string;
   updater: Updater;
   publish: (status: UpdateStatus) => void;
-  hasSessions: () => boolean;
+  /** What holds the update back, as the error says it (update-holds.ts), or null: channels by name `here`, only kinds and counts `there` (another computer or a phone). */
+  held: (where: 'here' | 'there') => string | null;
   /**
    * `remote`: asked for from a linked computer, so no one is here to answer a dialog. `stopKept`: that computer confirmed
    * that kept channels an update here would stop do stop (a Mac in App Translocation, remote-update.ts), so they do not
@@ -112,7 +113,7 @@ export class UpdateService {
   /** One line in the stability record (`record`); a failure to write it never stops an update. */
   private logged(event: string, reason: string) { try { this.dependencies.record?.(event, reason); } catch { /* The record is for diagnosis only. */ } }
   private get windows() { return (this.dependencies.platform ?? process.platform) === 'win32'; }
-  private readyMessage() { return this.state.installOnQuit ? 'Update downloaded. It installs when you quit Trace, or restart now to install it.' : 'Update downloaded. Stop all channels, then restart to install.'; }
+  private readyMessage() { return this.state.installOnQuit ? 'Update downloaded. It installs when you quit Trace, or restart now to install it.' : 'Update downloaded. Choose Restart and install to install it.'; }
   status(): UpdateStatus { return { ...this.state }; }
   /** Windows' quit handler is added when a download ends, and only while autoInstallOnAppQuit is on: on just for that. */
   private async download() {
@@ -272,7 +273,7 @@ export class UpdateService {
   async remoteInstall(from = 'another computer'): Promise<string> {
     if (!this.dependencies.enabled) throw new HubError('UPDATES_DISABLED', this.state.message);
     if (this.busy) throw new HubError('UPDATE_BUSY', 'An update is already being checked or downloaded there. Try again in a minute.');
-    if (this.dependencies.hasSessions()) throw new HubError('ACTIVE_SESSIONS', 'Stop the channels running there first, then try again.');
+    const held = this.dependencies.held('there'); if (held) throw new HubError('ACTIVE_SESSIONS', held);
     this.busy = true; this.installs = true; this.asked = null;
     try {
       // One downloaded earlier may no longer be the newest: asked again first, so the newest one is installed.
@@ -333,7 +334,7 @@ export class UpdateService {
       } else {
         // Restart to install, here: an update another computer asked for before is this one, or (cancelled here) none.
         this.asked = null; this.installs = true;
-        if (this.dependencies.hasSessions()) throw new HubError('ACTIVE_SESSIONS', 'Stop all running or starting channels before installing an update.');
+        const held = this.dependencies.held('here'); if (held) throw new HubError('ACTIVE_SESSIONS', held);
         // Restart to install: a newer release than the one downloaded is downloaded first, so the newest is installed.
         await this.recheck(true);
         if (this.state.phase === 'available') { this.set({ phase: 'downloading', progress: 0, message: 'Downloading and verifying the newest update…' }); await this.download(); }

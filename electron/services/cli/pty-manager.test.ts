@@ -1679,6 +1679,9 @@ describe('updates with the background runner', () => {
     managers.push(manager);
     await manager.start(1, request('tile-held'));
     expect(manager.hasSessions).toBe(true); expect(manager.blocksUpdate(true, false)).toBe(false); expect(manager.blocksUpdate(false, false)).toBe(true);
+    expect(manager.updateBlockers(true, false)).toEqual([]); expect(manager.updateBlockers(false, false)).toEqual([{ sessionId: 'tile-held', starting: false }]);
+    // One still starting may become any of them, so it holds the update too, and is said to be starting.
+    const start = manager.start(1, request('tile-soon')); expect(manager.updateBlockers(true, false)).toEqual([{ sessionId: 'tile-soon', starting: true }]); expect(manager.blocksUpdate(true, false)).toBe(true); await start; expect(manager.updateBlockers(true, false)).toEqual([]);
   });
 });
 

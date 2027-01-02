@@ -51,6 +51,6 @@ export function UpdatesPanel() {
       {!disabled && (status?.phase === 'ready' || (status?.phase === 'error' && status.progress === 100)) && <button className="button primary" disabled={working} onClick={() => void run({ action: 'install' })}>Restart and install</button>}
       {window.codingHub && <button className="button secondary" disabled={busy} title="The Windows installer and the Mac disk images for every release" onClick={() => void run({ action: 'downloads' })}><ExternalLink size={16} />Open downloads page</button>}
     </div>
-    <p className="ui-hint">Restart and install asks you to stop all channels first. Your data in <code>~/.coding-hub</code> is kept across upgrades.</p>
+    <p className="ui-hint">Most channels keep running through Restart and install, or start again after it. If something must end first, Trace names it. Your data in <code>~/.coding-hub</code> is kept across upgrades.</p>
   </article>;
 }

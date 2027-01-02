@@ -1,5 +1,6 @@
 import type { LinkedRefusal } from '../../../shared/remote';
 import type { UpdatePhase } from '../../../shared/updates';
+import { heldText, type UpdateHolds } from './update-holds';
 
 /**
  * Restart and Update asked for by a linked computer (after 1.63.1): the rules, kept apart from Electron so they can be
@@ -14,11 +15,11 @@ export interface RemoteGate {
   /** Trace here is already quitting, restarting or installing an update. */
   closing: boolean;
   /**
-   * Work a quit would cut off and not bring back: channels outside the background runner that do not start again (a
-   * terminal, a Round Table; a chat when restarting channels is off), bot runs, sign-ins, project checks, verification, Git
-   * delivery, worktree changes, a backup or restore.
+   * Work a quit would cut off and not bring back (update-holds.ts), or null: channels outside the background runner that
+   * do not start again (a terminal, a Round Table; a chat when restarting channels is off), bot runs, sign-ins and the
+   * other long jobs, a backup or restore. Said there by kind and count only.
    */
-  blocked: boolean;
+  blocked: UpdateHolds | null;
   /** Channels the background runner keeps running through a quit (and through an update, unless `keptStop`). */
   kept: number;
 }
@@ -26,9 +27,9 @@ export interface Refusal { reason: LinkedRefusal; message: string }
 const counted = (count: number) => `${count} ${count === 1 ? 'channel' : 'channels'}`;
 
 /** Why Trace here will not restart now, or null: kept channels go on running, every other one stops and starts again. */
-export function restartRefusal(gate: RemoteGate): Refusal | null {
+export function restartRefusal(gate: RemoteGate, what: 'update' | 'restart' = 'restart'): Refusal | null {
   if (gate.closing) return { reason: 'closing', message: 'Trace there is already quitting, restarting or installing an update.' };
-  if (gate.blocked) return { reason: 'running', message: 'Something is running there that a restart would cut off (a terminal or Round Table outside the background runner, a bot run, a sign-in, a project check, Git delivery or a backup). Finish or stop it there, then try again.' };
+  if (gate.blocked) return { reason: 'running', message: heldText(gate.blocked, 'there', what) };
   return null;
 }
 /**
@@ -37,7 +38,7 @@ export function restartRefusal(gate: RemoteGate): Refusal | null {
  * would stop (`keptStop`), only once the person who asked has confirmed that (`stopKept`), and they start again afterwards.
  */
 export function updateRefusal(gate: RemoteGate, stopKept: boolean): Refusal | null {
-  const refused = restartRefusal(gate); if (refused) return refused;
+  const refused = restartRefusal(gate, 'update'); if (refused) return refused;
   if (gate.keptStop && gate.kept > 0 && !stopKept) return { reason: 'kept', message: `${counted(gate.kept)} there ${gate.kept === 1 ? 'is' : 'are'} kept running by the background runner, which runs from a copy of Trace macOS opened in App Translocation (Trace.app was not moved to Applications): updating stops ${gate.kept === 1 ? 'it' : 'them'}. Agents start again on their conversations after the update; what was running inside a terminal does not.` };
   return null;
 }

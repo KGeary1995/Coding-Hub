@@ -78,6 +78,16 @@ also for stopped checks and commands), and each stop is noted first as `cli-stop
 
 Trace restarted and you did not expect it: `host-health.json` also has `update-downloaded` (a version, and whether a linked computer asked for it or a check found it) and `update-installing` (what started the install: "Restart and install here", "asked by linked computer <name>", or "on quit", which a window close with closing to the tray off, the tray's Quit and a Windows shutdown or sign-out all are). An install with none of these before the `host-stop` was not started by Trace's updater.
 
+### Restart and install says the update waits for something
+
+**Symptom:** "The update waits for CH2 · Fix login and a bot's run. Stop each one or let it finish, then try again."
+
+**Cause:** what it names would be cut off by the restart and not come back. Up to 1.132.0 Trace said only "Stop all running or starting channels", even when no channel held it: an automatic check after a turn (`npm test`, say) did, on Jan 1, 2027. Such a check no longer holds an update.
+
+**Fix:** stop what it names, or wait for it. A terminal channel holds an update only when the background runner does not keep it (**Settings → General**, or a copy run from source); a chat only with **Start channels again when Trace opens** off; a Round Table always. Asked for from another computer or a phone, the answer has only the kinds and how many: look at Trace there for the names.
+
+**If an automatic check did not run again after a restart:** it runs about 30 seconds after Trace opens, and not when the files are as they were at the last check, **Check the project after each agent turn** is off, or Trace ended without quitting. `due-checks-failed` in `host-health.json` means the list could not be written.
+
 ### `~/.coding-hub/crash-dumps` fills up
 
 Crash dumps stay on this computer and are never uploaded. From this version Trace removes those older than 14 days at each start (`pruneCrashDumps`, `electron/services/storage/host-health.ts`), and programs started in channels no longer inherit Trace's crash handler (`CHROME_CRASHPAD_PIPE_NAME` is removed from their environment), so an Electron or Chromium program run there no longer leaves its dumps here. Dumps from before that may belong to such programs, or to the GPU crash smoke test, and can be deleted.

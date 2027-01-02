@@ -17,16 +17,16 @@ class FakeUpdater extends EventEmitter {
 function fixture(enabled = true, platform = 'win32') {
   const directory = mkdtempSync(path.join(tmpdir(), 'hub-updates-')); directories.push(directory);
   const updater = new FakeUpdater();
-  const publish = vi.fn(); const hasSessions = vi.fn(() => false); const prepareRestart = vi.fn(async () => true);
-  const record = vi.fn(); const dependencies = { installationFailed: vi.fn(), record, version: '1.2.0', enabled, disabledReason: 'Installed Windows edition required.', storageDirectory: directory, platform, updater, publish, hasSessions, prepareRestart };
+  const publish = vi.fn(); const held = vi.fn((_where: 'here' | 'there'): string | null => null); const prepareRestart = vi.fn(async () => true);
+  const record = vi.fn(); const dependencies = { installationFailed: vi.fn(), record, version: '1.2.0', enabled, disabledReason: 'Installed Windows edition required.', storageDirectory: directory, platform, updater, publish, held, prepareRestart };
   const service = new UpdateService(dependencies);
-  return { service, updater, publish, hasSessions, prepareRestart, directory, dependencies, record };
+  return { service, updater, publish, held,prepareRestart, directory, dependencies, record };
 }
 afterEach(() => { vi.useRealTimers(); directories.splice(0).forEach((directory) => rmSync(directory, { recursive: true, force: true })); });
 describe('Windows update lifecycle', () => {
   it('installs when a linked computer asks: checks, downloads, saves without a dialog, then installs silently (no Finish page to click) and restarts after answering', async () => {
-    vi.useFakeTimers(); const { service, updater, prepareRestart, hasSessions } = fixture();
-    hasSessions.mockReturnValueOnce(true); await expect(service.remoteInstall()).rejects.toMatchObject({ code: 'ACTIVE_SESSIONS' });
+    vi.useFakeTimers(); const { service, updater, prepareRestart, held } = fixture();
+    held.mockReturnValueOnce('The update there waits for 1 channel.'); await expect(service.remoteInstall()).rejects.toMatchObject({ code: 'ACTIVE_SESSIONS', message: 'The update there waits for 1 channel.' }); expect(held).toHaveBeenCalledExactlyOnceWith('there');
     expect(await service.remoteInstall()).toMatch(/Installing Trace 1\.3\.0 there/);
     expect(updater.checkForUpdates).toHaveBeenCalled(); expect(updater.downloadUpdate).toHaveBeenCalled(); expect(prepareRestart).toHaveBeenCalledWith(true);
     expect(updater.quitAndInstall).not.toHaveBeenCalled(); vi.advanceTimersByTime(1500); expect(updater.quitAndInstall).toHaveBeenCalledWith(true, true);
@@ -68,12 +68,12 @@ describe('Windows update lifecycle', () => {
     expect(publish.mock.calls.some(([state]) => state.progress === 51)).toBe(true);
   });
   it('blocks active sessions, honors cancellation, and blocks installation when saving fails', async () => {
-    const { service, updater, hasSessions, prepareRestart } = fixture();
+    const { service, updater, held, prepareRestart } = fixture();
     await service.execute({ action: 'check' }); await service.execute({ action: 'download' });
-    hasSessions.mockReturnValue(true);
-    await expect(service.execute({ action: 'install' })).rejects.toMatchObject({ code: 'ACTIVE_SESSIONS' });
+    held.mockReturnValue('The update waits for CH1 · Shell.');
+    await expect(service.execute({ action: 'install' })).rejects.toMatchObject({ code: 'ACTIVE_SESSIONS', message: 'The update waits for CH1 · Shell.' }); expect(held).toHaveBeenCalledExactlyOnceWith('here');
     expect(prepareRestart).not.toHaveBeenCalled();
-    hasSessions.mockReturnValue(false); prepareRestart.mockResolvedValue(false);
+    held.mockReturnValue(null); prepareRestart.mockResolvedValue(false);
     expect((await service.execute({ action: 'install' })).phase).toBe('ready');
     prepareRestart.mockRejectedValue(new Error('Storage unavailable'));
     expect((await service.execute({ action: 'install' })).phase).toBe('error');
@@ -165,7 +165,7 @@ describe('Windows update lifecycle', () => {
     // Channels kept in the background runner do not hold it back on Windows; the updater's own quit handler installs.
     expect(service.quitting({ safe: true, kept: true })).toBe(false); expect(updater.autoInstallOnAppQuit).toBe(true); expect(updater.quitAndInstall).not.toHaveBeenCalled();
     expect(service.quitting({ safe: false, kept: false })).toBe(false); expect(updater.autoInstallOnAppQuit).toBe(false);
-    expect((await service.execute({ action: 'install-on-quit', enabled: false })).message).toBe('Update downloaded. Stop all channels, then restart to install.');
+    expect((await service.execute({ action: 'install-on-quit', enabled: false })).message).toBe('Update downloaded. Choose Restart and install to install it.');
     expect(service.quitting({ safe: true, kept: false })).toBe(false); expect(updater.autoInstallOnAppQuit).toBe(false);
     expect(JSON.parse(readFileSync(path.join(directory, 'updates.json'), 'utf8'))).toEqual({ automaticChecks: true, installOnQuit: false });
     expect(new UpdateService(dependencies).status().installOnQuit).toBe(false);

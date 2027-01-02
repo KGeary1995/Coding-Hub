@@ -596,8 +596,11 @@ export class PtyManager {
       update: keepsTerminals && this.keeps(run) && !run.tape?.lost ? 'Keeps running' :
         chatsResume && run.chat && !this.leadsTableOrSeat(run.session.runId) ? 'Stops and resumes conversation' : 'Blocks restart' }));
   }
-  blocksUpdate(keepsTerminals: boolean, chatsResume: boolean): boolean {
-    return [...this.runs.values()].some((run) => !(keepsTerminals && this.keeps(run) && !run.tape?.lost) && !(chatsResume && run.chat && !this.leadsTableOrSeat(run.session.runId))) || this.pending.size > 0;
+  blocksUpdate(keepsTerminals: boolean, chatsResume: boolean): boolean { return this.updateBlockers(keepsTerminals, chatsResume).length > 0; }
+  /** The channels that hold it, by these rules, so the person is told which (updates/update-holds.ts); one still starting always does. */
+  updateBlockers(keepsTerminals: boolean, chatsResume: boolean): { sessionId: string; starting: boolean }[] {
+    const running = [...this.runs.values()].filter((run) => !(keepsTerminals && this.keeps(run) && !run.tape?.lost) && !(chatsResume && run.chat && !this.leadsTableOrSeat(run.session.runId))).map((run) => run.session.sessionId);
+    return [...running.map((sessionId) => ({ sessionId, starting: false })), ...[...this.pending.keys()].filter((sessionId) => !running.includes(sessionId)).map((sessionId) => ({ sessionId, starting: true }))];
   }
   private leadsTableOrSeat(runId: string) { return this.tables.isSeated(runId) || this.tables.leads(runId) || this.chains.isSeated(runId) || this.chains.has(runId); }
   get hasHeldSessions(): boolean { return [...this.runs.values()].some((run) => this.keeps(run) && !run.finished) || this.pending.size > 0; }

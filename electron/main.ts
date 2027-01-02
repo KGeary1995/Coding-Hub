@@ -95,6 +95,7 @@ import { ChannelTools } from './services/cli/channel-tools';
 import { Drafts, type MessageDelivery } from './services/cli/drafts';
 import { EventHooks } from './services/workbench/event-hooks';
 import { AutoChecks } from './services/workbench/auto-checks';
+import { saveDueChecks, takeDueChecks } from './services/workbench/due-checks';
 import { claudeLookOnlyRules, claudeMemoryRules, claudeSafeRules, geminiSafeSettings, LOOK_ONLY_TOOLS } from '../shared/safe-actions';
 import { talksFromDiscord } from '../shared/bot-discord';
 import { UndoNotes } from './services/chat/undo-notes';
@@ -132,6 +133,7 @@ import { openTraceScreen, ScreenSharing, screenHost, type SecretCipher } from '.
 import { linkedHere, localScreenToken, saveStartEnabled, serviceWanted, shareEnabled, startEnabled } from './services/remote/screen-service-server';
 import { bundleOf, MacStartAgent, macServiceScript, traceAnswers } from './services/remote/mac-start-agent';
 import { restartRefusal, updateRefusal, type RemoteGate } from './services/updates/remote-update';
+import { channelsThroughUpdate, heldList, heldText, updateHolds, type UpdateHolds, type Work } from './services/updates/update-holds';
 import { dropControlNote, dropStartNote, saveControlNote, takeControlNote } from './services/remote/trace-control-note';
 import { hiddenStartWindow, relaunchArgs } from './relaunch-args';
 import { closingQuits, holdsQuit, neverHeldBack, quitOutcome } from './quit-plan';
@@ -216,7 +218,7 @@ let updateRestartTimer: ReturnType<typeof setTimeout> | undefined;
 /** How long Trace may refuse work as "restarting" without quitting: past Squirrel's longest wait. */
 const UPDATE_RESTART_LIMIT_MS = 10 * 60_000;
 /** The installer never closed Trace: it takes work again, and the update waits, ready, instead of "restarting" until a quit by hand. */
-function updateRestartOverdue() { if (!updateRestart || quitting) return; updateRestart = false; stopChannelsOnQuit = false; dropControlNote(storageRoot); updates?.installCalledOff(); hostHealth?.record('update-restart-overdue'); }
+function updateRestartOverdue() { if (!updateRestart || quitting) return; updateRestart = false; stopChannelsOnQuit = false; dropControlNote(storageRoot); updates?.installCalledOff(); autoChecks.resume(); hostHealth?.record('update-restart-overdue'); }
 /** A linked computer started the Mac install script here: it quits Trace once its download checks out. */
 let scriptUpdate = false;
 /** Jobs the install script would cut off do not start while it downloads; everything else keeps working. */
@@ -264,14 +266,19 @@ async function confirmCloudStart({ engine, directory, profileId, goes, uploads, 
   const { response } = await dialog.showMessageBox(parent, { type: 'question', title: terminal ? 'Cloud terminal' : 'Cloud session', message: terminal ? `Open ${provider} in the cloud?` : `Start ${provider} in the cloud?`, detail, buttons: ['Cancel', terminal ? 'Open cloud terminal' : 'Start in the cloud'], defaultId: 0, cancelId: 0 });
   return response === 1 && !parent.isDestroyed() && !updateRestart;
 }
-let busyJobs = () => manager.hasSessions;
+/** What holds an update back here (update-holds.ts), or null; only the channels, until the jobs exist. */
+let updateHeld = (): UpdateHolds | null => { const channels = heldChannels(false); return channels.length ? { channels, work: [] } : null; };
+/** The channels an update or restart would cut off, by the name the person knows: a tile's number and title, or a bot's chat. `kept`: those in the background runner run on. */
+const heldChannels = (kept: boolean) => manager.updateBlockers(kept, preference((saved) => saved.resumeOnStart !== false, true)).map(({ sessionId, starting }) => { const bot = botChats?.nameOf(sessionId); return { name: bot ? `${bot.name}’s chat` : channelLabel(sessionId), starting }; });
+/** As an error, before something that must not go on while it is held. */
+function refuseHeld(holds: UpdateHolds | null, where: 'here' | 'there') { if (holds) throw new HubError('ACTIVE_SESSIONS', heldText(holds, where)); }
 /**
  * Whether the channels the background runner keeps go on running through an update here (runnerOutlivesUpdate): Windows,
  * and a Mac unless Trace or the runner runs from App Translocation.
  */
 const keptThroughUpdate = () => Boolean(background) && runnerOutlivesUpdate(process.platform, [process.execPath, ...(background instanceof BackgroundRunner ? background.programs : [])]);
 /** What holds back a restart or update a linked computer asks for (remote-update.ts); everything, until the jobs exist. */
-let remoteGate = (): RemoteGate => ({ keptStop: false, closing: true, blocked: true, kept: 0 });
+let remoteGate = (): RemoteGate => ({ keptStop: false, closing: true, blocked: null, kept: 0 });
 /** A linked computer restarted Trace: it starts again once quit (in the tray when its window was not showing). Kept Trace open: cleared. */
 let restartAfterQuit: { hidden: boolean } | null = null;
 /** Started by Windows' installer after the person's own quit (takeUpdateStart 'quiet'): in the tray, or minimized with no tray icon. */
@@ -402,6 +409,8 @@ const autoChecks = new AutoChecks({
   canMessage: (sessionId) => { const channel = channelList().find((item) => item.sessionId === sessionId); return Boolean(channel?.running && !channelTools.waitingOf(sessionId)); },
   send: async (sessionId, text) => { await sendToChannel(sessionId, text); },
   publish: (status) => { sendToRenderer(IPC_CHANNELS.autoCheckEvent, status); },
+  // For the next start, as Trace closes. A quit before the workspace loaded leaves the last list, which was not read yet.
+  save: (due) => { if (workspaceLoaded) try { saveDueChecks(storageRoot, due); } catch { hostHealth?.record('due-checks-failed'); } },
   // Where channels share a folder, which one's turn changed the files: told by Undo's snapshots before and after it.
   turnChanged: async (sessionId, folder, since) => { const own = workspaceChannels().find((session) => session.id === sessionId); return own ? turnSnapshots.turnChanged(own, folder, since) : null; },
 });
@@ -1161,9 +1170,11 @@ async function macScriptUpdate(from: string): Promise<{ current: boolean; versio
   if (!isNewerVersion(version, app.getVersion())) return { current: true, version, message: `Trace ${app.getVersion()} there is already the latest version (the downloads page has ${version}).` };
   // The script quits Trace without asking again, so nothing may be running, and nothing may start while it downloads.
   if (updateRestart || scriptUpdate) throw new HubError('UPDATE_RUNNING', 'Trace there is already installing an update.');
-  if (busyJobs()) throw new HubError('ACTIVE_SESSIONS', 'Stop the channels, sign-ins and other jobs running there first, then try again.');
+  // An automatic check may: the script's quit is an ordinary one, which stops it and saves it for the next start.
+  refuseHeld(updateHeld(), 'there');
   if (workspaceLoaded) { await flushWorkspace(); if (!lastFlushSucceeded) throw new HubError('UPDATE_SAVE_FAILED', 'Trace there could not save its workspace. Resolve the storage issue there before updating.'); }
-  if (updateRestart || scriptUpdate || busyJobs()) throw new HubError('ACTIVE_SESSIONS', 'Something started there while Trace was saving its workspace. Stop it, then try again.');
+  if (updateRestart || scriptUpdate) throw new HubError('UPDATE_RUNNING', 'Trace there is already installing an update.');
+  refuseHeld(updateHeld(), 'there');
   // Only new jobs are refused while the script downloads: Settings, usage and the status bar keep working.
   scriptUpdate = true; let script: unknown;
   // Noted first: the script quits Trace once the new version is in place. One that gives up leaves the note to age out.
@@ -1783,6 +1794,8 @@ function quitAborted() {
   // An update's restart called off (Keep Trace open, on a Mac, where the install goes through this quit): Trace works
   // again and the update waits, ready. Windows' installer is already running by then and ends Trace itself.
   if (updateRestart && process.platform !== 'win32') { updateRestart = false; updates?.installCalledOff(); }
+  // Not while that installer is about to end Trace: what it saved is for the next start (updateRestartOverdue otherwise).
+  if (!updateRestart) autoChecks.resume();
   if (!quitAttempt) return; quitAttempt = null;
   try { saveResume(storageRoot, []); } catch { hostHealth?.record('resume-list-failed'); }
   // Nor are bots' chats asked to go on by a later start: none was cut off.
@@ -2048,7 +2061,7 @@ else app.whenReady().then(() => {
           const a = workers.get(b.id);
           if (a) resources.push({ name: b.name + ' · objective', update: 'Blocks restart', ...usage(a.pid), tokens: a.goal.usage[b.id], status: a.job?.title ?? 'Planning' });
         }
-        const holds = [bots?.objectives.running && 'Running objectives must finish or be paused.', longJobs() && 'Background work is active.', backups?.busy && 'A backup is running.'].filter((s): s is string => !!s);
+        const holds = (held => held ? heldList(held).map(h => 'An update waits for ' + h + '.') : [])(updateHeld());
         const stalls = (hostHealth?.report().stalls ?? []).slice(-8).reverse().map(s => ({ time: s.time, event: [s.side, s.kind, s.ms == null ? '' : s.ms + ' ms', s.job].filter(Boolean).join(' · ') }));
         return { resources, holds, stalls };
       },
@@ -2250,8 +2263,17 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   { const left = hermesTurns().list(); if (left.length) cancelHermes(left); }
   try { for (const { id } of claudeProfiles.forProvider('hermes').list()) { const left = hermesTurns(id).list(); if (left.length) cancelHermes(left, id); } } catch { hostHealth?.record('hermes-cancel-failed'); }
   const experiments = new Experiments(storageRoot, (id) => Boolean(storage?.history().some((run) => run.runId === id)));
-  /** The long jobs besides channels and backups that an update, a backup or a restart would cut off: one list for all three (AGENTS.md rule 9). */
-  const longJobs = () => sandboxBusy() || autoChecks.running || turnSnapshots.running || Boolean(bots?.running) || accounts.active || projectSetup.active || Boolean(projectChecks?.running) || Boolean(verification?.running) || Boolean(delivery?.running) || Boolean(taskPullRequests?.running) || Boolean(workflows?.running) || Boolean(worktrees?.active) || Boolean(tableCopies?.running) || Boolean(worktreeSetup?.running) || Boolean(remoteCopies?.running) || Boolean(cloudSessions?.changing) || Boolean(agentUpdates?.running) || Boolean(hub?.drive.converting);
+  /**
+   * The long jobs besides channels and backups that an update, a backup or a restart would cut off: one list for all three
+   * (AGENTS.md rule 9), each with its words in update-holds.ts. An objective is part of bots.running: said as itself.
+   */
+  const longWork = (): Record<Exclude<Work, 'backup'>, boolean> => { const objective = Boolean(bots?.objectives.running); return {
+    sandbox: sandboxBusy(), objective, bots: !objective && Boolean(bots?.running), signIn: accounts.active, taskPullRequest: Boolean(taskPullRequests?.running) || autoChecks.holding, delivery: Boolean(delivery?.running),
+    projectSetup: projectSetup.active, projectChecks: Boolean(projectChecks?.running), verification: Boolean(verification?.running), workflow: Boolean(workflows?.running), worktree: Boolean(worktrees?.active), worktreeSetup: Boolean(worktreeSetup?.running), tableCopy: Boolean(tableCopies?.running),
+    turnSnapshot: turnSnapshots.running, remoteCopy: Boolean(remoteCopies?.running), cloud: Boolean(cloudSessions?.changing), agentUpdate: Boolean(agentUpdates?.running), driveNotes: Boolean(hub?.drive.converting),
+  }; };
+  /** For a backup or restore. They wait for an automatic check after a turn too, which an update stops and runs again after it. */
+  const longJobs = () => autoChecks.running || Object.values(longWork()).some(Boolean);
   // A bot's chat on the Bots page is a running agent too (docs/bots.md, section 22): said by name, as it has no tile to stop.
   const readyForBackup = async () => { const chatting = botChats?.list().filter((chat) => chat.status !== 'stopped') ?? []; if (chatting.length && manager.hasSessions && manager.running().every((run) => chatting.some((chat) => chat.sessionId === run.sessionId)) && !longJobs()) throw new HubError('BACKUP_BUSY', `${chatting.length === 1 ? `${chatting[0].name || 'A bot'}’s chat is` : `${chatting.length} bots’ chats are`} running on the Bots page. Each stops by itself a few minutes after its reply ends and nothing waits for your answer; back up then.`);
     if (hub?.drive.converting) throw new HubError('BACKUP_BUSY', 'Trace is changing how the notes on Google Drive are kept. Try again once the Memory page says it is done.');
@@ -2779,10 +2801,11 @@ It runs without a shell. Save it only if you trust this program.` })).response =
   // the install folder, and a Mac's keeps running the program of the app an update replaced (runnerOutlivesUpdate; not
   // from App Translocation, where they would stop).
   // A chat does not hold an update back while restarting channels is on: the updated Trace starts it again (and asks one cut off mid-reply to go on).
-  busyJobs = () => manager.blocksUpdate(keptThroughUpdate(), preference((saved) => saved.resumeOnStart !== false, true)) || longJobs() || Boolean(backups?.busy);
+  const heldWith = (kept: boolean) => updateHolds(heldChannels(kept), { ...longWork(), backup: Boolean(backups?.busy) });
+  updateHeld = () => heldWith(keptThroughUpdate());
   // For a linked computer's Restart and Update: the runner's channels counted apart (`kept`), since a quit leaves them
   // running everywhere and only an update from App Translocation stops them (remote-update.ts).
-  remoteGate = () => ({ keptStop: Boolean(background) && !keptThroughUpdate(), closing: quitting || updateRestart || scriptUpdate, blocked: manager.blocksUpdate(Boolean(background), preference((saved) => saved.resumeOnStart !== false, true)) || longJobs() || Boolean(backups?.busy), kept: background ? manager.heldCount : 0 });
+  remoteGate = () => ({ keptStop: Boolean(background) && !keptThroughUpdate(), closing: quitting || updateRestart || scriptUpdate, blocked: heldWith(Boolean(background)), kept: background ? manager.heldCount : 0 });
   updates = new UpdateService({
     version: app.getVersion(),
     enabled: updatesEnabled(app.isPackaged, process.platform, process.resourcesPath, Boolean(process.env.PORTABLE_EXECUTABLE_DIR), macUpdates()),
@@ -2792,20 +2815,23 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     platform: process.platform,
     updater: autoUpdater,
     publish: (status) => { sendToRenderer(IPC_CHANNELS.updateStatus, status); },
-    hasSessions: () => busyJobs(),
+    held: (where) => { const holds = updateHeld(); return holds && heldText(holds, where); },
     ...(process.platform === 'darwin' ? { stage: stageMacUpdate } : {}),
-    installationFailed: () => { updateRestart = false; stopChannelsOnQuit = false; dropControlNote(storageRoot); },
+    installationFailed: () => { updateRestart = false; stopChannelsOnQuit = false; dropControlNote(storageRoot); autoChecks.resume(); },
     // Who or what started an update, for the stability record (a later look says why Trace restarted).
     record: (event, reason) => hostHealth?.record(event, reason.slice(0, 120)),
     remoteInstalling,
     prepareRestart: async (remote, stopKept) => {
-      const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${manager.hasSessions && preference((saved) => saved.resumeOnStart !== false, true) ? ` A channel shown as Keeps running works on through the restart. Any other chat stops and starts again on its conversation after it; one stopped in the middle of a reply is asked to go on.${process.platform === 'darwin' ? ' Installing can take up to a minute. Trace opens again by itself: opening it before then stops the install.' : ''}` : ' All channels must be stopped.'}${updateSummary()}${unsavedNote()}` });
+      const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${channelsThroughUpdate(manager.hasSessions, preference((saved) => saved.resumeOnStart !== false, true))}${manager.hasSessions && process.platform === 'darwin' ? ' Installing can take up to a minute. Trace opens again by itself: opening it before then stops the install.' : ''}${updateSummary()}${unsavedNote()}` });
       if (answer.response !== 0) return false;
       updateRestart = true;
       try {
         // A Mac whose kept channels a linked computer agreed may stop: only the rest holds it back, and the quit stops them
         // (saved first, so they start again on their conversations).
-        if (stopKept ? remoteGate().blocked : busyJobs()) throw new HubError('ACTIVE_SESSIONS', 'Stop all channels before restarting.');
+        const refuse = () => refuseHeld(stopKept ? remoteGate().blocked : updateHeld(), remote ? 'there' : 'here'); refuse();
+        // Automatic checks end here, with their processes, as the installer leaves no time for it; they run again after the
+        // restart, or here when it does not come. That takes a few seconds, so what holds the update is read once more.
+        await autoChecks.pause(); refuse();
         if (workspaceLoaded) { await flushWorkspace(); if (!lastFlushSucceeded) throw new HubError('UPDATE_SAVE_FAILED', 'The workspace could not be saved. Resolve the storage issue before updating.'); }
         else throw new HubError('UPDATE_SAVE_FAILED', 'Load the local workspace successfully before updating.');
         // The installer closes Trace about two seconds after it starts and then ends it by force, so nothing slow may be
@@ -2816,7 +2842,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
         if (stopKept) stopChannelsOnQuit = true;
         clearTimeout(updateRestartTimer); updateRestartTimer = setTimeout(updateRestartOverdue, UPDATE_RESTART_LIMIT_MS); updateRestartTimer.unref?.();
         return true;
-      } catch (error) { updateRestart = false; throw error; }
+      } catch (error) { updateRestart = false; autoChecks.resume(); throw error; }
     },
   });
   // A new download is served to macOS's installer afresh: what it took in before is an older one.
@@ -2849,6 +2875,8 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     const saved = workspaceLoaded || !workspace ? { sessions: [], interrupted: [] } : takeResume(storageRoot);
     const resume = saved.sessions.filter((id) => !kept.includes(id)); // One the runner kept is asked to go on only if it could not be taken up (resumeChannels): otherwise its reply never stopped.
     const interrupted = saved.interrupted.filter((id) => resume.includes(id) || kept.includes(id));
+    // The automatic checks the last quit or update stopped run once now that Trace is back.
+    if (!workspaceLoaded) autoChecks.restore(takeDueChecks(storageRoot));
     workspaceLoaded = true;
     // Only 1.20's hidden Gemini seats were saved (migrateWorkspace dropped them): no workspace is left, but its project folder is kept.
     return { workspace, info: database.info, ...(removedChannels ? { removedChannels } : {}), ...(!workspace && rootDirectory ? { rootDirectory } : {}), ...(resume.length ? { resume } : {}), ...(interrupted.length ? { interrupted } : {}), ...(kept.length ? { kept } : {}) };
@@ -3019,6 +3047,8 @@ app.on('before-quit', (event) => {
   if (tableCopies?.running) { void tableCopies.settled().then(() => app.quit()); return; }
   if (delivery?.running || workflows?.running || worktrees?.active) { quitAborted(); if (window) void dialog.showMessageBox(window, { type: 'info', message: 'Wait for the reviewed workflow or worktree operation to finish before quitting.' }); return; }
   quitting = true; quitReady = false; editorBridge.stop();
+  // Automatic checks are saved for the next start at once, then end beside the channels below (10 s at most). Already done for an update's restart.
+  const checksEnded = autoChecks.pause();
   // Try stopping again runs this again with only the stuck runs left: the list, and whether channels were kept, are the first try's.
   const first = !quitAttempt; const attempt = quitAttempt ??= { kept: false };
   // The channels running now start again on their conversations when Trace next opens, unless that is turned off.
@@ -3033,7 +3063,7 @@ app.on('before-quit', (event) => {
   let leftBehind = false;
   // Channels in the background runner keep running (Trace takes them up when it opens), unless the tray's Stop all
   // channels and quit was chosen. Bot routines too: the runner gets the final table before it is let go of. A retry finds none held (the first try let them go), so it keeps the first's answer.
-  void flushWorkspace().then(() => { if (!stopChannelsOnQuit && Boolean(background) && manager.hasHeldSessions) attempt.kept = true; return Promise.all([manager.dispose(stopChannelsOnQuit || !background), accounts.close(), stopChannelsOnQuit ? bots?.stopRunnerRoutines() : bots?.quitting()]); }).catch(() => hostHealth?.record('shutdown-stop-failed'))
+  void flushWorkspace().then(() => { if (!stopChannelsOnQuit && Boolean(background) && manager.hasHeldSessions) attempt.kept = true; return Promise.all([manager.dispose(stopChannelsOnQuit || !background), accounts.close(), checksEnded, stopChannelsOnQuit ? bots?.stopRunnerRoutines() : bots?.quitting()]); }).catch(() => hostHealth?.record('shutdown-stop-failed'))
     .then(async () => {
       // Quitting would leave these running with nothing to control them; let the person decide.
       const left = [...manager.processIds(), ...accounts.processIds()];
