@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { channelsThroughUpdate, heldText, heldList, updateHolds, WORK, type Work } from './update-holds';
+import { channelsThroughUpdate, heldText, heldList, holdsBackup, updateHolds, WORK, type Work } from './update-holds';
 
 const nothing = Object.fromEntries(Object.keys(WORK).map((key) => [key, false])) as Record<Work, boolean>;
 
@@ -19,6 +19,14 @@ describe('what holds an update', () => {
   it('has words for each kind of work, none the same', () => {
     const words = Object.keys(WORK).map((key) => heldList(updateHolds([], { ...nothing, [key]: true })!)[0]);
     expect(new Set(words).size).toBe(words.length); for (const word of words) expect(word).toMatch(/\S/);
+  });
+});
+
+describe('what a backup or restore waits for', () => {
+  const { backup: _backup, ...work } = nothing;
+  it('is a running automatic check too, which holds no update, and any of the work that does', () => {
+    expect(holdsBackup(false, work)).toBe(false); expect(holdsBackup(true, work)).toBe(true); expect(updateHolds([], nothing)).toBeNull();
+    for (const kind of Object.keys(work)) expect(holdsBackup(false, { ...work, [kind]: true }), kind).toBe(true);
   });
 });
 

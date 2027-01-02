@@ -133,7 +133,8 @@ import { openTraceScreen, ScreenSharing, screenHost, type SecretCipher } from '.
 import { linkedHere, localScreenToken, saveStartEnabled, serviceWanted, shareEnabled, startEnabled } from './services/remote/screen-service-server';
 import { bundleOf, MacStartAgent, macServiceScript, traceAnswers } from './services/remote/mac-start-agent';
 import { restartRefusal, updateRefusal, type RemoteGate } from './services/updates/remote-update';
-import { channelsThroughUpdate, heldList, heldText, updateHolds, type UpdateHolds, type Work } from './services/updates/update-holds';
+import { channelsThroughUpdate, heldList, heldText, holdsBackup, updateHolds, type UpdateHolds, type Work } from './services/updates/update-holds';
+import { UpdateRestart } from './services/updates/update-restart';
 import { dropControlNote, dropStartNote, saveControlNote, takeControlNote } from './services/remote/trace-control-note';
 import { hiddenStartWindow, relaunchArgs } from './relaunch-args';
 import { closingQuits, holdsQuit, neverHeldBack, quitOutcome } from './quit-plan';
@@ -213,12 +214,21 @@ const production = process.argv.includes('--production') || app.isPackaged;
 let window: BrowserWindow | null = null;
 let quitting = false;
 let updateRestart = false;
-/** Ends a restart to install that never came (updateRestartOverdue). */
-let updateRestartTimer: ReturnType<typeof setTimeout> | undefined;
-/** How long Trace may refuse work as "restarting" without quitting: past Squirrel's longest wait. */
-const UPDATE_RESTART_LIMIT_MS = 10 * 60_000;
-/** The installer never closed Trace: it takes work again, and the update waits, ready, instead of "restarting" until a quit by hand. */
-function updateRestartOverdue() { if (!updateRestart || quitting) return; updateRestart = false; stopChannelsOnQuit = false; dropControlNote(storageRoot); updates?.installCalledOff(); autoChecks.resume(); hostHealth?.record('update-restart-overdue'); }
+/** Sets and ends `updateRestart`: the steps before an update's restart, and the ways it is called off. */
+const restartForUpdate = new UpdateRestart({
+  platform: process.platform, get restarting() { return updateRestart; }, set restarting(value) { updateRestart = value; }, quitting: () => quitting,
+  pause: () => autoChecks.pause(), resume: () => autoChecks.resume(),
+  saveWorkspace: async () => { if (!workspaceLoaded) return null; await flushWorkspace(); return lastFlushSucceeded; },
+  drain: async () => {
+    // The installer closes Trace about two seconds after it starts and then ends it by force, so nothing slow may be
+    // left for quitting: memory summaries of sessions that just ended are saved now, while Trace is still running.
+    await autoMemory?.drain(10000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
+    // Then those summaries (and other notes still on their way) reach Drive for the other computers.
+    await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
+  },
+  stopKept: () => { stopChannelsOnQuit = true; }, clear: () => { stopChannelsOnQuit = false; dropControlNote(storageRoot); },
+  ready: () => updates?.installCalledOff(), record: () => hostHealth?.record('update-restart-overdue'),
+});
 /** A linked computer started the Mac install script here: it quits Trace once its download checks out. */
 let scriptUpdate = false;
 /** Jobs the install script would cut off do not start while it downloads; everything else keeps working. */
@@ -1791,11 +1801,8 @@ let quitAttempt: { kept: boolean } | null = null;
 function quitAborted() {
   // A quit called off (a Restart's, or an update's) happens later or not at all: no notice, nothing to start hidden for.
   dropControlNote(storageRoot); dropHiddenStart(storageRoot); stopChannelsOnQuit = false; restartAfterQuit = null; remoteRestarting = false;
-  // An update's restart called off (Keep Trace open, on a Mac, where the install goes through this quit): Trace works
-  // again and the update waits, ready. Windows' installer is already running by then and ends Trace itself.
-  if (updateRestart && process.platform !== 'win32') { updateRestart = false; updates?.installCalledOff(); }
-  // Not while that installer is about to end Trace: what it saved is for the next start (updateRestartOverdue otherwise).
-  if (!updateRestart) autoChecks.resume();
+  // An update's restart goes with it on a Mac, not on Windows, and automatic checks run again.
+  restartForUpdate.quitCalledOff();
   if (!quitAttempt) return; quitAttempt = null;
   try { saveResume(storageRoot, []); } catch { hostHealth?.record('resume-list-failed'); }
   // Nor are bots' chats asked to go on by a later start: none was cut off.
@@ -2273,7 +2280,7 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     turnSnapshot: turnSnapshots.running, remoteCopy: Boolean(remoteCopies?.running), cloud: Boolean(cloudSessions?.changing), agentUpdate: Boolean(agentUpdates?.running), driveNotes: Boolean(hub?.drive.converting),
   }; };
   /** For a backup or restore. They wait for an automatic check after a turn too, which an update stops and runs again after it. */
-  const longJobs = () => autoChecks.running || Object.values(longWork()).some(Boolean);
+  const longJobs = () => holdsBackup(autoChecks.running, longWork());
   // A bot's chat on the Bots page is a running agent too (docs/bots.md, section 22): said by name, as it has no tile to stop.
   const readyForBackup = async () => { const chatting = botChats?.list().filter((chat) => chat.status !== 'stopped') ?? []; if (chatting.length && manager.hasSessions && manager.running().every((run) => chatting.some((chat) => chat.sessionId === run.sessionId)) && !longJobs()) throw new HubError('BACKUP_BUSY', `${chatting.length === 1 ? `${chatting[0].name || 'A bot'}’s chat is` : `${chatting.length} bots’ chats are`} running on the Bots page. Each stops by itself a few minutes after its reply ends and nothing waits for your answer; back up then.`);
     if (hub?.drive.converting) throw new HubError('BACKUP_BUSY', 'Trace is changing how the notes on Google Drive are kept. Try again once the Memory page says it is done.');
@@ -2817,32 +2824,17 @@ It runs without a shell. Save it only if you trust this program.` })).response =
     publish: (status) => { sendToRenderer(IPC_CHANNELS.updateStatus, status); },
     held: (where) => { const holds = updateHeld(); return holds && heldText(holds, where); },
     ...(process.platform === 'darwin' ? { stage: stageMacUpdate } : {}),
-    installationFailed: () => { updateRestart = false; stopChannelsOnQuit = false; dropControlNote(storageRoot); autoChecks.resume(); },
+    installationFailed: () => restartForUpdate.failed(),
     // Who or what started an update, for the stability record (a later look says why Trace restarted).
     record: (event, reason) => hostHealth?.record(event, reason.slice(0, 120)),
     remoteInstalling,
     prepareRestart: async (remote, stopKept) => {
       const answer = remote ? { response: 0 } : await dialog.showMessageBox(window!, { type: 'question', buttons: ['Restart and install', 'Cancel'], defaultId: 1, cancelId: 1, title: 'Install update', message: 'Save your workspace and restart Trace?', detail: `Local settings, history, rules, and memory remain in ~/.coding-hub.${channelsThroughUpdate(manager.hasSessions, preference((saved) => saved.resumeOnStart !== false, true))}${manager.hasSessions && process.platform === 'darwin' ? ' Installing can take up to a minute. Trace opens again by itself: opening it before then stops the install.' : ''}${updateSummary()}${unsavedNote()}` });
       if (answer.response !== 0) return false;
-      updateRestart = true;
-      try {
-        // A Mac whose kept channels a linked computer agreed may stop: only the rest holds it back, and the quit stops them
-        // (saved first, so they start again on their conversations).
-        const refuse = () => refuseHeld(stopKept ? remoteGate().blocked : updateHeld(), remote ? 'there' : 'here'); refuse();
-        // Automatic checks end here, with their processes, as the installer leaves no time for it; they run again after the
-        // restart, or here when it does not come. That takes a few seconds, so what holds the update is read once more.
-        await autoChecks.pause(); refuse();
-        if (workspaceLoaded) { await flushWorkspace(); if (!lastFlushSucceeded) throw new HubError('UPDATE_SAVE_FAILED', 'The workspace could not be saved. Resolve the storage issue before updating.'); }
-        else throw new HubError('UPDATE_SAVE_FAILED', 'Load the local workspace successfully before updating.');
-        // The installer closes Trace about two seconds after it starts and then ends it by force, so nothing slow may be
-        // left for quitting: memory summaries of sessions that just ended are saved now, while Trace is still running.
-        await autoMemory?.drain(10000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
-        // Then those summaries (and other notes still on their way) reach Drive for the other computers.
-        await hub?.drain(5000)?.catch(() => hostHealth?.record('shutdown-stop-failed'));
-        if (stopKept) stopChannelsOnQuit = true;
-        clearTimeout(updateRestartTimer); updateRestartTimer = setTimeout(updateRestartOverdue, UPDATE_RESTART_LIMIT_MS); updateRestartTimer.unref?.();
-        return true;
-      } catch (error) { updateRestart = false; autoChecks.resume(); throw error; }
+      // A Mac whose kept channels a linked computer agreed may stop: only the rest holds it back, and the quit stops them
+      // (saved first, so they start again on their conversations).
+      await restartForUpdate.prepare(() => refuseHeld(stopKept ? remoteGate().blocked : updateHeld(), remote ? 'there' : 'here'), stopKept);
+      return true;
     },
   });
   // A new download is served to macOS's installer afresh: what it took in before is an older one.

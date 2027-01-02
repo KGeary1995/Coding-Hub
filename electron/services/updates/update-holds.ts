@@ -34,6 +34,8 @@ export function updateHolds(channels: HeldChannel[], work: Record<Work, boolean>
   const held = (Object.keys(WORK) as Work[]).filter((kind) => work[kind]);
   return channels.length || held.length ? { channels, work: held } : null;
 }
+/** What a backup or restore waits for besides channels: the same work, and an automatic check after a turn, which would write into what it copies. */
+export function holdsBackup(checkRunning: boolean, work: Record<Exclude<Work, 'backup'>, boolean>): boolean { return checkRunning || Object.values(work).some(Boolean); }
 /** Each thing that holds it. `there`: for another computer or a phone, which get kinds and counts, never a channel's name. */
 export function heldList({ channels, work }: UpdateHolds, where: 'here' | 'there' = 'here'): string[] {
   const starting = channels.filter((channel) => channel.starting).length; const running = channels.length - starting;
