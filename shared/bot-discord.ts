@@ -209,15 +209,15 @@ export const discordMarker = (name: string) => `[Discord · ${name.replace(/[[\]
 /** Whether a turn's marker is a Discord message's: a daily review's turn is strict too. */
 export const fromDiscord = (marker: string) => marker.startsWith('[Discord · ');
 /** What a message in a bot's channel asks of Trace itself, not of the agent. */
-export type DiscordCommand = { kind: 'help' | 'status' | 'pause' | 'resume' | 'resume-all' | 'stop' } | { kind: 'run'; routine: string | null };
+export type DiscordCommand = { kind: 'help' | 'status' | 'team' | 'pause' | 'resume' | 'resume-all' | 'stop' } | { kind: 'run'; routine: string | null };
 /**
- * A command, read by Trace (no agent call): the whole message is `help`, `status`, `pause`, `resume`, `resume all`, `stop`
+ * A command, read by Trace (no agent call): the whole message is `help`, `status`, `team`, `pause`, `resume`, `resume all`, `stop`
  * or `run` (a leading `/` or `!` allowed, any case), or `run <routine>` naming one of the bot's routines exactly (any case).
  * Anything else, "run the tests please" included when no routine has that name, is a message to the bot.
  */
 export function discordCommand(text: string, routines: readonly string[]): DiscordCommand | null {
   const words = text.trim().replace(/^[/!]/, '').replace(/\s+/g, ' '); const lower = words.toLowerCase();
-  if (lower === 'help' || lower === 'status' || lower === 'pause' || lower === 'resume' || lower === 'stop') return { kind: lower as 'help' | 'status' | 'pause' | 'resume' | 'stop' };
+  if (lower === 'help' || lower === 'status' || lower === 'team' || lower === 'pause' || lower === 'resume' || lower === 'stop') return { kind: lower };
   if (lower === 'resume all') return { kind: 'resume-all' };
   if (lower === 'run') return { kind: 'run', routine: null };
   if (!lower.startsWith('run ')) return null; const name = words.slice(4).trim().replace(/^["“](.*)["”]$/, '$1').toLowerCase();

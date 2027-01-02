@@ -23,7 +23,8 @@ describe('what a run kept through an update of Trace was not given', () => {
   it('covers every skill and tool Trace gives an agent as it starts', () => {
     const root = path.join(__dirname, '..'); const names = (file: string) => [...fs.readFileSync(path.join(root, 'electron/services/hub', file), 'utf8').matchAll(/\{ name: '([a-z_]+)', description:/g)].map((match) => match[1]);
     expect(fs.readdirSync(path.join(root, 'skills'), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name)).toEqual(['watch-and-listen']);
-    expect(names('channel-server.ts')).toEqual(['list_channels', 'read_channel', 'send_to_channel', 'wait_for_channel', 'list_bots', 'message_bot', 'read_bot', 'wait_for_bot', 'list_tasks', 'add_task', 'update_task']);
+    // The second list_bots and read_bot are a team lead's, in its own chat. No entry: one kept from before is started again, as its launch stamp is another (BotService.launchStamp).
+    expect(names('channel-server.ts')).toEqual(['list_channels', 'read_channel', 'send_to_channel', 'wait_for_channel', 'list_bots', 'message_bot', 'read_bot', 'wait_for_bot', 'list_bots', 'read_bot', 'list_tasks', 'add_task', 'update_task']);
     expect(names('memory-server.ts')).toEqual(['memory_context', 'read_memory', 'write_handoff', 'list_decisions', 'retire_decision', 'list_open_items', 'resolve_open_item']);
   });
 });

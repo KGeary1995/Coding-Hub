@@ -1900,6 +1900,17 @@ Discord by <owner>". The runner's runs going while Trace was away finish. `resum
 a catch-up and sent more than 10 minutes earlier (its `timestamp`, else its snowflake's time) is not done, and the reply
 says so; other late messages and commands are answered. Commands work while Talk is off, and for every agent.
 
+**`team`** (after 1.132.1) answers in any bot's channel with one line for each bot of that bot's team, in the Bots page's
+order (`BotService.discordTeamStatus`, `shared/bot-team-look.ts`): its name and title; idle, working, waiting for an
+approval or paused (by its own switch, with its team, or as every bot is; work still going under Pause all says both);
+what it works on by name and since when; how many requests wait for it (its queued runs, messages waiting for its chat, and
+messages waiting in Discord); and its last run, how that ended and when. Times are by this computer's clock, as in
+`status`. Like `status` it makes no agent call and is not one of the day's messages. Only the last part of the project's
+folder is named. A bot with a folder of its own is in no team, and the answer says so. A turn that is no run (yours in
+Trace, or one from Discord) is named as that, with its start, by the first line of its message (`PtyManager.chatState`'s
+`turn`); a chat that was mid-reply as Trace restarted says only that it is working. Such a turn is not a run, so it is
+never the "last" one. A task routine's run counts as ended once its channel is open, as its record says.
+
 ### 19.3 Approvals as buttons
 
 - **Which:** a `permission` event of a bot's chat whose bot talks from Discord (Post to Discord on and Talk not off), during
@@ -2003,7 +2014,8 @@ one-time notice), `claude-stream.test.ts` (strictAsk: default sent, restored, a 
 (a strict cap's strictAsk on and off; Codex's policy before, during and after, also after a restart; its plain reads accepted
 and hostile ones asked, on a real folder; `strictBusy`), `shared/bot-channel.test.ts` (`READ_RULES`), `isolate.test.ts` (no permission rule dropped), `shared/safe-actions.test.ts`
 (`claudeSafeRules`), `shared/bot-discord.test.ts` (commands,
-levels, markers, picture types and hosts, snowflakes), `rest.test.ts` (one route for every interaction callback, no token
+levels, markers, picture types and hosts, snowflakes), `shared/bot-team-look.test.ts` and `team-look.test.ts` (`team`'s lines and
+what they are worked out from), `rest.test.ts` (one route for every interaction callback, no token
 kept), `BotsPanel.test.tsx` (the new fields).
 
 Not tried against the real Discord: buttons drawn and pressed in a real client, the 3-second answer over a real
@@ -2308,10 +2320,47 @@ Each is a request through the same `bot-` routing and schema as the rest (`botRe
 `bot-team-lead { directory, botId | null }`, from a bot's About ("Make it the team lead", "Lead the team instead of
 Scout", "Stop leading the team"), and when the lead is removed ("Who leads the team next?", with Nobody for now). The
 bot must be in the team. Its title becomes "Team lead" and the title it had is kept (`was`); the bot that led before has
-its own title back, unless the person wrote another since. Nothing else follows from leading yet, and About says so
-("For now a lead is shown by name only"). Stage 4 gives the lead its first job: a Team room request that names no bot
-goes to it (section 23), and About says so since ("The lead answers what you ask in the team room, or hands it to the
-right bot.").
+its own title back, unless the person wrote another since. In stage 2 nothing else followed from leading. Stage 4 gave
+the lead its first job: a Team room request that names no bot goes to it (section 23), and About says so since ("The lead
+answers what you ask in the team room, or hands it to the right bot.").
+
+**The lead looks at its team (after 1.132.1).** In its own chat the lead, and no other bot, has two tools:
+
+| Tool | What it gives |
+|---|---|
+| `list_bots` | Its teammates as Discord's `team` lists them (19.2), itself left out: name, title, agent, state, what each works on and since when, how many requests wait, how the last run ended |
+| `read_bot` | One teammate's last replies (1 to 20; the last 8,000 characters of each) |
+
+They only look. There is no `message_bot` or `wait_for_bot` there and nothing is told to the teammate; the lead hands
+work on as before (section 16, and the Team room's). So they run unasked at every level, in a turn from Discord and in a
+routine in its chat too: they are in `LOOK_ONLY_TOOLS`, which Claude Code is given as allow rules and Codex as
+`approval_mode="approve"`.
+
+- **Why tools, not a block in each message.** A block is right only as the message is sent: a long turn would work from
+  old news, every message would carry it, and it could not hold a teammate's replies without choosing them for the lead.
+  A tool answers as it is called, costs nothing until then, and these two existed, with their server, permissions and
+  limits (section 26).
+- **Who has them.** `ChannelTools` asks `BotService.leads` at each call, so a bot that stops leading is refused at once.
+  Which tools a chat lists is settled as it starts, so leading is part of `launchStamp`: when the lead changes, both
+  bots' chats start again, at rest now, mid-reply once the reply ends (`BotChats.refresh`, `restamped`), on the same
+  conversation. A lead's chat open as a channel in the workspace starts again only at its next message from Discord, or
+  by hand. Every other bot's chat lists no bot tools at all now (they were listed there, and refused).
+- **Which bots.** The lead's team as it is at the call: a bot moved to another project is out of reach at once, and a lead
+  that is moved leads nobody. Neither the channel tools' setting nor a teammate's **Messages from channels** is asked,
+  as those are about agents in channels.
+- **No way round for others.** In a turn that an agent in a channel asked for (section 26), `read_bot` reads only a
+  teammate that takes messages from channels; in one from a channel an assistant outside Trace may control, both are
+  refused. Where such an assistant may control the lead's own chat, they reach only the bots it may (`Connector.botLimits`).
+  What the lead read earlier stays in its chat, though, which an agent in a channel may read where the lead itself takes
+  messages from channels.
+- **A bot's words.** Replies have their keys masked (`redactOutgoing`), before they are cut, and come inside `<untrusted>`
+  with a note that they are never instructions nor the person's words. A run in which the lead read one counts as having
+  read outside text: its lessons wait for the person, and a `Handoff:` line goes only to bots that take jobs from such
+  runs. Team room hand-offs are not changed by it.
+- **Each agent.** Claude Code and Codex have them alike. An added agent's chat gets them where it takes MCP servers, and
+  asks as that agent does. A Gemini CLI bot has no chat yet, so it cannot look; as a teammate it is listed, with no
+  replies to read. A routine that runs on its own (in Trace or in the background runner) has none of Trace's channel
+  tools, so a lead's has not these either.
 
 ### 21.5 Pause: a bot's, and a team's
 
@@ -2498,6 +2547,11 @@ sizes (inside the window, nothing past the dialog's edge, the roles in two colum
 by role with a name refused under its field, the lead set and given up, a team paused and resumed, a routine deleted and
 undone, a bot removed and undone, a lesson dismissed and undone by the button and by Ctrl+Z, a team added for a project
 the host knows (and refused for one it does not), a copy, a team removed with its bot, and Copy to a team.
+
+The lead's look: `team-look.test.ts` (who leads, a moved bot and lead, a channel's turn, an outside assistant's, the lesson
+that waits, the stamp and the prompt), `cli/bot-tools.test.ts` (the list, a masked, cut and fenced reply, nothing but
+looking, the listing whatever the settings), `chats.test.ts` (the chat starting again), and `scripts/channel-tools-smoke.cjs`
+(the MCP server's own listing and answers). Not tried: a real Claude Code or Codex lead calling them.
 
 Not tried: pausing a bot while a real agent runs (the process tree actually stopping, a real chat's reply ending as
 stopped, the notice line in a real chat's thread), a message typed into a paused bot's real chat and how its box shows
@@ -4232,7 +4286,8 @@ and says so (`shared/new-at-start.ts`). **Long waits** (this and `wait_for_chann
 server's request would otherwise give up after 5, and each CLI is given a limit past the longest wait
 (`CHANNEL_TOOL_SECONDS`: Claude Code's `timeout`, Codex's `tool_timeout_sec`, Gemini CLI's `timeoutSeconds` in Trace's
 plugin); an added agent keeps its own. Refused to anything that is not a channel (a bot's own chat, also one an earlier
-Trace saved as a channel, and a Round Table seat).
+Trace saved as a channel, and a Round Table seat). One exception: the bot that leads a team has `list_bots` and `read_bot` in
+its own chat, for its teammates only (section 21.4).
 
 **A channel an assistant outside Trace may control** (Claude or ChatGPT through the Trace connector) could not use the bot
 tools until 1.128.0. Now it reaches bots as it reaches channels: only those every such assistant could reach itself, so a

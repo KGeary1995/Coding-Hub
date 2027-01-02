@@ -33,6 +33,8 @@ export interface BotChatsHost {
   /** The project folder of its team (BotTeams.teamFolder: the main checkout for a bot in a copy); null for a bot in no project. */
   teamFolder(bot: Bot): string | null;
   profileOf(bot: Bot): string | null;
+  /** Whether its running chat was set up otherwise than it would be now (BotService.launchStamp): it leads its team since, or no longer. */
+  restamped?(bot: Bot): boolean;
   /** Whether a session is a channel of the saved workspace (a bot chat open as a tile is the window's). */
   inWorkspace(sessionId: string): boolean;
   /**
@@ -185,6 +187,8 @@ export class BotChats {
       return { botId: chat.botId, name: bot?.name ?? '', sessionId: chat.sessionId, team: bot ? teamKey(this.host.teamFolder(bot)) : '', status: chat.status, runId: chat.runId, config: chat.status === 'stopped' ? null : chat.config, cwd: chat.cwd, resumed: chat.resumed,
         busy: Boolean(state?.turnOpen), waiting: chat.waiting, queued: chat.queue.length, error: chat.error, saved: Boolean(this.saved.chats[chat.botId]) }; });
   }
+  /** How many messages wait for a bot's chat to be free (`say`), for its team's list. */
+  queuedFor(sessionId: string): number { return this.chats.get(sessionId)?.queue.length ?? 0; }
   /** Whether this session is a bot's chat the host runs (or ran): its events are routed here. */
   owns(sessionId: string) { return this.chats.has(sessionId); }
   /** Every bot's chat there can be (not a Gemini CLI bot's), running or not: a phone may read, follow and answer each as a channel's chat. */
@@ -599,9 +603,9 @@ export class BotChats {
       chat.stale = true;
     }
   }
-  /** Whether the chat's run was started on another agent, model, level or folder than its bot has now. */
+  /** Whether the chat's run was started on another agent, model, level or folder than its bot has now, or set up otherwise (`restamped`). */
   private outdated(chat: Chat, bot: Bot): boolean {
-    if (!chat.config) return false; const config = chat.config as RunConfig; const level = config.permissions ?? 'ask';
+    if (!chat.config) return false; if (this.host.restamped?.(bot)) return true; const config = chat.config as RunConfig; const level = config.permissions ?? 'ask';
     let cwd = chat.cwd; try { cwd = this.host.folderOf(bot); } catch { /* As it runs. */ }
     return config.engine !== bot.engine.engine || (config.model ?? '') !== bot.engine.model || (config.effort ?? config.reasoningEffort ?? undefined) !== bot.engine.effort || level !== bot.permissions || (bot.engine.engine === 'custom' && config.agentId !== bot.engine.agent) || !sameFolder(chat.cwd, cwd);
   }

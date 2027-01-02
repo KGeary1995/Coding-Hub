@@ -212,6 +212,8 @@ interface ManagedRun {
   chat?: ChatStream;
   /** A chat run was sent a message and has not ended that turn yet (its `done` has not come). */
   turnOpen?: boolean;
+  /** When that turn's message was sent and its first line, which says whose it is (chatState); none for a turn taken up from the runner. */
+  turnFrom?: { at: string; head: string };
   /** The level a terminal was started at: what its CLI runs at until it is started again. */
   launchLevel?: PermissionLevel;
   /** The level the person set, while a bot routine's turn runs this chat at less (capTurn): it goes back to it when the turn ends. */
@@ -964,7 +966,7 @@ export class PtyManager {
       else if (event.type === 'permission-done') run.open?.delete(event.requestId);
       else if (event.type === 'done' && run.open?.size) { const still = new Set(event.open ?? []); for (const id of [...run.open.keys()]) if (!still.has(id)) run.open.delete(id); }
       // A Hermes turn's end is its prompt's answer (hermesTurn): a `done` also ends each message only waiting behind it.
-      if (event.type === 'done') { run.turnOpen = false; run.stopped = false; if (!run.hermesSession) { run.turnEnded?.(); run.turnEnded = undefined; } this.turnCapEnded(run); }
+      if (event.type === 'done') { run.turnOpen = false; run.turnFrom = undefined; run.stopped = false; if (!run.hermesSession) { run.turnEnded?.(); run.turnEnded = undefined; } this.turnCapEnded(run); }
       try { this.dependencies.onChat?.(run.owner, { sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); }
       // After the window has it, so a reply that ends a round reaches the window before the next round starts.
       if (event.type !== 'permission') { try { this.tables.observe({ sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } try { this.chains.observe({ sessionId, runId, event }); } catch { this.dependencies.onEventError?.(); } }
@@ -1033,6 +1035,7 @@ export class PtyManager {
     // Codex takes its policy only as a turn starts: a message from Discord never joins one under way (one it began by itself too), which runs at the person's level. Before any cap is changed, so that turn goes on as it was.
     const strict = cap?.strict && text.includes(cap.marker) || [...this.lateCaps.get(id) ?? []].some(([marker, late]) => late.strict && text.includes(marker));
     if (strict && this.strictBusy(id)) throw new HubError('STRICT_BUSY', 'Codex is working in this chat, so the message from Discord was not sent. Send it again once it has finished.');
+    if (!run.turnOpen) run.turnFrom = { at: new Date().toISOString(), head: text.trimStart().split('\n', 1)[0].slice(0, 200) };
     if (cap && !cap.sent && !cap.table && Date.now() > cap.until) { this.rememberCap(id, { ...cap, prior: undefined }); if (cap.prior) this.caps.set(id, cap.prior); else this.caps.delete(id); }
     if (!this.caps.has(id) || !text.includes(this.caps.get(id)!.marker)) { const late = [...this.lateCaps.get(id) ?? []].find(([marker]) => text.includes(marker)); if (late) this.capTurn(id, late[1].level, late[0], undefined, late[1].strict, late[1].alone); }
     // The first message after a turn nobody was asked in: that turn's hold ends, and the chat is at the person's level again before a cap of this message's own. In a turn Claude began itself, it ends with that turn.
@@ -1252,10 +1255,10 @@ export class PtyManager {
   seatedAtTable(sessionId: string): boolean { const run = this.runs.get(sessionId); return Boolean(run && this.leadsTableOrSeat(run.session.runId)); }
   /** Stops the reply under way in a chat, as its Stop does, when one is (Discord's stop, docs/bots.md section 19): whether there was one. */
   interruptTurn(sessionId: string, by: StopBy = 'discord'): boolean { const run = this.runs.get(sessionId); if (!run?.chat || run.finished || !run.turnOpen) return false; run.stopped = true; run.chat.interrupt(by); return true; }
-  /** A running chat's run, whether a turn is under way, and whether it waits on the person (an approval or a question); null when no chat runs there. */
-  chatState(sessionId: string): { runId: string; turnOpen: boolean; awaiting: boolean; restarted?: true } | null {
+  /** A running chat's run, whether a turn is under way (`turn`: since when, and its message's first line, when Trace saw it start), and whether it waits on the person (an approval or a question); null when no chat runs there. */
+  chatState(sessionId: string): { runId: string; turnOpen: boolean; awaiting: boolean; turn?: { at: string; head: string }; restarted?: true } | null {
     const run = this.runs.get(sessionId); if (!run?.chat || run.finished || run.stopping) return null;
-    return { runId: run.session.runId, turnOpen: run.turnOpen === true, awaiting: run.chat.awaiting?.() === true || Boolean(run.open?.size), ...(run.session.restarted ? { restarted: true as const } : {}) };
+    return { runId: run.session.runId, turnOpen: run.turnOpen === true, awaiting: run.chat.awaiting?.() === true || Boolean(run.open?.size), ...(run.turnOpen && run.turnFrom ? { turn: run.turnFrom } : {}), ...(run.session.restarted ? { restarted: true as const } : {}) };
   }
   /**
    * A window that loaded again while a bot's chat ran on (HOST_OWNER: a reload does not stop it) has nothing of its

@@ -37,6 +37,8 @@ export interface TalkHost {
   paused(botId: string): 'bot' | 'team' | 'all' | null;
   /** The bot in a few plain lines: its state, last and next run. */
   status(botId: string): string;
+  /** Its team's bots, a line each: what each does, what waits for it, and how its last run ended. */
+  team(botId: string): string;
   /** Whether a routine (or a job from another bot) runs in this chat now, so its approvals go to Discord too. */
   routineIn(sessionId: string): boolean;
   /** Answers an approval (PtyManager.chatRemote); throws HubError when it was answered already or the chat ended. */
@@ -451,12 +453,16 @@ export class DiscordTalk {
     if (answered) this.host.notify(`${allow ? option !== undefined ? 'Answered' : 'Approved' : 'Declined'} from Discord`, `${approval.bot}: ${approval.what}${option !== undefined ? ` → ${option}` : ''}`);
   }
 
+  /** How many owners' messages wait for this bot (its chat is busy, say), for its team's list. */
+  waitingFor(botId: string) { return this.waiting.get(botId)?.length ?? 0; }
+
   // ---- Commands ----
   private async command(bot: TalkBot, command: DiscordCommand, late: boolean, by: string): Promise<string> {
     const name = plain(bot.name); const before = late ? `${AWAY} ` : '';
     try {
       if (command.kind === 'help') return this.help(bot);
       if (command.kind === 'status') return `${before}${this.host.status(bot.id)}\nMessages from Discord today: ${this.port.turnsToday(bot.id)} of ${DISCORD_TURNS_PER_DAY}.`;
+      if (command.kind === 'team') return `${before}${this.host.team(bot.id)}`;
       if (command.kind === 'pause') { const after = await this.host.pause(bot.id, true); return `${before}${name} is paused: ${pausedWorkWords(after || undefined)}, and it runs nothing and takes no messages until you send resume.`; }
       if (command.kind === 'resume') { await this.host.pause(bot.id, false); return this.host.paused(bot.id) === 'team' ? `${before}${name} is resumed, but ${bot.team ? `its team, ${plain(bot.team.name)},` : 'its team'} is still paused. Resume the team on the Bots page in Trace, or on the phone.` : `${before}${name} is on again.`; }
       if (command.kind === 'resume-all') { await this.host.resumeAll(); return `${before}Every bot is on again.`; }
@@ -469,7 +475,7 @@ export class DiscordTalk {
   private help(bot: TalkBot) {
     const name = plain(bot.name); const talks = talksFromDiscord(bot.discord) && !this.refusal(bot);
     return [talks ? `Write to ${name} here and it answers here. It works at ${discordLevelWords(bot.engine, discordLevel(bot.discord, bot.permissions ?? 'ask'))}.${bot.engine === 'claude' ? ' Trace’s safe commands (npm test, build and the like) are not allowed unasked while you can talk to it here.' : ''} An approval nobody answers counts as No after ${approvalMinutes(bot.discord)} minutes.` : `Messages here don’t go to ${name}${this.refusal(bot) ? '' : ' (Talk to this bot from Discord is off in its settings)'}.`,
-      'Commands: **run** <routine> · **pause** · **resume** · **resume all** · **stop** (pauses every bot and stops what they are doing) · **status** · **help**',
+      'Commands: **run** <routine> · **pause** · **resume** · **resume all** · **stop** (pauses every bot and stops what they are doing) · **status** · **team** (what each bot of its team is doing) · **help**',
       (bot.routines ?? []).length ? `Routines: ${bot.routines!.map(plain).join(', ')}.` : ''].filter(Boolean).join('\n');
   }
   /**

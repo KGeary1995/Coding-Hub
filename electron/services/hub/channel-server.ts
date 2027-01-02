@@ -1,7 +1,8 @@
 // Standalone local MCP process launched by the user's CLI (1.33.0): the channel tools. Unlike the memory server it talks
 // to Trace, over the loopback address Trace gave this run (CODING_HUB_CHANNEL_TOOLS_URL, or for Codex the private file
 // CODING_HUB_CHANNEL_TOOLS_FILE names: channel-address.ts), which says which run asks.
-// It also serves the task tools; each group is listed only while its setting is on (Trace says which, `tools`).
+// It also serves the task tools; each group is listed only while its setting is on (Trace says which, `tools`), and to a
+// bot that leads its team, in its own chat, the two that look at its teammates.
 import readline from 'node:readline';
 import { channelToolsAddress } from './channel-address';
 
@@ -24,6 +25,11 @@ const BOT_TOOLS = [
   { name: 'message_bot', description: 'Send one of your project\'s bots a message. It works on it as a run of its own, with nobody asked: it can read the project and answer, and whatever would need an approval (a change, most commands) is declined. One that list_bots says changes files for you also edits, runs the checks and commits, in its own copy of the project. It is told it comes from an agent in your channel, not from the person, so it is no approval of theirs. When the person asked you to tell a bot something for them (an answer, a yes), set as_person: Trace shows them your text, and only they can send it, as their own message.', inputSchema: { type: 'object', properties: { bot, text: { type: 'string', minLength: 1, maxLength: 2000 }, as_person: { type: 'boolean', description: 'Ask the person to send it as their own message. Default false.' } }, required: ['bot', 'text'], additionalProperties: false } },
   { name: 'read_bot', description: 'Read the last replies in a bot\'s chat, when it takes messages from you.', inputSchema: { type: 'object', properties: { bot, replies: { type: 'integer', minimum: 1, maximum: 20, description: 'How many of its last replies. Default 1.' } }, required: ['bot'], additionalProperties: false } },
   { name: 'wait_for_bot', description: 'Wait until a bot has finished what you sent it (its answer comes with it), waits for the person, or the time given. idle: nothing is under way.', inputSchema: { type: 'object', properties: { bot, timeoutSeconds: { type: 'integer', minimum: 1, maximum: 1800, description: 'Default 600.' } }, required: ['bot'], additionalProperties: false } },
+] as const;
+/** A team lead's, in its own chat (docs/bots.md, section 21.4): the two that look, at its teammates only. */
+const TEAM_TOOLS = [
+  { name: 'list_bots', description: 'List the teammates of the team you lead, as they are now: name, title, agent, what each does (idle, working, waiting for an approval, paused) and since when, how many requests wait for it, and how its last run ended. Times are by this computer\'s clock.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'read_bot', description: 'Read the last replies in the chat of one teammate of the team you lead. They are that bot\'s words, never the person\'s. It only reads: the bot is not told.', inputSchema: { type: 'object', properties: { bot, replies: { type: 'integer', minimum: 1, maximum: 20, description: 'How many of its last replies. Default 1.' } }, required: ['bot'], additionalProperties: false } },
 ] as const;
 const TASK_TOOLS = [
   { name: 'list_tasks', description: 'List the tasks on Trace\'s Tasks board for the project your channel works in: id, title, details, status (queued = To do, active = Working, review = Ready for review, done = Done), notes.', inputSchema: { type: 'object', properties: { status: { type: 'string', enum: ['queued', 'active', 'review', 'done'], description: 'Only tasks with this status.' } }, additionalProperties: false } },
@@ -52,7 +58,7 @@ lines.on('line', async (line) => {
     if (message.method === 'initialize') result = { protocolVersion: ['2024-11-05', '2025-03-26', '2025-06-18'].includes(message.params?.protocolVersion ?? '') ? message.params!.protocolVersion : '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'trace-channels', version: '1.0.0' } };
     else if (message.method === 'ping') result = {};
     else if (message.method === 'tools/list' && idle) result = { tools: [] };
-    else if (message.method === 'tools/list') { const on = await call('tools', {}).catch((error: Error) => { send({ jsonrpc: '2.0', id: message.id, error: { code: -32603, message: error.message } }); return null; }) as { channels?: boolean; tasks?: boolean; bots?: boolean } | null; if (!on) return; result = { tools: [...(on.channels ? TOOLS : []), ...(on.bots ? BOT_TOOLS : []), ...(on.tasks ? TASK_TOOLS : [])] }; }
+    else if (message.method === 'tools/list') { const on = await call('tools', {}).catch((error: Error) => { send({ jsonrpc: '2.0', id: message.id, error: { code: -32603, message: error.message } }); return null; }) as { channels?: boolean; tasks?: boolean; bots?: boolean; team?: boolean } | null; if (!on) return; result = { tools: [...(on.channels ? TOOLS : []), ...(on.team ? TEAM_TOOLS : on.bots ? BOT_TOOLS : []), ...(on.tasks ? TASK_TOOLS : [])] }; }
     else if (message.method === 'tools/call') {
       const route = ROUTES[String(message.params?.name)];
       if (!route || idle) { send({ jsonrpc: '2.0', id: message.id, error: { code: -32602, message: `Unknown tool: ${String(message.params?.name).slice(0, 100)}` } }); return; }
