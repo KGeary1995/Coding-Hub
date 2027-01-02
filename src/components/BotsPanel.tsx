@@ -224,7 +224,9 @@ export function RunsList({ bot, runs, cost, busy, pausedAll, held, error, onClos
       {bot.routines.length > 1 && <label className="ui-field bot-runs-filter">Show<select aria-label="Runs of routine" value={only} onChange={(e) => setOnly(e.target.value)}><option value="">Every routine</option>{bot.routines.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
       {!shown.length ? <p className="ui-hint">No runs yet.</p> : <ul className="ui-list bot-runs">{shown.map((run) => { const again = ['failed', 'limited', 'missed'].includes(run.result); const routine = bot.routines.some((item) => item.id === run.routineId); return <li key={run.id} className="ui-row"><span className="ui-row-main">
         <strong className="bot-run-title">{name(run)} <span className={`ui-badge ${RESULT_TONE[run.result]}`}>{RESULT[run.result]}</span></strong>
-        <small>{when(run.startedAt ?? run.at)} · {firedWords(run.trigger)}{run.where ? ` · ${run.where === 'runner' ? 'in the background runner' : WHERE_SHORT[run.where]}` : ''}{run.usage ? ` · ${usageWords(run)}` : ''}</small>
+        <small>{when(run.startedAt ?? run.at)} · {firedWords(run.trigger)}{run.where ? ` · ${run.where === 'runner' ? 'in the background runner' : WHERE_SHORT[run.where]}` : ''}</small>
+        {/* A line of its own: at the end of the one above, which is cut where it is too long, it would not be seen. */}
+        {run.usage && <small>{usageWords(run)}</small>}
         {run.note && <small className={run.result === 'failed' || run.result === 'limited' ? 'error-message' : 'ui-hint'}>{run.note}</small>}
         {run.summary && <details><summary>Answer</summary><p className="bot-run-summary">{run.summary}</p></details>}
         {again && (routine || botHasChat(bot.engine.engine)) && <span className="bot-pick-actions">

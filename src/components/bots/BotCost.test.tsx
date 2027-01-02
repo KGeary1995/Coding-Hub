@@ -24,7 +24,7 @@ describe('what a bot’s work cost, in words', () => {
   });
   it('is one line over the runs, and none while it is not known', () => {
     const bot = { id: A, name: 'Ops', avatar: { kind: 'initial', color: '#4f8cff' }, routines: [], paused: false } as unknown as BotView; const list = (cost?: { today: number; week: number; unpriced: boolean }) => renderToStaticMarkup(<RunsList bot={bot} runs={[run({ usage: { input: 1, output: 1 } })]} cost={cost} busy={false} pausedAll={false} onClose={() => {}} onRunAgain={() => {}} onOpenChat={() => {}} />);
-    expect(list({ today: 1, week: 2, unpriced: false })).toContain('Estimated cost: $1.00 today'); expect(list()).not.toContain('cost'); expect(list()).toContain('2 tokens');
+    expect(list({ today: 1, week: 2, unpriced: false })).toContain('Estimated cost: $1.00 today'); expect(list()).not.toContain('cost'); expect(list(), 'a line of its own, as a long one is cut at its end').toContain('<small>2 tokens</small>');
   });
 });
 
