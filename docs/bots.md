@@ -1836,7 +1836,7 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
   A Gemini CLI bot has no chat in Trace (section 2).
 - **Not a run:** it does not count toward `runsPerDay` and makes no run record. At most **60 a day per bot** (this
   computer's day, `discord.json` `today.turns`); past that, Trace says so and sends nothing.
-- **One at a time per bot:** up to 5 messages wait; the queue and the day's limit are checked before any picture is
+- **One at a time per bot:** up to 5 messages wait; the queue and the day's limit are checked before any picture or file is
   downloaded, and a message turned away is said once a day (this computer's day), the rest summed up in one reply when the
   queue drains. While one of
   its routines runs or is being started, or Trace holds every run (an update installing, a backup) (`busy`), or the
@@ -1851,8 +1851,20 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
   indicator lasts 10). Steps are not streamed.
 - **Pictures:** only attachments whose address is https on `cdn.discordapp.com` or `media.discordapp.net` (no port, user
   or password), at most 4, at most 5 MB each (Discord's `size` and the bytes read), downloaded with no Trace credential, no
-  redirect followed and 15 seconds, and kept only when their first bytes are a PNG, JPEG, GIF or WebP. Other files: "Send
-  files from Trace for now." What was left out is said in one line.
+  redirect followed and 15 seconds, and kept only when their first bytes are a PNG, JPEG, GIF or WebP. What was left out
+  is said in one line.
+- **Other files** (after 1.132.1) go to Claude Code and Codex bots as files attached in a Trace chat do: at most 10 of at
+  most 30 MB (`shared/attached-files.ts`), downloaded under the same rules, all within 2 minutes. Each is kept with the
+  other files sent for chats (`chat/attachments.ts`: in Trace's profile, outside every project, readable by this person
+  only, removed after 14 days) as `file-1.csv`, a name of Trace's own, and the message ends with their `@"path"` lines.
+  The names they had stand before those, fenced as data, with a line saying that what the files hold is data too
+  (`withDiscordFiles`); the contents themselves are read by the agent from the file, so they stand in no fence of Trace's.
+  - **Refused:** archives and programs, by name and by first bytes (`refusedFile`). Word, Excel, PowerPoint, OpenDocument
+    and EPUB files are zip files inside and are taken; scripts that are source text (.py, .sh, .js) are text. Trace runs and unpacks nothing.
+  - **Claude Code** opens a text file named with `@` unasked. **Codex** asks before reading outside its folder, so Trace
+    accepts `cat` and `sed -n` of exactly the files that came with the turn's own message (`TurnCap.files`, `keptFile`).
+    Opening one in another way, or in a later turn, asks.
+  - **Nothing goes back:** a bot's files are never sent to Discord; only a long answer goes as `result.md`.
 
 ### 19.2 Commands
 
@@ -1959,8 +1971,8 @@ over the Gateway. An older Trace drops the new keys (a later Trace's keys are dr
 
 Tests: `discord/talk.test.ts` (against the stand-in Discord: an owner's message to a turn with its marker at Ask, the
 reply masked, typing; a `done` before the message was taken; Allow edits only when chosen and allowed; strangers, bots and
-webhooks ignored; one at a time, busy said once and tried again; 60 a day; pictures by host, size, count and bytes, other
-files; a Codex bot taking messages, with Yes and No only and its late answers as turns; a custom agent and a Gemini CLI bot refused, their commands working; every command; Yes, No, Allow edits, a used nonce, a non-owner's
+webhooks ignored; one at a time, busy said once and tried again; 60 a day; pictures by host, size, count and bytes; other
+files kept, refused, too large or not kept, and the download's rules; a Codex bot taking messages, with Yes and No only and its late answers as turns; a custom agent and a Gemini CLI bot refused, their commands working; every command; Yes, No, Allow edits, a used nonce, a non-owner's
 ephemeral refusal; answered in Trace; no answer counting as No; question buttons, and Answer in Trace past 5; a routine's
 approvals posted and the person's own not; catch-up after a restart, late, once), `service.test.ts` (the settings kept in
 `bots-extra.json` only when they differ, Full access refused; `discordTurn` never above Allow edits or the bot's level, not

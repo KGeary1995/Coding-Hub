@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { askedQuestions, toolSummary, type ChatEvent, type ChatImage } from '../../../../shared/chat';
-import { approvalMinutes, APPROVAL_TEXT, BUTTON_STYLE, CATCH_UP_MAX, COMPONENT, discordCommand, discordLevel, discordLevelWords, discordMarker, DISCORD_TURNS_PER_DAY, imageHostAllowed, imageType, INTERACTION, INTERACTION_TOKEN, LATE_COMMAND_MS, laterId, MAX_BUTTONS, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LABEL, MESSAGE_FLAGS, sentAt, takesDiscord, talksFromDiscord, type DiscordBotSettings, type DiscordCommand, type DiscordLevel } from '../../../../shared/bot-discord';
+import { approvalMinutes, APPROVAL_TEXT, BUTTON_STYLE, CATCH_UP_MAX, COMPONENT, discordCommand, discordLevel, discordLevelWords, discordMarker, DISCORD_TURNS_PER_DAY, imageHostAllowed, imageType, INTERACTION, INTERACTION_TOKEN, keptName, LATE_COMMAND_MS, laterId, MAX_BUTTONS, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LABEL, MESSAGE_FLAGS, refusedFile, sentAt, takesDiscord, talksFromDiscord, withDiscordFiles, type DiscordBotSettings, type DiscordCommand, type DiscordLevel } from '../../../../shared/bot-discord';
+import { FILE_LIMIT, MAX_FILES, nameable } from '../../../../shared/attached-files';
 import { pausedWorkWords } from '../../../../shared/bot-teams';
 import { AwakeTimer } from '../../../../shared/awake-time';
 import type { BotView } from '../../../../shared/bots';
@@ -46,8 +47,10 @@ export interface TalkHost {
   slept?(since: number): number;
   /** A desktop notice in Trace. */
   notify(title: string, body: string): void;
-  /** Tests: a picture's download, and shorter waits (a busy bot's retry; an approval's minutes as milliseconds). */
-  download?: (url: string) => Promise<Uint8Array>; timing?: { retryMs?: number; failedMs?: number; approvalMs?: (minutes: number) => number };
+  /** Keeps a file that came with a message where files sent for a chat are kept (chat/attachments.ts), and says where. */
+  keep?(name: string, bytes: Uint8Array): Promise<string>;
+  /** Tests: a picture's or file's download, and shorter waits (a busy bot's retry; an approval's minutes as milliseconds). */
+  download?: (url: string, max: number, ms: number) => Promise<Uint8Array>; timing?: { retryMs?: number; failedMs?: number; approvalMs?: (minutes: number) => number };
 }
 /** An approval message posted in Discord, kept in discord.json so a restart can say it is no longer answered there. */
 export interface PendingApproval { channel: string; message: string; content: string }
@@ -78,6 +81,8 @@ interface Turn { botId: string; sessionId: string; marker: string; late: boolean
 interface Approval { botId: string; bot: string; sessionId: string; runId: string; requestId: string; channelId: string; messageId: string | null; content: string; what: string; minutes: number; options: string[] | null; question: string | null; timer: AwakeTimer | null; settled: boolean; /** Whether "Yes, and allow edits for this chat" was offered: a press of `e` counts only then. */ edits: boolean }
 /** How long a message waits while its bot is busy, how often it is tried again, and how often the typing indicator is sent (Discord's lasts 10 s). */
 export const WAIT_LIMIT_MS = 30 * 60_000; export const RETRY_MS = 30_000; export const FAILED_MS = 30_000; export const TYPING_MS = 8_000;
+/** How long one picture may take to download, and all the other files of a message together. */
+const PICTURE_MS = 15_000; const FILES_MS = 120_000;
 /** Messages that may wait for one bot at a time; pages a catch-up reads per channel at most. */
 export const MAX_WAITING = 5; const CATCH_UP_PAGES = 20;
 const CUSTOM_ID = /^ap:([0-9a-f]{32}):(y|n|e|[0-4])$/;
@@ -147,10 +152,10 @@ export class DiscordTalk {
     // The queue and the day's limit before any picture is downloaded: a message that cannot go costs nothing.
     const list = this.waiting.get(botId) ?? [];
     if (list.length >= MAX_WAITING || this.port.turnsToday(botId) + list.length >= DISCORD_TURNS_PER_DAY) { await this.reject(bot, list.length >= MAX_WAITING); return; }
-    const { images, notes } = await this.pictures(message.attachments ?? []);
+    const { images, files, notes } = await this.attached(message.attachments ?? []);
     if (notes.length) await this.port.reply(botId, notes.join(' '));
-    if (!text && !images.length) return;
-    list.push({ text: text || 'See the picture.', images, author: author.name, late, since: Date.now(), told: false }); this.waiting.set(botId, list);
+    if (!text && !images.length && !files.length) return;
+    list.push({ text: withDiscordFiles(text || (files.length ? files.length === 1 ? 'See the attached file.' : 'See the attached files.' : 'See the picture.'), files), images, author: author.name, late, since: Date.now(), told: false }); this.waiting.set(botId, list);
     await this.pump(botId);
   }
   /** A message not sent: the first says why; later ones while it lasts are counted and summed up once in a reply. */
@@ -173,22 +178,36 @@ export class DiscordTalk {
     return null;
   }
   /**
-   * An owner's pictures: only from Discord's own file hosts, at most 4 of at most 5 MB each, kept only when their first bytes
-   * are a PNG, JPEG, GIF or WebP (whatever their name or type say). Other files are not sent; `notes` says what was left out.
+   * What came with an owner's message, only from Discord's own file hosts. Pictures: at most 4 of at most 5 MB each, kept only when
+   * their first bytes are a PNG, JPEG, GIF or WebP (whatever their name or type say). Other files: as many and as large as a
+   * message from Trace may have (attached-files.ts), no archive or program, kept under a name of Trace's own, and all of them
+   * within FILES_MS, as the channel's next message waits for this one. `notes` says what was left out.
    */
-  private async pictures(attachments: Attachment[]): Promise<{ images: ChatImage[]; notes: string[] }> {
-    const images: ChatImage[] = []; const notes: string[] = [];
-    const pictures = attachments.filter((item) => /^image\//i.test(item.content_type ?? '') || /\.(png|jpe?g|gif|webp)$/i.test(item.filename ?? ''));
-    if (attachments.length > pictures.length) notes.push('Send files from Trace for now: only pictures go to a bot from Discord.');
+  private async attached(attachments: Attachment[]): Promise<{ images: ChatImage[]; files: { path: string; name: string }[]; notes: string[] }> {
+    const images: ChatImage[] = []; const files: { path: string; name: string }[] = []; const notes: string[] = [];
+    const isPicture = (item: Attachment) => /^image\/(?:png|jpe?g|gif|webp)\b/i.test(item.content_type ?? '') || /\.(png|jpe?g|gif|webp)$/i.test(item.filename ?? '');
+    const pictures = attachments.filter(isPicture); const others = attachments.filter((item) => !isPicture(item));
     if (pictures.length > MAX_IMAGES) notes.push(`Only the first ${MAX_IMAGES} pictures were sent.`);
     let unread = 0;
     for (const picture of pictures.slice(0, MAX_IMAGES)) {
       if (!picture.url || !imageHostAllowed(picture.url) || (picture.size ?? 0) > MAX_IMAGE_BYTES) { unread++; continue; }
-      try { const bytes = await (this.host.download ?? download)(picture.url); const type = bytes.length <= MAX_IMAGE_BYTES ? imageType(bytes) : null; if (!type) { unread++; continue; } images.push({ mediaType: type, data: Buffer.from(bytes).toString('base64') }); }
+      try { const bytes = await (this.host.download ?? download)(picture.url, MAX_IMAGE_BYTES, PICTURE_MS); const type = bytes.length <= MAX_IMAGE_BYTES ? imageType(bytes) : null; if (!type) { unread++; continue; } images.push({ mediaType: type, data: Buffer.from(bytes).toString('base64') }); }
       catch { unread++; }
     }
     if (unread) notes.push(`${unread === 1 ? 'A picture' : `${unread} pictures`} could not be used (over 5 MB, not a PNG, JPEG, GIF or WebP, or not from Discord), so ${unread === 1 ? 'it was' : 'they were'} left out.`);
-    return { images, notes };
+    if (others.length > MAX_FILES) notes.push(`Only the first ${MAX_FILES} other files were sent.`);
+    let refused = 0; let lost = 0; const until = Date.now() + FILES_MS;
+    for (const item of others.slice(0, MAX_FILES)) {
+      const name = item.filename ?? ''; if (refusedFile(name)) { refused++; continue; } const left = until - Date.now();
+      if (!item.url || !imageHostAllowed(item.url) || (item.size ?? 0) > FILE_LIMIT || left <= 0 || !this.host.keep) { lost++; continue; }
+      try {
+        const bytes = await (this.host.download ?? download)(item.url, FILE_LIMIT, left); if (bytes.length > FILE_LIMIT) { lost++; continue; } if (refusedFile(name, bytes)) { refused++; continue; }
+        const kept = await this.host.keep(keptName(name, files.length + 1), bytes); if (nameable(kept)) files.push({ path: kept, name }); else lost++;
+      } catch { lost++; }
+    }
+    if (refused) notes.push(`${refused === 1 ? 'A file was' : `${refused} files were`} left out: archives and programs are not given to a bot from Discord.`);
+    if (lost) notes.push(`${lost === 1 ? 'A file' : `${lost} files`} could not be used (over ${FILE_LIMIT / 1024 / 1024} MB, too slow to download, not from Discord, or not kept on the computer), so ${lost === 1 ? 'it was' : 'they were'} left out.`);
+    return { images, files, notes };
   }
 
   /** The bot's next waiting message, when its chat is free: sent as a turn, or tried again in 30 seconds (at most 30 minutes). */
@@ -430,12 +449,12 @@ export class DiscordTalk {
   }
 }
 
-/** A picture from Discord's file hosts: no Trace credential sent, no redirect followed, 15 seconds, at most 5 MB read. */
-async function download(url: string): Promise<Uint8Array> {
+/** A picture or file from Discord's file hosts: no Trace credential sent, no redirect followed, at most `max` bytes read in `ms`. */
+export async function download(url: string, max: number, ms: number): Promise<Uint8Array> {
   if (!imageHostAllowed(url)) throw new Error('Not a Discord file address.');
-  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(15_000) }); if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
-  if (Number(response.headers.get('content-length') ?? 0) > MAX_IMAGE_BYTES) throw new Error('Too large.');
+  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(ms) }); if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+  if (Number(response.headers.get('content-length') ?? 0) > max) throw new Error('Too large.');
   const reader = response.body.getReader(); const chunks: Uint8Array[] = []; let size = 0;
-  for (;;) { const { done, value } = await reader.read(); if (done) break; size += value.length; if (size > MAX_IMAGE_BYTES) { await reader.cancel().catch(() => {}); throw new Error('Too large.'); } chunks.push(value); }
+  for (;;) { const { done, value } = await reader.read(); if (done) break; size += value.length; if (size > max) { await reader.cancel().catch(() => {}); throw new Error('Too large.'); } chunks.push(value); }
   return Buffer.concat(chunks);
 }

@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { BUILD_RULES, PRINT_RULE } from '../../../shared/bot-channel';
+import { joinFiles } from '../../../shared/attached-files';
 import type { DiscoveredEngine } from './discovery';
 import { AUTH_TIMED_OUT } from './auth-status';
 import { canSymlink } from '../hub/symlink.fixture';
@@ -863,6 +864,22 @@ describe('Chat channels', () => {
       // The person's own turn, and a strict one that is not Discord's (a daily review's), ask as before.
       turn('Mine.'); expect(ask('cat note.txt')).toBe('asked'); ended();
       manager.capTurn(sessionId, 'ask', '[Team room]', undefined, true); turn('[Team room]\nReview.'); expect(ask('cat note.txt')).toBe('asked'); ended();
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+  it('lets a Codex turn from Discord read the files that came with its message unasked, and no other file Trace keeps', async () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'trace files '))); const app = path.join(root, 'app'); const keep = path.join(root, 'kept files'); const file = (folder: string, name: string) => { fs.mkdirSync(path.join(keep, folder), { recursive: true }); const made = path.join(keep, folder, name); fs.writeFileSync(made, 'x\n'); return made; }; fs.mkdirSync(app);
+    const sent = file('a', 'file-1.csv'); const other = file('b', 'file-1.csv'); const outside = path.join(root, 'outside.txt'); fs.writeFileSync(outside, 'x\n'); const link = path.join(keep, 'a', 'file-2.txt'); if (canSymlink) fs.symlinkSync(outside, link);
+    try {
+      const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const thread = '01a24cce-b49a-7a41-8dd7-67d166eb3e4f';
+      const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('codex'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, attachmentRoot: keep, onChat: () => {}, spawnChat: () => pty as unknown as IPty });
+      managers.push(manager); const { sessionId, runId } = await manager.start(1, { ...chatRequest('chat-discord-files'), cwd: app, config: { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null, permissions: 'edits' as const } });
+      const push = (line: object) => pty.data(JSON.stringify(line) + '\n'); push({ id: 1, result: {} }); push({ id: 2, result: { thread: { id: thread }, model: 'm' } }); const lines = () => pty.write.mock.calls.flatMap(([data]) => String(data).split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { id?: number | string; method?: string; result?: { decision?: string } }); let n = 0;
+      const ask = (command: string) => { const id = `r${++n}`; push({ id, method: 'item/commandExecution/requestApproval', params: { threadId: thread, turnId: 'u', itemId: id, command: `/bin/zsh -lc "${command}"`, cwd: app } }); return lines().find((line) => line.id === id && line.result)?.result?.decision ?? 'asked'; };
+      const turn = (files: string[]) => { const head = '[Discord · Kim]'; manager.capTurn(sessionId, 'ask', head, undefined, true); manager.chatRemote({ action: 'send', sessionId, runId, text: joinFiles(`${head}\nRead it.`, files), images: [] }); push({ id: lines().filter((line) => line.method === 'turn/start').at(-1)!.id, result: { turn: { id: 'u' } } }); };
+      turn([sent, outside, link]); for (const command of [`cat '${sent}'`, `sed -n 5p '${sent}'`]) expect(ask(command), command).toBe('accept');
+      for (const command of [`cat '${other}'`, `cat '${outside}'`, ...(canSymlink ? [`cat '${link}'`] : []), `cat '${sent}' '${other}'`, `cat '${keep}/a/../b/file-1.csv'`, `cat '${sent}' | sh`, `sh '${sent}'`, `unzip '${sent}'`, `ls '${keep}'`]) expect(ask(command), command).toBe('asked');
+      push({ method: 'turn/completed', params: { threadId: thread, turn: { id: 'u', status: 'completed' } } });
+      turn([]); expect(ask(`cat '${sent}'`), 'came with an earlier message').toBe('asked');
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
   it('says while a Codex chat works, so that a message from Discord waits also where the window would send it', async () => {

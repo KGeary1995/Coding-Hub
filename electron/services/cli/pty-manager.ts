@@ -43,6 +43,7 @@ import { ChatTape, SEED, seededIds, type ChatAction, type ReplayFailure } from '
 import { JOURNAL_BYTES, type JournalEntry } from '../runner/journal';
 import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
 import { allowedAlone, DECLINED_ALONE, READ_RULES, toolAsked } from '../../../shared/bot-channel';
+import { splitFiles } from '../../../shared/attached-files';
 import { fromDiscord } from '../../../shared/bot-discord';
 import { sourceFile } from '../bots/lead-files';
 
@@ -278,6 +279,7 @@ type BotHooks = { asks?: undefined; botLevel?: undefined } | {
 interface TurnCap { level: PermissionLevel; marker: string; until: number; sent: boolean; runId?: string; table?: string; prior?: TurnCap;
   /** A turn from Discord: Ask is Claude's default mode, whatever the person's own (strictAsk); a chat that cannot is refused. */ strict?: boolean;
   /** A channel's message to a bot (docs/bots.md, section 26): nobody is asked. What it holds is allowed (allowedAlone), the rest declined, until the person writes in the chat themselves. */ alone?: readonly string[];
+  /** The files that came with a message from Discord, which a Codex turn may print unasked. */ files?: readonly string[];
   /** The person wrote into such a turn: it asks them again, at its level still. */ joined?: true;
   /** Such a turn is over, but its cap holds until the next message: Claude can start a turn by itself (a command it left running ended), still on the agent's request. */ ended?: true }
 /** How many ended caps a chat remembers (PtyManager.lateCaps); the oldest goes first. */
@@ -293,6 +295,8 @@ export function atRest(table: RoundTableState | null) {
   const step = table.chain?.step; if (step !== undefined && step !== 'idle' && step !== 'done') return false;
   return table.waiting === undefined && !table.chain?.nextTasks?.length;
 }
+/** Whether a path is an ordinary file under `root`, where Trace keeps files sent for chats, and no link to another. */
+const keptFile = (root: string, file: string) => { try { return path.isAbsolute(file) && withinFolder(file, root) && realpathSync(file) === file && statSync(file).isFile(); } catch { return false; } };
 function askMessage(event: Extract<ChatEvent, { type: 'permission' }>) { const asked = askedQuestions(event.toolName, event.input)?.[0]; return cleanMessage(asked ? `Question: ${asked.question}` : `Approve ${event.toolName}${event.description ? `: ${event.description}` : ''}`); }
 /** What a chat's request is: a question it asks, a plan to approve, or a tool to allow. */
 const askKind = (event: Extract<ChatEvent, { type: 'permission' }>): AttentionKind => askedQuestions(event.toolName, event.input)?.length ? 'question' : event.toolName === 'ExitPlanMode' ? 'plan' : 'permission';
@@ -398,7 +402,7 @@ export class PtyManager {
       chatHistory?: (config: CLIEngineConfig) => Promise<Extract<ChatEvent, { type: 'history' }>> | Extract<ChatEvent, { type: 'history' }> | null;
       /** Small copies of the images of a message the person sent (chat/thumbnails.ts), for the `user` event that phones and linked computers show. */
       thumbnails?: (images: ChatImage[]) => Promise<string[]>;
-      /** Keeps a file sent for a chat, and says where (chat/attachments.ts). */ saveAttachment?: (name: string, data: string) => Promise<string>;
+      /** Keeps a file sent for a chat, and says where (chat/attachments.ts). */ saveAttachment?: (name: string, data: string) => Promise<string>; /** Where it keeps them. */ attachmentRoot?: string;
       /** The Gemini CLI conversation a run in `cwd` started at `since` (ms) wrote to, when agy did not print it. */
       geminiConversation?: (cwd: string, since: number, known: ReadonlySet<string>, profileId?: string) => string | null;
       /** The IDs of the conversations agy already had when a run started: none of them is that run's (tests replace it). */
@@ -944,8 +948,10 @@ export class PtyManager {
       // A Codex turn from Discord asks even to print a file (seen with codex-cli 0.172): Trace accepts a plain read itself, and the rest waits for the person (docs/bots.md, 19.1).
       // In a folder inside the chat's own only files are read: it may be a link out of it, or another checkout.
       if (event.type === 'permission' && run.session.engine === 'codex' && run.strict && now?.strict && now.sent && !now.table && fromDiscord(now.marker) && !event.beyond) {
-        const { cwd } = run.session; const folders = event.folders ?? [cwd]; const rules = event.folders ? READ_RULES.filter((rule) => rule.endsWith(':*)')) : READ_RULES;
-        if (allowedAlone(rules, toolAsked('codex', event.tool ?? event.toolName), event.input, cwd, [], (files) => folders.every((folder) => files.every((file) => sourceFile(cwd, path.resolve(folder, file)) !== undefined)))) { run.chat?.answer(event.requestId, true, false, undefined, undefined, 'trace'); return; }
+        // The files that came with the message are not in it: Trace keeps them, and only those very ones are read, whatever they are.
+        const { cwd } = run.session; const folders = event.folders ?? [cwd]; const printing = READ_RULES.filter((rule) => rule.endsWith(':*)')); const tool = toolAsked('codex', event.tool ?? event.toolName); const root = this.dependencies.attachmentRoot; const sent = now.files ?? [];
+        if (allowedAlone(event.folders ? printing : READ_RULES, tool, event.input, cwd, [], (files) => folders.every((folder) => files.every((file) => sourceFile(cwd, path.resolve(folder, file)) !== undefined)))
+          || root && sent.length && allowedAlone(printing, tool, event.input, root, [], (files) => files.every((file) => sent.includes(file) && keptFile(root, file)))) { run.chat?.answer(event.requestId, true, false, undefined, undefined, 'trace'); return; }
       }
       if (event.type === 'permission') { const handled = this.tables.observe({ sessionId, runId, event }) ?? this.chains.observe({ sessionId, runId, event }); if (handled !== null) { if (handled) emit({ type: 'notice', text: handled }); return; } }
       // Cut where it is made, as for a terminal's prompt: a whole shell command can be kilobytes.
@@ -1038,7 +1044,7 @@ export class PtyManager {
     // A turn held at Ask really asks, in every chat that can (a table's Gemini seat only reads at Ask). Before the level is lowered, so the person's own mode is never sent.
     this.holdAsk(run, live.level === 'ask' || this.asksAlways(run));
     // The person's own words (not a waiting message's own) joined the channel's turn, whatever waits above it: they are there, so it asks them again.
-    if (text.includes(live.marker)) { live.sent = true; live.runId = run.session.runId; }
+    if (text.includes(live.marker)) { live.sent = true; live.runId = run.session.runId; if (live.strict) live.files = splitFiles(text).files; }
     else { let joins: TurnCap | undefined = live; while (joins && !joins.sent && !joins.table && !text.includes(joins.marker)) joins = joins.prior; if (joins?.sent && joins.alone) { joins.alone = undefined; joins.joined = true; } }
     if (live.alone) { if (!run.agentHeld && run.restoreLevel !== undefined) run.tape?.record({ do: 'back', level: null }); run.agentHeld = true; } else if (run.restoreLevel === undefined) run.agentHeld = false;
     const current = run.chat.permissions(); if (LEVEL_RANK[current] <= LEVEL_RANK[live.level]) return;
