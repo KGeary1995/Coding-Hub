@@ -5,7 +5,8 @@ import { statSync } from 'node:fs';
 import path from 'node:path';
 import { STOPPED, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, shortenText, type ChatEvent, type ChatHistoryMessage, type ChatImage, type ModelChange, type StopBy, type SubagentStep } from '../../../shared/chat';
 import { STALE_GATEWAY } from './hermes-gateway';
-import type { ChatStream } from './claude-stream';
+import { realTimers, type ChatTimers } from './chat-tape';
+import type { ChatStream, StreamState } from './claude-stream';
 import { climbs, withinFolder } from './codex-stream';
 import type { BasicLevel, PermissionLevel } from '../../../shared/types';
 import { basicLevel } from '../../../shared/schemas';
@@ -106,7 +107,7 @@ function beyondCommand(input: Record<string, unknown>, places: readonly string[]
   return !places.every(here) || (input.command != null && input.CommandLine != null && input.command !== input.CommandLine) || Object.entries(input).some(([key, value]) => value != null && value !== '' && (FOLDER_KEYS.includes(key) ? !here(value) : !COMMAND_KEYS.includes(key)));
 }
 /** `safeCommands`: the person's "Let agents run safe commands without asking" (on unless false). */
-export interface AcpOptions { cwd: string; model?: string; resumeId?: string; /** A side question's copy: the session to fork (ACP `session/fork`, unstable in the spec; Hermes Agent offers it). */ forkOf?: string; permissions?: PermissionLevel; confirmMs?: number; safeCommands?: boolean; /** A bot's chat: its instructions go ahead of a message (agy takes no system prompt: `instruct`), and Trace's own tools that `allows` names run without asking at every level, as in a Claude Code or Codex bot's. */ bot?: { instructions: string }; /** Where its run tag comes from (random); a replay gives the same one (runner step 2). */ ids?: () => string; /** A turn went out in this session (`running`), or its answer came (Hermes runs turns in its gateway, which outlive the program: hermes-gateway.ts). */ onTurn?: (sessionId: string, running: boolean) => void }
+export interface AcpOptions { cwd: string; model?: string; resumeId?: string; /** A side question's copy: the session to fork (ACP `session/fork`, unstable in the spec; Hermes Agent offers it). */ forkOf?: string; permissions?: PermissionLevel; confirmMs?: number; safeCommands?: boolean; /** A bot's chat: its instructions go ahead of a message (agy takes no system prompt: `instruct`), and Trace's own tools that `allows` names run without asking at every level, as in a Claude Code or Codex bot's. */ bot?: { instructions: string }; /** Where its run tag comes from (random); a replay gives the same one (runner step 2). */ ids?: () => string; /** Its waits for a confirmation, which a replay ends where the first run did (chat-tape.ts). */ timers?: ChatTimers; /** A turn went out in this session (`running`), or its answer came (Hermes runs turns in its gateway, which outlive the program: hermes-gateway.ts). */ onTurn?: (sessionId: string, running: boolean) => void }
 
 /**
  * A chat run over the Agent Client Protocol: JSON-RPC over the program's stdin and stdout, one message per line. Gemini
@@ -158,11 +159,12 @@ export class AcpStream implements ChatStream {
   private startMode: string | undefined;
   /** What the agent's `initialize` offers (agy: assumed). */
   private offers = { load: false, images: false };
-  private confirmTimer: ReturnType<typeof setTimeout> | undefined;
+  private confirmTimer: unknown; private readonly timers: ChatTimers;
   /** The turn under way: the message being streamed (text and thinking), and whether one is running. */
   private turn = { busy: false, count: 0, messageId: '', text: '', thinking: '', segment: 0, heard: false, joined: false };
   /** The agent's own id for the message it streams (ACP's `messageId`) and its text so far. */
   private said = { id: '', text: '' };
+  /** The tool calls so far, for the agents whose approvals or checks look one up (`kinds`, `strict`). */
   private tools = new Map<string, { title: string; kind: string; input: Record<string, unknown>; paths: string[] }>();
   /**
    * What an agent said of each tool call before and while it asks for it: any of it may name another folder (approval). `turn`: the
@@ -198,7 +200,7 @@ export class AcpStream implements ChatStream {
   private level: BasicLevel;
   /** `model`: a model ID the agent offers ('' keeps its own). `resumeId`: the agent's session to load. */
   private model: string; private parts: { model: string; level: string };
-  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private options: AcpOptions, private agent: AcpAgent) { this.level = basicLevel(options.permissions ?? 'ask'); this.baseline = !options.resumeId; this.model = options.model ?? ''; this.parts = modelParts(this.model); this.run = (options.ids ?? randomUUID)().slice(0, 8); }
+  constructor(private write: (line: string) => void, private emit: (event: ChatEvent) => void, private options: AcpOptions, private agent: AcpAgent) { this.level = basicLevel(options.permissions ?? 'ask'); this.baseline = !options.resumeId; this.model = options.model ?? ''; this.parts = modelParts(this.model); this.run = (options.ids ?? randomUUID)().slice(0, 8); this.timers = options.timers ?? realTimers; }
 
   /** The mode the run should be in now; undefined leaves the session's mode as it is. */
   private mode() { return (this.readOnly ? this.agent.modes.ask : this.agent.modes[this.level]) ?? this.startMode; }
@@ -218,21 +220,23 @@ export class AcpStream implements ChatStream {
     this.wanted = model; this.applyMode();
   }
   private applyModel(wanted: string) {
-    const name = this.agent.name; this.wanted = null; this.setting = true; clearTimeout(this.confirmTimer);
-    const late = (why: string) => setTimeout(() => { if (!this.failed) this.fail(why); }, this.options.confirmMs ?? CONFIRM_MS);
-    this.confirmTimer = late(`${name} did not answer when Trace set ${wanted}, so Trace does not use it. Restart the channel.`);
+    const name = this.agent.name; this.wanted = null; this.setting = true;
+    const late = (why: string) => this.confirmBy(() => { if (!this.failed) this.fail(why); });
+    late(`${name} did not answer when Trace set ${wanted}, so Trace does not use it. Restart the channel.`);
     this.request('session/set_model', { sessionId: this.sessionId, modelId: wanted }, (answer) => {
-      if (this.failed) return; clearTimeout(this.confirmTimer); this.setting = false;
+      if (this.failed) return; this.confirmBy(null); this.setting = false;
       if (answer.error) this.emit({ type: 'notice', text: `${name} did not change its model: ${this.errorText(answer)}.` });
       else {
         this.model = wanted; this.parts = modelParts(wanted); if (!this.agent.agy) this.config.model = wanted;
         this.use.choose({ model: wanted }); this.emit({ type: 'model', model: wanted });
-        if (!this.confirmed()) this.confirmTimer = late(`${name} did not confirm ${wanted} (it reports ${this.describe()}), so Trace does not use it. Restart the channel.`);
+        if (!this.confirmed()) late(`${name} did not confirm ${wanted} (it reports ${this.describe()}), so Trace does not use it. Restart the channel.`);
       }
       this.applyMode();
     });
   }
   awaiting() { return this.questions.waiting || this.approvals.size > 0; }
+  /** What happens when the agent has not confirmed in time, in place of what was to happen before; null: it did. */
+  private confirmBy(late: (() => void) | null) { this.timers.clear(this.confirmTimer); this.confirmTimer = late ? this.timers.set(late, this.options.confirmMs ?? CONFIRM_MS) : undefined; }
   /**
    * Asks the agent for the mode the run should be in, once the session is open and no turn runs (a turn's end asks
    * again). New messages wait until it is confirmed (check); one not confirmed in time, or refused, ends the run's use.
@@ -243,15 +247,14 @@ export class AcpStream implements ChatStream {
     if (this.wanted && this.ready) { this.applyModel(this.wanted); return; }
     // Already in it (back to the mode it was in before the answer came), or no mode to ask for: the messages waiting go.
     if (mode === undefined || this.config.mode === mode) { this.check(); return; }
-    this.asked = mode; clearTimeout(this.confirmTimer);
+    this.asked = mode;
     // Armed as the request goes: an agent that never answers would otherwise hold every message (asked stays set) for good.
-    this.confirmTimer = setTimeout(() => { if (this.failed || this.asked !== mode) return; this.asked = null; this.fail(`${name} did not answer when Trace set ${mode} mode, so Trace does not use it. Restart the channel.`); }, this.options.confirmMs ?? CONFIRM_MS);
+    this.confirmBy(() => { if (this.failed || this.asked !== mode) return; this.asked = null; this.fail(`${name} did not answer when Trace set ${mode} mode, so Trace does not use it. Restart the channel.`); });
     this.request('session/set_mode', { sessionId, modeId: mode }, (answer) => {
       this.asked = null;
       if (answer.error) return this.fail(`${name} would not switch to ${mode} mode (${this.errorText(answer)}).`);
       if (!this.agent.agy) this.config.mode = mode;
-      clearTimeout(this.confirmTimer);
-      if (!this.confirmed()) this.confirmTimer = setTimeout(() => { if (!this.failed && !this.confirmed() && this.asked === null && this.mode() === mode) this.fail(`${name} did not confirm ${this.ready ? '' : `${this.model || 'its model'} in `}${mode} mode (it reports ${this.describe()}), so Trace does not use it.`); }, this.options.confirmMs ?? CONFIRM_MS);
+      this.confirmBy(this.confirmed() ? null : () => { if (!this.failed && !this.confirmed() && this.asked === null && this.mode() === mode) this.fail(`${name} did not confirm ${this.ready ? '' : `${this.model || 'its model'} in `}${mode} mode (it reports ${this.describe()}), so Trace does not use it.`); });
       // The run's mode changed meanwhile (a table made it read-only): asked again.
       if (this.mode() !== mode) this.applyMode(); else this.check();
     });
@@ -324,7 +327,7 @@ export class AcpStream implements ChatStream {
   /** Ready once the session confirms the model and mode (and again after each change of mode); then the messages written meanwhile go. */
   private check() {
     if (this.failed || !this.sessionId || this.asked !== null || this.setting || !this.confirmed()) return;
-    clearTimeout(this.confirmTimer);
+    this.confirmBy(null);
     // agy names a model's effort apart (its thought level); another agent's model ID is whole (agy's own, seen with 1.5.16 driven as a custom agent, already ends in it).
     if (!this.ready) { this.ready = true; const model = this.model || this.agent.model || (this.config.model ? (this.agent.agy ? [this.config.model, this.config.level].filter(Boolean).join('-') : this.config.model) : null); this.use.is({ model }); this.emit({ type: 'ready', conversationId: this.sessionId, model }); }
     // Chosen while the session was still opening: set before the first message goes.
@@ -334,7 +337,7 @@ export class AcpStream implements ChatStream {
   /** Whether a message can go now: the session is ready, and in the mode the run should be in. */
   private open() { return this.ready && this.asked === null && !this.setting && this.confirmed(); }
   private fail(reason: string) {
-    if (this.failed) return; this.failed = reason; clearTimeout(this.confirmTimer);
+    if (this.failed) return; this.failed = reason; this.confirmBy(null);
     // A turn whose joined messages waited for the mode (settle) never starts: it ends for Hermes' record (a no-op if none is open).
     if (this.sessionId) this.options.onTurn?.(this.sessionId, false);
     // Messages already waiting end at once, with the reason; it is said once (a notice too showed it twice, grey and red).
@@ -476,7 +479,17 @@ export class AcpStream implements ChatStream {
     for (const [requestId, pending] of this.approvals) { this.line({ jsonrpc: '2.0', id: pending.id, result: { outcome: { outcome: 'cancelled' } } }); this.emit({ type: 'permission-done', requestId }); }
     this.approvals.clear();
   }
-  close() { this.questions.close(); clearTimeout(this.confirmTimer); for (const requestId of this.approvals.keys()) this.emit({ type: 'permission-done', requestId }); this.approvals.clear(); }
+  close() { this.questions.close(); this.confirmBy(null); for (const requestId of this.approvals.keys()) this.emit({ type: 'permission-done', requestId }); this.approvals.clear(); }
+  /** As ClaudeStream.save: every field is here or must be empty (chat-tape.test.ts compares them all). */
+  save(): StreamState | null {
+    if (!this.sessionId || !this.ready || this.failed || this.turn.busy || this.prompting || this.asked !== null || this.setting || this.wanted || this.confirmTimer || this.buffer || this.calls.size || this.queued.length || this.after.length || this.joining.length || this.tools.size || this.awaiting()) return null;
+    const { nextId, sessionId, ready, stopBy, readOnly, config, startMode, offers, turn, said, counters, baseline, modelCalls, rebuilt, answered, delegation, level, model, parts, drifts, instructed } = this;
+    return { nextId, sessionId, ready, stopBy, readOnly, config, startMode, offers, turn, said, counters, baseline, modelCalls, rebuilt, answered, delegation, level, model, parts, drifts, instructed, told: [...this.told], askedFor: [...this.askedFor], commands: [...this.commands], steps: [...this.steps], use: this.use.save() };
+  }
+  restore({ told, askedFor, commands, steps, use, ...plain }: StreamState) {
+    Object.assign(this, plain); this.use.restore(use); this.told = new Map(told as typeof this.told extends Map<infer K, infer V> ? [K, V][] : never);
+    this.askedFor = new Map(askedFor as [string, number | null][]); this.commands = new Set(commands as string[]); this.steps = new Map(steps as [string, number][]);
+  }
   /**
    * An event of the agent's own session from Hermes' gateway (hermes-gateway.ts watchHermesSession; docs/hermes.md), which
    * ACP does not carry:
@@ -581,7 +594,7 @@ export class AcpStream implements ChatStream {
       const id = text(update.toolCallId); const input = record(update.rawInput); const title = text(update.title) || text(update.name) || 'Tool'; const kind = this.agent.kinds?.[title] ?? text(update.kind);
       // An agent whose tools are known by name (`kinds`) reports no locations: a file change's is its `file_path`.
       const paths = this.paths(update); if (!paths.length && this.agent.kinds && WRITES.has(kind) && text(input.file_path)) paths.push(text(input.file_path));
-      const tool = { title, kind, input, paths }; this.tools.set(id, tool); this.told.set(id, [...(this.told.get(id) ?? []).filter((one) => one.turn === this.turn.count), { turn: this.turn.count, input, paths }]); if (this.askedFor.get(id) !== this.turn.count) this.askedFor.delete(id); this.flush();
+      const tool = { title, kind, input, paths }; if (this.agent.kinds || this.agent.strict) this.tools.set(id, tool); this.told.set(id, [...(this.told.get(id) ?? []).filter((one) => one.turn === this.turn.count), { turn: this.turn.count, input, paths }]); if (this.askedFor.get(id) !== this.turn.count) this.askedFor.delete(id); this.flush();
       // Hermes names a delegation's card `delegate_task: <goal>` (acp_adapter/tools.py build_tool_title): its subagents' steps go under it.
       if (/^delegate_task\b/.test(tool.title)) this.delegation = id;
       this.emit({ type: 'assistant', messageId: `${this.agent.prefix}-tool-${id}`, blocks: [{ type: 'tool', id, name: text(update.name) || tool.kind || 'tool', input: { ...input, ...(paths.length ? { paths } : {}), title: tool.title } }] });

@@ -630,7 +630,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
     // Chats only in a runner that keeps notes (background.ts).
     spawnChat: (file, args, options, meta) => runner()?.spawnChat(file, args, options, meta) ?? Promise.reject(new Error('The background runner does not keep chats.')) },
   tableCopies: { projectOf: (cwd) => tableCopies?.projectOf(cwd) ?? null, refresh: async (cwd) => await tableCopies?.refresh(cwd) ?? null, collect: async (cwd) => await tableCopies?.collect(cwd) ?? null },
-  // Preferences → Keep chats running after Trace quits (off unless turned on): with the runner on, new Claude Code and Codex chats start in it.
+  // Preferences → Keep chats running after Trace quits (off unless turned on): with the runner on, new Claude Code and Codex chats, and Gemini CLI bots', start in it.
   chatsHeld: () => preference((saved) => saved.chatsInRunner === true, false),
   // A channel taken up after a restart: its agent's hooks and channel tools call with the tokens it was started with.
   // Claude's usage is followed again (telemetry.adopt), so its context, tokens and limits do not stop where Trace closed.

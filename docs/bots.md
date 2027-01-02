@@ -2848,6 +2848,9 @@ bot's. What is different:
 - **At Ask it only reads:** in plan mode its edits are declined and its commands ask, so a panel's turn needs nothing more
   (`GeminiStream.strictAsk`). On a channel's message its command is read from `CommandLine` (`allowedAlone`), and it is not
   told why Trace declined one.
+- **The background runner** keeps its chat through a quit as it does a Claude Code or Codex bot's, with the same preference
+  on ([background-runner.md](background-runner.md), section 10). Its routines still wait while Trace is closed: they have no
+  run on their own.
 - **Where it shows:** the Bots page, the wizard, the phone and a linked computer's Bots show and open its chat as any
   bot's; the editor and the wizard say under Agent what differs (`GEMINI_NOTE`).
 - **Older Traces:** a linked computer with an older Trace opens the chat but names its agent Claude. On this computer, one from before this finds `bot-chats.json` unreadable once a Gemini bot's conversation is in it (it
