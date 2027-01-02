@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { FolderOpen, MessageSquare, Play, Plug, Plus, Sparkles, Trash2, X } from 'lucide-react';
-import { BOT_COLORS, BOT_HOOK_PORT, botColorName, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotCost, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotView, type GitHubEvent, type Routine, type RoutineInput, type BotSkill } from '../../shared/bots';
+import { BOT_COLORS, BOT_HOOK_PORT, botColorName, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotCost, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotView, type GitHubEvent, type Routine, type RoutineInput, type BotSkill } from '../../shared/bots';
 import { learnedParts, type BotLearningView, type LearnedItem } from '../../shared/bot-learning';
 import { cronOf, describeCron, localZone, nextCron, parseCron, pickOf, validZone, zoneChoices, zoneCity, zoneLabel, type CronPick } from '../../shared/cron';
 import { ConfirmStep } from './ConfirmStep';
@@ -229,9 +229,9 @@ export function RunsList({ bot, runs, cost, busy, pausedAll, held, error, onClos
         {run.usage && <small>{usageWords(run)}</small>}
         {run.note && <small className={run.result === 'failed' || run.result === 'limited' ? 'error-message' : 'ui-hint'}>{run.note}</small>}
         {run.summary && <details><summary>Answer</summary><p className="bot-run-summary">{run.summary}</p></details>}
-        {again && (routine || botHasChat(bot.engine.engine)) && <span className="bot-pick-actions">
+        {again && <span className="bot-pick-actions">
           {routine && <button type="button" className="button secondary small" disabled={busy || pausedAll || Boolean(held)} title={pausedAll ? 'Every bot is paused: resume them to run' : held ? 'It is paused: resume it to run' : undefined} onClick={() => onRunAgain(run.routineId)}><Play aria-hidden="true" />Run again</button>}
-          {botHasChat(bot.engine.engine) && <button type="button" className="quiet-button small" onClick={onOpenChat}><MessageSquare aria-hidden="true" />Open chat</button>}</span>}
+          <button type="button" className="quiet-button small" onClick={onOpenChat}><MessageSquare aria-hidden="true" />Open chat</button></span>}
       </span></li>; })}</ul>}
     </div>
     <footer className="bot-sheet-foot">{error && <p className="error-message" role="alert">{error}</p>}

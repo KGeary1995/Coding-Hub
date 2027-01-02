@@ -4,7 +4,6 @@ import { useShallow } from 'zustand/react/shallow';
 import { ArrowDown, Check, CircleAlert, Clock, Play, Plus, RotateCcw, Send, Square } from 'lucide-react';
 import type { BotView } from '../../../shared/bots';
 import { panelFiles, roomMentions, roomTurnHead, MAX_ROOM_TEXT, ROOM_STATE_WORD as STATE_WORD, stopWords, tooLong, workTitle, type BotRoomView, type RoomMessage, type RoomPerson, type RoomWork, type RoomWorkState } from '../../../shared/bot-room';
-import { botHasChat } from '../../../shared/bots';
 import { calledBots, teamPausedWords, type BotTeam } from '../../../shared/bot-teams';
 import { useChatStore, type ChatItem, type ChatThread } from '../../state/chat-store';
 import { loadRoom, roomAnswer, roomDrafts, roomSeen, roomSendKept, roomShown, roomStop, takeRefused, useBotRooms, type RoomState } from '../../state/bot-rooms';
@@ -48,7 +47,7 @@ export function roomHeld(team: Pick<BotTeam<BotView>, 'name' | 'bots' | 'paused'
   return team.paused ? `The ${team.name} team is paused. Resume the team to ask it.` : null;
 }
 /** Why a bot cannot be named now (its chip is off, with this as its title), or null. */
-export const chipOff = (bot: Pick<BotView, 'name' | 'paused' | 'engine'>): string | null => !botHasChat(bot.engine.engine) ? `${bot.name} is a Gemini CLI bot, which has no chat in Trace, so it cannot take requests here` : bot.paused ? `${bot.name} is paused` : null;
+export const chipOff = (bot: Pick<BotView, 'name' | 'paused'>): string | null => bot.paused ? `${bot.name} is paused` : null;
 /**
  * A bot named at the front of the message, as its chip does: "@Vera " before what is written, other names kept after it.
  * Only names at the start count on the host (roomMentions), so a chip never puts one anywhere else; a bot already named

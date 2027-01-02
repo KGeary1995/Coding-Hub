@@ -62,8 +62,6 @@ export type RoutineTarget = 'chat' | 'fresh' | 'task';
 export const runsAlone = (engine: BotEngine['engine']) => engine === 'claude' || engine === 'codex';
 /** The targets an engine's routines may have. */
 export function routineTargets(engine: BotEngine['engine']): RoutineTarget[] { return runsAlone(engine) ? ['chat', 'fresh', 'task'] : ['chat', 'task']; }
-/** Whether the bot has a chat to open (every engine but Gemini CLI). */
-export const botHasChat = (engine: BotEngine['engine']) => engine !== 'gemini';
 export interface Routine {
   id: string; name: string; instruction: string; trigger: RoutineTrigger;
   target: RoutineTarget; paused: boolean;

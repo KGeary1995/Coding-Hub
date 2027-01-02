@@ -1,7 +1,7 @@
 import { useBotWindow } from '../../state/bot-window';
 import { useEffect, useMemo, type ReactNode } from 'react';
 import { MessageSquare, Play } from 'lucide-react';
-import { botHasChat, routineHead, type BotRun, type BotView } from '../../../shared/bots';
+import { routineHead, type BotRun, type BotView } from '../../../shared/bots';
 import { channelHeadOf } from '../../../shared/bot-channel';
 import { handoffHead } from '../../../shared/bot-handoff';
 import { roomHead } from '../../../shared/bot-room';
@@ -60,16 +60,16 @@ export function runMessage(bot: Pick<BotView, 'routines' | 'chatSessionId' | 'ro
 
 export function BotTalk({ bot, chat, tile, unread, intro, held, covered = false }: BotTalkProps) {
   const child = useBotWindow((state) => state.child);
-  const chats = botHasChat(bot.engine.engine); const running = Boolean(chat && chat.status !== 'stopped');
+  const running = Boolean(chat && chat.status !== 'stopped');
   // Looking at it reads its replies.
   // Only while its conversation is really seen (botChatShown): not under the details laid over the page, nor while another page is shown.
   const view = useWorkspaceStore((state) => state.activeView);
   useEffect(() => { if (unread && botChatShown(bot.chatSessionId)) botChatSeen(bot.id); }, [bot.id, bot.chatSessionId, unread, covered, view]);
   useEffect(() => { const seen = () => { if (botChatShown(bot.chatSessionId)) botChatSeen(bot.id); }; const host = child ?? window; host.addEventListener('focus', seen); return () => host.removeEventListener('focus', seen); }, [bot.id, bot.chatSessionId, child]);
   // Its thread and the message being written in it are no workspace channel's: kept when the workspace forgets its closed channels' (forgetChatsExcept).
-  useEffect(() => { if (chats && !tile) keptChats.add(bot.chatSessionId); }, [bot.chatSessionId, chats, tile]);
+  useEffect(() => { if (!tile) keptChats.add(bot.chatSessionId); }, [bot.chatSessionId, tile]);
   // Stopped: its conversation as its CLI saved it, read while it is not running.
-  useEffect(() => { if (chats && !tile && !running) void showSavedConversation(bot.chatSessionId, agentWord(bot)); }, [bot.chatSessionId, chats, tile, running]);
+  useEffect(() => { if (!tile && !running) void showSavedConversation(bot.chatSessionId, agentWord(bot)); }, [bot.chatSessionId, tile, running]);
   const options = useMemo<BotChatOptions>(() => ({
     name: bot.name, busy: Boolean(chat?.busy),
     lead: (ask) => <div className="bot-col bot-lead">{intro(ask)}</div>,
@@ -80,8 +80,6 @@ export function BotTalk({ bot, chat, tile, unread, intro, held, covered = false 
     fold: foldRoomTurns,
     ...(held ? { held } : {}),
   }), [bot.id, bot.name, bot.chatSessionId, chat?.busy, intro, held?.reason, held?.action]);
-  if (!chats) return <div className="bot-main-scroll"><div className="bot-col">{intro()}
-    <p className="bot-none">{bot.name} has no chat: Trace runs no chat for a Gemini CLI bot. It works through its routines, each as a task in a new channel.</p></div></div>;
   // Its chat is still a channel (opened before this page had chats): it stays there until that channel is closed, then lives here, on the same conversation.
   if (tile) return <div className="bot-main-scroll"><div className="bot-col">{intro()}
     <div className="ui-banner bot-chat-tile" role="status"><p>{bot.name}’s chat is open as a channel in the workspace. Write to it there. Once you close that channel, its chat is here, on the same conversation.</p>

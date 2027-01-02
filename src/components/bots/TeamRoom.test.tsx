@@ -200,11 +200,11 @@ describe('the message box', () => {
     expect(html).toContain('<div class="bot-room-picks" role="group" aria-label="Name a bot"><span class="bot-asks-lead">Name a bot</span>');
     expect(html).toMatch(/data-room-name="b" aria-pressed="true" title="Vera is named: this goes straight to it. Press again to take its name off" aria-label="Name Vera"/); expect(html).toMatch(/data-room-name="c" aria-pressed="false" title="Send this straight to Tess" aria-label="Name Tess"/);
   });
-  it('turns a chip off, with why, for a paused bot and for a Gemini CLI bot', () => {
+  it('turns a chip off, with why, for a paused bot, and not for a Gemini CLI bot', () => {
     const quill = view('d', 'Quill', { engine: { engine: 'gemini', model: '' } as BotView['engine'] }); const paused = view('c', 'Tess', { paused: true, state: 'paused' });
-    expect(chipOff(paused)).toBe('Tess is paused'); expect(chipOff(quill)).toBe('Quill is a Gemini CLI bot, which has no chat in Trace, so it cannot take requests here'); expect(chipOff(vera)).toBeNull();
+    expect(chipOff(paused)).toBe('Tess is paused'); expect(chipOff(quill)).toBeNull(); expect(chipOff(vera)).toBeNull();
     const html = draw({ team: teamOf([scout, paused, quill]) });
-    expect(html).toMatch(/data-room-name="c" aria-pressed="false" disabled="" title="Tess is paused"/); expect(html).toMatch(/data-room-name="d" aria-pressed="false" disabled="" title="Quill is a Gemini CLI bot/);
+    expect(html).toMatch(/data-room-name="c" aria-pressed="false" disabled="" title="Tess is paused"/); expect(html).toMatch(/data-room-name="d" aria-pressed="false" title="Send this straight to Quill"/);
   });
   it('offers the one-click questions, and no chips for a team of one', () => {
     const html = draw();

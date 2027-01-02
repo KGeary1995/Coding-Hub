@@ -480,7 +480,6 @@ Webhooks are taken only while Trace runs (the runner does not listen): on this c
 - **What it learned** (section 12): under a bot's settings, with **Learn from runs**; the bot's **Memory** on the page
   holds the same lessons and skill offers (section 20), and the roster and the rail say when lessons wait.
 - The bot's chat opened as a channel tile until bot teams' stage 3; it is now the middle of the bot's page (section 22).
-  A Gemini CLI bot has none.
 - **Tasks** says, where the Scheduled jobs card was, that a bot's routine can run as a task, with **Open Bots**.
 
 ### 6.1 Choosing a model, skills and apps
@@ -597,7 +596,7 @@ as starting a channel does): `run` (a routine now), `pause` / `resume` (a bot), 
 paused and resumed on the computer; the phone says when a bot is paused with its team: section 21.8). The phone's
 Bots screen lists them with those buttons; **Open chat** opens the bot's chat (from bot teams' stage 3 by its bot,
 whether it runs or not: section 22.8; before, and still for a bot whose chat is a channel in the computer's workspace, as
-the phone opens any channel, when it runs), and is not shown for a bot whose `chat` is `false` (a Gemini CLI bot).
+the phone opens any channel, when it runs), and is not shown for a bot whose `chat` is `false` (only an older Trace sends that, for a Gemini CLI bot).
 Webhook secrets are never on the phone; its settings and the changes it may make are in section 24.9.
 A bot's `learned` list (section 12) is shown to read under **What <bot> learned**: each item's kind, routine, time and
 status, and a lesson's text (a waiting one too), folded as section 12.2 says. A skill's text is instructions, so the phone gets none.
@@ -2070,7 +2069,7 @@ have open."), **Pause all**, Discord's state and **New bot** (the wizard, sectio
 |---|---|
 | **The rail** | A button for each team: its initial (a mark for Not in a project), its name, and the count of what waits for the person. Its accessible name says it all ("App, 2 bots, 1 working, 2 lessons waiting for approval, 1 skill to review, 1 bot needs you"). No **Add a team** yet |
 | **The roster** | **Team overview** (in place of the mock-up's Team room), then each bot: its picture in its own colour, its name, its `title`, and what it is doing in words (`botDoing`): Paused (or Paused with every bot), Working on <routine>, Waiting for its chat, Waiting to start, Wants to keep a lesson (and save a skill), Ready; and after it, in a few words, what is wrong that only the person can put right ("Paused. A routine needs a new secret"; the whole note stays in the bot's details). The mark on its picture repeats the words with a shape of its own for each state |
-| **The middle, a bot** | Its name and title (not a line of its instructions, which read as a description of the bot: they are its job, under About; a bot with none says so, with a button to About), three facts that open the matching part of its details (Routines, Work, Memory), **Open chat** (its chat is a channel, `openBotChat`; a Gemini CLI bot says it has none), **Run now** for each routine, and **Pause** / **Resume** in its header. No message box: the chat is not on this page yet |
+| **The middle, a bot** | Its name and title (not a line of its instructions, which read as a description of the bot: they are its job, under About; a bot with none says so, with a button to About), three facts that open the matching part of its details (Routines, Work, Memory), **Open chat** (its chat is a channel, `openBotChat`), **Run now** for each routine, and **Pause** / **Resume** in its header. No message box: the chat is not on this page yet |
 | **The middle, a team** | What the team is and where it works, its numbers, and, where the details are not beside the page, its three lists |
 | **The details, a bot** | Tabs in a narrow panel, all four parts in two columns in a wide one (560 px). **About**: its job (the bot's instructions: **Edit**, **Save**, **Cancel**; saved with `bot-save` as its settings save them, every other field as it is), how it runs (name, agent, model, folder, both permission levels, limits; read only) with **All settings**, which opens the bot's whole settings sheet, and its skills to read. **Routines**: each with a switch (the routine's own Paused, saved with `bot-routine-save`), when it runs in words (`triggerWords`), its next time, its last result, **Run now**, **Edit** and **Add a routine** (the routine editor), **New secret** for a webhook, **Delete** (the question in place). **Memory**: lessons that wait with **Approve** and **Dismiss** (one run's waiting item holds up to three lines, shown together) and skills offered (**Review skill**, **Dismiss**), first and whole; then lessons in effect, folded (12.2), with **Undo**, and skills learned (**Undo**): the requests of section 12, and which lessons wait is still the host's rule (12.1). **Work**: its runs, newest first (`bot-runs`): what, how it ended, what it said and when; **All runs** opens the runs sheet |
 | **The details, a team** | **Needs you** (across its bots: what is wrong with a bot, as a way to it; the lessons waiting; each skill offered, with **Review skill**, read from the bots' list so it shows before any bot is opened), **Coming up** (each routine that is on: the timed ones first by `routineNext`, then those an event starts), **Latest work** (each bot's last run) |
@@ -2266,8 +2265,8 @@ Tests: `team-folder.test.ts`, `team-copies.test.ts`, `objectives.test.ts`, `shar
 `shared/bot-roles.ts`: **Team lead, Reviewer, Tester, Writer, Researcher, Builder, Teammate**, each with what it does in
 plain words, a name for a new bot (Scout, Vera, Tess, Quill, Rhea, Bram, Nova), the agent it is offered, its job to
 begin with (the bot's instructions) and things to ask it (for its chat on the page, a later stage): the approved
-mock-up's words, except that Writer and Researcher are offered Claude Code, not the mock-up's Gemini CLI (the owner's
-decision: a Gemini CLI bot has no chat). A role is a label and a starting job, nothing more, except Team lead, which the team's record points at.
+mock-up's words, except that Writer and Researcher are offered Claude Code, not the mock-up's Gemini CLI (a Gemini
+CLI bot had no chat when roles were made; it can be chosen for any role). A role is a label and a starting job, nothing more, except Team lead, which the team's record points at.
 The role's name is written into the bot's existing `title`, so the phone, Discord and All settings show it with no change
 of their own. Bots made before this stage are Teammates, and a team has no lead until the person picks one.
 
@@ -2474,8 +2473,8 @@ lessons are in `memory/`, which is backed up.
   nothing else, so "stops work in progress" would not have been true of it.
 - **No Stop button, no message box, no Team room, no Approve all**: later stages, or not in this stage's scope.
 - **No short form for name, agent and limits under About**: All settings stays the one place (section 20.5).
-- **A role's agent is offered only while that agent is used on this computer** (Settings → Agents), and a Gemini CLI
-  bot is said to have no chat, where the mock-up offered Gemini CLI for Writer and Researcher with nothing said.
+- **A role's agent is offered only while that agent is used on this computer** (Settings → Agents), and for Gemini
+  CLI the form says what differs for such a bot (`GEMINI_NOTE`), where the mock-up said nothing.
 - **Lessons:** the mock-up's "It asks you before keeping anything new" is not Trace's rule; the page keeps section 12's
   words (only lessons from GitHub or another program wait).
 - **The phone gets a team's name only for name twins**, not for every bot: the phone's list never carried folders.
@@ -2849,7 +2848,9 @@ bot's. What is different:
 - **At Ask it only reads:** in plan mode its edits are declined and its commands ask, so a panel's turn needs nothing more
   (`GeminiStream.strictAsk`). On a channel's message its command is read from `CommandLine` (`allowedAlone`), and it is not
   told why Trace declined one.
-- **Older Traces:** one from before this finds `bot-chats.json` unreadable once a Gemini bot's conversation is in it (it
+- **Where it shows:** the Bots page, the wizard, the phone and a linked computer's Bots show and open its chat as any
+  bot's; the editor and the wizard say under Agent what differs (`GEMINI_NOTE`).
+- **Older Traces:** a linked computer with an older Trace opens the chat but names its agent Claude. On this computer, one from before this finds `bot-chats.json` unreadable once a Gemini bot's conversation is in it (it
   knows no such agent). It leaves the file as it is, and each of its chats starts a new conversation after a restart.
 
 ## 23. Bot teams, stage 4: the Team room
@@ -3025,8 +3026,8 @@ of its previous panels. No review authorizes changes, merges or deployments.
   newest 2 bot results among those lines are given up to 3,000 characters each (`ROOM_CONTEXT_RECENT_CHARS`), the rest
   400, so a request about a teammate's report has the report. Panel and daily review turns are unchanged.
 - **No name**: a turn of the team's **lead**, whose message (`roomLeadMessage`) is the head, "The person asks the team:"
-  with the person's words as theirs (not fenced), its teammates that can take it now (in the team, not paused, not a
-  Gemini CLI bot: "Vera (Reviewer): Reads every change and says what is wrong with it.", from the bot's title and its
+  with the person's words as theirs (not fenced), its teammates that can take it now (in the team and not
+  paused: "Vera (Reviewer): Reads every change and says what is wrong with it.", from the bot's title and its
   role's words in `shared/bot-roles.ts`; a Teammate's line is the first line of its own instructions), the last 8 room
   lines as context (below; each at most 400 characters), and the closing: the lesson instruction while the
   bot learns, and **`leadHandoffInstruction`** (`shared/bot-handoff.ts`), the firmer wording the spike measured (branch
@@ -3404,14 +3405,14 @@ approval asked during its turn shows there, as any approval in that bot's chat.
   - **Name a bot** (a team of two or more): a chip for each bot, which puts `@Name ` at the **front** of the message
     (`withMention`): the host reads names only at the start (23.3), so a chip never puts one elsewhere, several may be
     named, and one already named there is not named twice. A chip is a switch: a named bot's chip says so
-    (`aria-pressed`), and pressed again it takes that name off the front (`withoutMention`). A paused bot's and a Gemini
-    CLI bot's chips are off, with why in their tooltip.
+    (`aria-pressed`), and pressed again it takes that name off the front (`withoutMention`). A paused bot's
+    chip is off, with why in its tooltip.
   - **Ask the team:** four questions (the mock-up's), each sent as it is pressed.
   - **Off, with the reason** in the box and above it: the team paused (with **Resume the team**), every bot paused, no
     bots ("Add a bot to start."), the teams' records unreadable.
   - **What the host refuses** is said as its sentence, as an alert: a name not in the team, two bots answering to one
     name, a message of names only, `ROOM_FILE`, `ROOM_RECORDS`, `ROOM_TOO_LONG`.
-  - **No lead** (`ROOM_NO_LEAD`: none, or one that is paused, a Gemini CLI bot, or at a Round Table): the sentence, then
+  - **No lead** (`ROOM_NO_LEAD`: none, or one that is paused or at a Round Table): the sentence, then
     **Send it to** with a button for each bot, which sends the same message with that bot named, and **Choose a team
     lead**, which offers each bot as the lead (`bot-team-lead`); once chosen, the message is in the box to send, never
     sent by itself. The offer goes when another message is written.
@@ -3938,7 +3939,7 @@ left out: it is among its channels.
 **Needs you** (from 1.99.0). In the sidebar and the status bar, that computer's bots that wait are listed as this one's
 are, each once (`botsWaiting`, `src/state/needs-you.ts`): a chat that asks something, else lessons, skills or a problem. The
 second kind is a small read of its own, **`GET /api/bot-asks`** (every paired device): `{ botId, name, team?, asks }` for each bot
-that has one, in the words of `botAsks`, Gemini CLI's bots included (they have no chat, so `/api/bot-chats` leaves them out).
+that has one, in the words of `botAsks`.
 A Trace without the route has none to say. A row opens the tab's Bots view at that bot. There is no desktop alert for them.
 
 **The Bots view** (`LinkedBots.tsx`, the tab's **Bots** view; laid out again after 1.93.0, before which it was one long

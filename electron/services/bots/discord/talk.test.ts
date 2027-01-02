@@ -555,7 +555,7 @@ describe('Discord: a reply shown while it is written', () => {
   const kept = () => (JSON.parse(fs.readFileSync(path.join(root, STATE_FILE), 'utf8')) as { live?: unknown[] }).live ?? [];
 
   it('one message shows the text so far, is edited, and becomes the reply; it pings no one and shows no preview', async () => {
-    const ops = await begin(); delta('Looking at '); await until(() => posts(ops).length === 1); expect(last(ops)!.content).toMatch(/^Looking at/); expect(last(ops)!.content).toMatch(WRITING); const { id } = last(ops)!; expect(kept()).toHaveLength(1);
+    const ops = await begin(); delta('Looking at '); await until(() => posts(ops).length === 1); expect(last(ops)!.content).toMatch(/^Looking at/); expect(last(ops)!.content).toMatch(WRITING); const { id } = last(ops)!; await until(() => kept().length === 1);
     delta('the build now. '); await until(() => /the build now\./.test(last(ops)!.content)); expect(last(ops)!.content).toMatch(WRITING);
     said('Looking at the build now. It passed.'); done(); await until(() => last(ops)!.content === 'Looking at the build now. It passed.');
     expect(posts(ops)).toHaveLength(1); expect(last(ops)!.id).toBe(id); await until(() => kept().length === 0);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, CircleCheck, FolderOpen, MessageSquare, Play, Sparkles, TriangleAlert } from 'lucide-react';
-import { BOT_COLORS, botColorName, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, type BotData, type BotRun, type BotSaved, type BotView, type RoutineInput } from '../../shared/bots';
+import { BOT_COLORS, botColorName, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, type BotData, type BotRun, type BotSaved, type BotView, type RoutineInput } from '../../shared/bots';
 import { BOT_TEMPLATES, botTemplate, commandList, defaultEngine, readsBoard, routineAllowance, routineMay, fromTemplate, githubTemplate, stepProblem, templateAnswers, wizardSteps, type BotTemplateId, type TemplateAnswers, type WizardStep } from '../../shared/bot-templates';
 import type { ProjectResponse } from '../../shared/projects';
 import { localZone, zoneLabel } from '../../shared/cron';
@@ -12,6 +12,7 @@ import { openSettings } from '../state/settings-section';
 import { refreshAccountStatus, useAccountStatus } from './settings/AgentsSection';
 import { BotAccountField, BotAgentField, BotModelField } from './BotPickers';
 import { BotAvatar, SheetHead, triggerWords } from './BotsPanel';
+import { GEMINI_NOTE } from './bots/BotDialogs';
 import { ForDevelopers } from './HowThisWorks';
 
 /** No recent projects (a stable empty list: a new one in the store's selector would draw again without end). */
@@ -67,7 +68,7 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose,
       catch (e) { problem = `${view.name} was added, but its first run did not start: ${(e as Error).message}`; }
     }
     // A bot with no routine to try is one to talk to: its chat is on its page (docs/bots.md, section 22), which is shown behind this.
-    let opened = false; if (tryIt && !template.routine && botHasChat(view.engine.engine)) { selectBot(view); opened = true; }
+    let opened = false; if (tryIt && !template.routine) { selectBot(view); opened = true; }
     if (!alive.current && (problem ?? warning)) onLost?.((problem ?? warning)!);
     setResult({ view, routineId, tried, startedAt, opened, ...(problem ?? warning ? { problem: problem ?? warning } : {}) }); setBusy(false);
   };
@@ -108,8 +109,7 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose,
         <BotModelField profile={profile} engine={answers.engine} directory={template?.routine ? answers.directory : null} onChange={(engine) => set({ engine })} /></div>
       <BotAccountField engine={answers.engine} profile={profile} onChange={setProfile} />
       <label className="ui-field">Its chat may<select aria-label="Bot permission" value={answers.permissions} onChange={(e) => set({ permissions: e.target.value === 'edits' ? 'edits' : 'ask' })}>{(Object.keys(CHAT_MAY) as (keyof typeof CHAT_MAY)[]).map((key) => <option key={key} value={key}>{CHAT_MAY[key]}</option>)}</select>
-        <small className="ui-hint">What it may do when you write to it. Its routines always start at Ask. You can change both in its settings.</small></label>
-      {!template?.routine && !botHasChat(answers.engine.engine) && <p className="ui-banner warning" role="status"><TriangleAlert aria-hidden="true" /><span>A Gemini CLI bot has no chat in Trace. Choose another agent to talk to this bot.</span></p>}</>}
+        <small className="ui-hint">What it may do when you write to it. Its routines always start at Ask. You can change both in its settings.</small></label></>}
     {step === 'review' && answers && id && <WizardReview id={id} answers={answers} agents={agents} />}
     {step === 'review' && answers && (answers.engine.engine === 'claude' || answers.engine.engine === 'codex') && <p className="ui-hint">It uses only the skills and apps it comes with, not your Claude.ai connectors or plugins. To let it use those too, turn on Use my Claude.ai connectors and plugins too in its settings.</p>}
     {step === 'review' && pausedAll && template?.routine && <p className="ui-hint">Every bot is paused, so it cannot try a run now. Create it, then resume bots.</p>}
@@ -120,7 +120,7 @@ export function BotWizard({ bots, pausedAll, agents, onData, onScratch, onClose,
     <div className="ui-actions">
       {at > 0 && <button type="button" className="quiet-button" disabled={busy} onClick={() => { setError(''); setAt(at - 1); }}><ArrowLeft aria-hidden="true" />Back</button>}
       {!last && <button type="button" className="button primary" disabled={Boolean(problem)} onClick={() => setAt(at + 1)}>Next<ArrowRight aria-hidden="true" /></button>}
-      {last && <><button type="button" className="button primary" disabled={busy || Boolean(template?.routine) && pausedAll || !template?.routine && !botHasChat(answers!.engine.engine)} onClick={() => void create(true)}><Play aria-hidden="true" />{template?.routine ? 'Create and try it' : 'Create and open its chat'}</button>
+      {last && <><button type="button" className="button primary" disabled={busy || Boolean(template?.routine) && pausedAll} onClick={() => void create(true)}><Play aria-hidden="true" />{template?.routine ? 'Create and try it' : 'Create and open its chat'}</button>
         <button type="button" className="button secondary" disabled={busy} onClick={() => void create(false)}>Create</button></>}
       <button type="button" className="quiet-button" disabled={busy} onClick={onClose}>Cancel</button>
     </div></footer>
@@ -133,7 +133,7 @@ export function WizardReview({ id, answers, agents }: { id: BotTemplateId; answe
   const agent = engine.engine === 'custom' ? agents.find((item) => item.id === engine.agent)?.name ?? 'Custom agent' : ENGINE_NAMES[engine.engine];
   return <dl className="bot-wizard-review">
     <dt>Bot</dt><dd><BotAvatar bot={{ name: made.bot.name, avatar: made.bot.avatar }} size={28} /> {made.bot.name}, {made.bot.title}</dd>
-    <dt>Agent</dt><dd>{agent}{engine.model ? ` · ${engine.model}` : ' · its default model'}</dd>
+    <dt>Agent</dt><dd>{agent}{engine.model ? ` · ${engine.model}` : ' · its default model'}{engine.engine === 'gemini' && <small className="ui-hint">{GEMINI_NOTE}</small>}</dd>
     <dt>Folder</dt><dd>{made.bot.folder.kind === 'project' ? made.bot.folder.directory : 'Its own folder, with its own memory'}</dd>
     {routine && <><dt>Runs</dt><dd>{triggerWords(routine, localZone())}, {WHERE[routine.target]}</dd></>}
     <dt>Its chat</dt><dd>{CHAT_MAY[answers.permissions]}. You can change this on the Name and agent screen.</dd>
@@ -190,7 +190,7 @@ function BotWizardResult({ result, onClose }: { result: Result; onClose: () => v
     </div>
     <footer className="bot-sheet-foot">{error && <p className="error-message" role="alert">{error}</p>}
     <div className="ui-actions">
-      {botHasChat(view.engine.engine) && <button type="button" className={tried && run?.where === 'chat' ? 'button primary' : 'button secondary'} onClick={open}><MessageSquare aria-hidden="true" />Open chat</button>}
+      <button type="button" className={tried && run?.where === 'chat' ? 'button primary' : 'button secondary'} onClick={open}><MessageSquare aria-hidden="true" />Open chat</button>
       <button type="button" className={tried && run?.where === 'chat' ? 'quiet-button' : 'button primary'} onClick={onClose}>Done</button>
     </div></footer>
   </section>;

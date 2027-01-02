@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { BOT_KEY_OVERLAYS, BotSheet, listWords, newBotKey, PAUSED_ALL_RUN, SheetHead, tokenWords, WEBHOOK_WORDS, BotAvatar, BotEditor, cancelSheet, closedSheet, reveal, useLostBotWarning, botForm, copyOf, botProblem, botSave, LearnedList, NEW_BOT, NEW_ROUTINE, RESULT_TONE, RoutineEditor, routineProblem, routineSave, runName, RunsList, SkillOfferEditor, triggerWords, learnedSkillChange, within, PAUSED_NOTE, pausedNote, TEAM_PAUSED_NOTE } from './BotsPanel';
 import type { BotLearningView } from '../../shared/bot-learning';
 import { besideWarning } from '../state/bot-store';
-import { BotModelField, PickList } from './BotPickers';
+import { BotAgentField, BotModelField, PickList } from './BotPickers';
+import { GEMINI_NOTE } from './bots/BotDialogs';
 import { appChoices } from '../../shared/bot-pickers';
 import { BotWizard, firstRunAfter, firstRunWords, WizardReview } from './BotWizard';
 import { fromTemplate, templateAnswers } from '../../shared/bot-templates';
@@ -171,19 +172,18 @@ describe('the Bots page', () => {
     expect(off).toContain('Bots that may hand it work'); expect(off).toContain('>Ops</label>'); expect(off).not.toContain('>Reviewer</label>'); expect(off).not.toContain('Handoff instruction');
     const on = renderToStaticMarkup(<BotHandoffField id="b" engine="claude" bots={bots} value={{ acceptsFrom: ['a'], instruction: 'Review it.', target: 'fresh', paused: false }} onChange={() => {}} />);
     expect(on).toContain('Review it.</textarea>'); expect(on).toContain('Take jobs from runs that read outside text'); expect(on.match(/aria-label="Handoff target"[\s\S]*?<\/select>/)![0].match(/<option/g)).toHaveLength(2);
-    // A custom agent takes jobs in its chat; a Gemini CLI bot none; a bot alone has no one to take from.
-    expect(renderToStaticMarkup(<BotHandoffField engine="custom" bots={bots} value={{ acceptsFrom: ['a'], instruction: '', target: 'fresh', paused: false }} onChange={() => {}} />)).toMatch(/<select[^>]*aria-label="Handoff target"[^>]*disabled=""/);
-    expect(renderToStaticMarkup(<BotHandoffField engine="gemini" bots={bots} value={null} onChange={() => {}} />)).toContain('cannot hand it work');
+    // A custom agent and a Gemini CLI bot take jobs in their chat only; a bot alone has no one to take from.
+    for (const engine of ['custom', 'gemini'] as const) { const html = renderToStaticMarkup(<BotHandoffField engine={engine} bots={bots} value={{ acceptsFrom: ['a'], instruction: '', target: 'fresh', paused: false }} onChange={() => {}} />); expect(html).toMatch(/<select[^>]*aria-label="Handoff target"[^>]*disabled=""/); expect(html).not.toContain('On its own, then reports'); }
     expect(renderToStaticMarkup(<BotHandoffField id="a" engine="claude" bots={[bots[0]]} value={null} onChange={() => {}} />)).toContain('Add another bot first');
   });
 
   it('lets agents in the project’s channels message a bot only when the person ticks it, and says why it cannot be ticked', () => {
     const field = (change: Partial<Parameters<typeof BotChannelsField>[0]> = {}) => renderToStaticMarkup(<BotChannelsField engine="codex" own={false} value={false} onChange={() => {}} {...change} />);
-    expect(field()).toMatch(/<input type="checkbox"\/>Let agents in this project’s channels message it/); expect(field({ value: true })).toContain('checked=""'); expect(field({ engine: 'gemini' })).not.toContain('checkbox'); expect(field({ own: true })).not.toContain('checkbox');
+    expect(field()).toMatch(/<input type="checkbox"\/>Let agents in this project’s channels message it/); expect(field({ value: true })).toContain('checked=""'); expect(field({ engine: 'gemini' })).toContain('checkbox'); expect(field({ own: true })).not.toContain('checkbox');
     // Changing files for them: offered once messages are on, and only to a bot that works in a copy and may edit.
     const edits = { value: true, onEdits: () => {}, copy: true, level: 'edits' as const }; const second = (html: string) => html.match(/<input[^>]*>(?=Let it change files for them)/)?.[0];
     expect(second(field({ ...edits, value: false }))).toBeUndefined(); expect(second(field(edits))).toBe('<input type="checkbox"/>'); expect(second(field({ ...edits, edits: true }))).toContain('checked=""'); for (const engine of ['claude', 'codex'] as const) expect(second(field({ ...edits, engine }))).not.toContain('disabled');
-    for (const change of [{ copy: false }, { copy: null }, { level: 'ask' as const }, { engine: 'custom' as const }]) expect(second(field({ ...edits, ...change })), JSON.stringify(change)).toContain('disabled=""'); expect(second(field({ ...edits, edits: true, copy: false })), 'it can always be turned off').not.toContain('disabled');
+    for (const change of [{ copy: false }, { copy: null }, { level: 'ask' as const }, { engine: 'custom' as const }, { engine: 'gemini' as const }]) expect(second(field({ ...edits, ...change })), JSON.stringify(change)).toContain('disabled=""'); expect(second(field({ ...edits, edits: true, copy: false })), 'it can always be turned off').not.toContain('disabled');
     const view = { ...NEW_BOT(), id: '55555555-5555-4555-8555-555555555555', routines: [], channels: true, channelRoutine: 'c' } as unknown as BotView; const form = botForm(view);
     expect(botSave(form)).not.toHaveProperty('channels'); expect(botSave(form)).not.toHaveProperty('channelEdits'); expect(botSave({ ...form, channelEdits: true })).toMatchObject({ channelEdits: true }); expect(botSave({ ...form, teamDirectory: '/work/app' }).bot).not.toHaveProperty('teamDirectory'); expect(botSave({ ...form, channels: false })).toMatchObject({ channels: false }); expect(botSave({ ...NEW_BOT(), factsText: '' })).not.toHaveProperty('channels'); expect(botSave({ ...NEW_BOT(), factsText: '', channels: true })).toMatchObject({ channels: true });
     // Which folder is a copy only Trace's own look at it tells: said for the one the bot was saved with, never for another chosen since, and not for a new bot.
@@ -332,6 +332,9 @@ describe('the Bots page, after the December 2026 critique', () => {
     expect(review).toContain('Ask: it asks before it changes files'); expect(review).toContain('read pull requests, check runs and releases on GitHub and read this project’s shared memory without asking');
     expect(review).toMatch(/<summary>For developers<\/summary>[\s\S]*gh pr list/);
     expect(renderToStaticMarkup(<WizardReview id="daily-standup" answers={{ ...answers, permissions: 'edits' }} agents={[]} />)).toContain('Allow edits: it changes files in its folder without asking');
+    // A Gemini CLI bot's routine runs in its chat, which it has as the others do.
+    const gemini = renderToStaticMarkup(<WizardReview id="daily-standup" answers={{ ...answers, engine: { engine: 'gemini', model: '' } }} agents={[]} />); expect(gemini).toContain('Gemini CLI · its default model'); expect(gemini).toContain('Its routine runs in its chat'); expect(gemini).toContain(GEMINI_NOTE); expect(review).not.toContain(GEMINI_NOTE);
+    expect(renderToStaticMarkup(<BotAgentField engine={{ engine: 'gemini', model: '' }} agents={[]} onChange={() => {}} />)).toContain('<option value="gemini" selected="">Gemini CLI chat</option>');
     // Each template's letter is its title's.
     const wizard = renderToStaticMarkup(<BotWizard bots={[]} pausedAll={false} agents={[]} onData={() => {}} onScratch={() => {}} onClose={() => {}} />);
     expect([...wizard.matchAll(/class="bot-avatar bot-tone-\d" aria-hidden="true">(.)</g)].map((match) => match[1])).toEqual(['R', 'D', 'I', 'E', 'W', 'G']);

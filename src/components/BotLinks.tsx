@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { KeyRound, MessagesSquare, Replace, Send } from 'lucide-react';
-import type { BotEngine, BotLevel } from '../../shared/bots';
+import { runsAlone, type BotEngine, type BotLevel } from '../../shared/bots';
 import { MAX_WEBHOOK_URL, SEND_POLICIES, SEND_WORDS, SHAPE_WORDS, WEBHOOK_RULE, webhookShape, type SendPolicy } from '../../shared/bot-webhook';
 import { MAX_CHAIN_STEPS, MAX_HANDOFF_INSTRUCTION, NO_HANDOFF, type HandoffSettings, type HandoffTarget } from '../../shared/bot-handoff';
 import { ForDevelopers } from './HowThisWorks';
@@ -15,14 +15,13 @@ const TARGETS: Record<HandoffTarget, string> = { chat: 'In its chat', fresh: 'On
 
 /**
  * "Jobs from other bots" in a bot's settings (docs/bots.md, section 16): which bots may hand it work, what it does with a
- * job and where the job runs. Off (accepts from no one) until a bot is ticked. A Gemini CLI bot has no chat and no run on
- * its own, so it takes none.
+ * job and where the job runs. Off (accepts from no one) until a bot is ticked. A Gemini CLI or
+ * custom agent's bot has no run on its own (`runsAlone`), so its jobs run in its chat.
  */
 /** `bare`: its legend is for screen readers only, where a section's heading already names it (the bot editor's More section). */
 export function BotHandoffField({ id, engine, bots, value, onChange, bare = false }: { id?: string; engine: BotEngine['engine']; bots: { id: string; name: string }[]; value: HandoffSettings | null; onChange: (value: HandoffSettings) => void; bare?: boolean }) {
   const legend = <legend className={bare ? 'tr-sr-only' : undefined}>Jobs from other bots</legend>;
   const settings = value ?? NO_HANDOFF(); const others = bots.filter((bot) => bot.id !== id);
-  if (engine === 'gemini') return <fieldset className="bot-list-field">{legend}<small className="ui-hint">A Gemini CLI bot runs only tasks, so other bots cannot hand it work.</small></fieldset>;
   const set = (change: Partial<HandoffSettings>) => onChange({ ...settings, ...change });
   return <fieldset className="bot-list-field bot-handoff">{legend}
     {!others.length ? <small className="ui-hint">Add another bot first. Then it can hand this bot work by ending a run with a Handoff line.</small> : <>
@@ -31,7 +30,7 @@ export function BotHandoffField({ id, engine, bots, value, onChange, bare = fals
       {settings.acceptsFrom.length > 0 && <>
         <label className="ui-field">What it should do with a job<textarea aria-label="Handoff instruction" rows={3} maxLength={MAX_HANDOFF_INSTRUCTION} value={settings.instruction} onChange={(e) => set({ instruction: e.target.value })} placeholder="For example: Review the pull request it names and list what to fix. Never push or merge." /></label>
         <div className="task-form-pair">
-          <label className="ui-field">Where a job runs<select aria-label="Handoff target" value={engine === 'custom' ? 'chat' : settings.target} disabled={engine === 'custom'} onChange={(e) => set({ target: e.target.value as HandoffTarget })}>{(Object.keys(TARGETS) as HandoffTarget[]).filter((target) => engine !== 'custom' || target === 'chat').map((target) => <option key={target} value={target}>{TARGETS[target]}</option>)}</select></label>
+          <label className="ui-field">Where a job runs<select aria-label="Handoff target" value={runsAlone(engine) ? settings.target : 'chat'} disabled={!runsAlone(engine)} onChange={(e) => set({ target: e.target.value as HandoffTarget })}>{(Object.keys(TARGETS) as HandoffTarget[]).filter((target) => runsAlone(engine) || target === 'chat').map((target) => <option key={target} value={target}>{TARGETS[target]}</option>)}</select></label>
           <label className="ui-check bot-handoff-pause"><input type="checkbox" checked={settings.paused} onChange={(e) => set({ paused: e.target.checked })} />Paused</label>
         </div>
         <label className="ui-check"><input type="checkbox" checked={settings.acceptsOutside === true} onChange={(e) => set({ acceptsOutside: e.target.checked })} />Take jobs from runs that read outside text</label>
@@ -44,12 +43,12 @@ export function BotHandoffField({ id, engine, bots, value, onChange, bare = fals
 
 /**
  * "Messages from channels" in a bot's settings (docs/bots.md, section 26): whether agents in its project's channels may
- * message it. A Gemini CLI bot has no chat to take one in, and a bot in its own folder has no project.
+ * message it. A bot in its own folder has no project.
  */
 export function BotChannelsField({ engine, own, value, onChange, edits = false, onEdits, copy = false, note, level = 'ask' }: { engine: BotEngine['engine']; own: boolean; value: boolean; onChange: (value: boolean) => void;
   /** May it change files for them, in its own copy of the project; `copy`: it works in one (null: known once it is saved). */ edits?: boolean; onEdits?: (value: boolean) => void; copy?: boolean | null; /** Why a copy counts as a project of its own (BotView `copyNote`). */ note?: string; level?: BotLevel }) {
-  if (engine === 'gemini' || own) return <div className="ui-field"><small className="ui-hint">{own ? 'This bot works in its own folder, so there are no channels in its project to message it.' : 'A Gemini CLI bot has no chat in Trace, so agents in your channels cannot message it.'}</small></div>;
-  const cannot = engine === 'custom' ? 'Only a Claude Code or Codex bot can do this.' : copy === null ? 'Save the bot with this folder first: Trace then sees whether it is a copy of the project.' : !copy && note ? note : !copy ? 'Only for a bot whose folder is a copy of the project (a Git worktree), not your own folder.' : level === 'ask' ? 'This bot is at Ask. Choose Allow edits for it first.' : null;
+  if (own) return <div className="ui-field"><small className="ui-hint">This bot works in its own folder, so there are no channels in its project to message it.</small></div>;
+  const cannot = !runsAlone(engine) ? 'Only a Claude Code or Codex bot can do this.' : copy === null ? 'Save the bot with this folder first: Trace then sees whether it is a copy of the project.' : !copy && note ? note : !copy ? 'Only for a bot whose folder is a copy of the project (a Git worktree), not your own folder.' : level === 'ask' ? 'This bot is at Ask. Choose Allow edits for it first.' : null;
   return <div className="ui-field"><label className="ui-check"><input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />Let agents in this project’s channels message it</label>
     <small className="ui-hint">A message is given to it as an agent’s request, never as your words, and never stops to ask you: it can read the project and answer, and anything that would need your approval is declined. Each one counts as one of its runs a day. An assistant you connected, such as Claude or ChatGPT, can have an agent it controls in this project send one. If you ask an agent to tell this bot something for you, Trace shows you the text first, with Send as me. Needs Settings → Agents → Let agents see and message other channels.</small>
     {value && onEdits && <><label className="ui-check"><input type="checkbox" checked={edits} disabled={cannot !== null && !edits} onChange={(e) => onEdits(e.target.checked)} />Let it change files for them, in its own copy of the project</label>
