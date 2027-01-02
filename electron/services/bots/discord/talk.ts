@@ -377,14 +377,15 @@ export class DiscordTalk {
     const tool = event.tool ?? event.toolName;
     // All it was given (toolRequest): a summary could leave out the very part that matters. agy's tools of a server are its `call_mcp_tool`, with the server, the tool and its arguments.
     const whole = question ? '' : toolRequest(bot.engine === 'claude' ? tool : event.toolName, event.input, bot.engine === 'claude');
-    // Codex's and Gemini's that the message could not show whole: an edit whose files it did not name, a request for more than it names, or one that names nothing.
-    const unsaid = !(bot.engine === 'codex' || bot.engine === 'gemini') || question ? null : event.beyond ? 'asks for more than one command or edit in its folder (another folder, the network or other access)' : event.toolName === 'File changes' && !whole ? 'wants to edit files, but did not say which files' : bot.engine === 'gemini' && !whole ? `wants to use **${plain(event.toolName)}**, but did not say what for` : null;
+    // What the message could not show whole: any agent's request for more than it names (an added agent's too, in a routine), Codex's edit whose files it did not name, or Gemini's that names nothing.
+    const unsaid = question ? null : event.beyond ? 'asks for more than one command or edit in its folder (another folder, the network or other access)' : !(bot.engine === 'codex' || bot.engine === 'gemini') ? null : event.toolName === 'File changes' && !whole ? 'wants to edit files, but did not say which files' : bot.engine === 'gemini' && !whole ? `wants to use **${plain(event.toolName)}**, but did not say what for` : null;
     if (unsaid) { await this.post(channelId, `**${name}** ${unsaid}. Answer in Trace.`, []).catch(() => null); return; }
     const summary = redactSecrets(question ? question.question : whole || event.description).text; const described = question ? '' : redactSecrets(event.description).text.trim();
     if (summary.length > APPROVAL_TEXT) { await this.post(channelId, `**${name}** wants to use **${plain(event.toolName)}**, with ${summary.length.toLocaleString('en')} characters that are too long to show here. Answer in Trace.`, []).catch(() => null); return; }
     // By its name alone, as Discord is told no path; one outside the bot's own is `beyond`, above.
     const where = question || !event.folders?.length ? '' : `\nIn the folder ${event.folders.map((folder) => `\`${path.basename(folder).replaceAll('`', '')}\``).join(', ')}, inside its own.`;
-    const content = question ? `**${name}** asks:\n${block(summary)}` : `**${name}** wants to use **${plain(event.toolName)}**:\n${block(summary)}${described && described !== summary ? `\n${described.slice(0, 300)}` : ''}${where}`;
+    const only = question ? '' : event.toolName === 'File changes' ? '\nOnly the files are named here, not what changes in them.' : bot.engine === 'claude' && ['Edit', 'Write', 'MultiEdit'].includes(tool) ? '\nOnly the file is named here; Trace shows the change.' : '';
+    const content = question ? `**${name}** asks:\n${block(summary)}` : `**${name}** wants to use **${plain(event.toolName)}**:\n${block(summary)}${described && described !== summary ? `\n${described.slice(0, 300)}` : ''}${where}${only}`;
     const nonce = randomBytes(16).toString('hex'); const id = (choice: string) => `ap:${nonce}:${choice}`;
     // Claude's alone: Codex's would be "this command, for the session", so it would run unasked in later turns from here; Gemini stays at Ask.
     const edits = event.canAllowEdits && bot.engine !== 'codex' && bot.engine !== 'gemini' && bot.permissions !== undefined && bot.permissions !== 'ask';

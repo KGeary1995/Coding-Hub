@@ -1856,10 +1856,13 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
   set for a chat, so Trace cannot be sure that it asks before commands; the bot's settings say so and offer no Allow edits.
   The person's own agy rules still apply, so a command they allow runs unasked. Its approvals have Yes and No only, and one
   that names nothing or asks for more than a command in the chat's folder is left to Trace.
-- **What an approval shows, for every agent** (`toolRequest`, `shared/chat.ts`): a command whole, an edit's files, Claude Code's
-  own tools by their summary, and any other tool (a server's, with its arguments) with all it was given. Before 1.133.0 a tool
+- **What an approval shows, for every agent** (`toolRequest`, `shared/chat.ts`): a command whole, with anything
+  else it was given (that it runs outside Claude Code's sandbox), an edit's files, Claude Code's own tools by their summary, and any other tool (a server's, with its arguments) with all it was given. Before 1.133.0 a tool
   Trace did not know showed 120 characters of its first argument, on the chat's card in Trace too, which now shows all. One too
-  long for Discord is left to Trace. A command that runs in a folder inside the bot's own names that folder.
+  long for Discord is left to Trace. Discord names an edit's files and not what changes, and says so. A command that runs in a
+  folder inside the bot's own names that folder. One that asks for more than a command or an edit there (`beyond`: another
+  folder, the network, other access) is left to Trace for every agent, an added agent's routine too; the card in Trace, on the
+  phone and for a linked computer says so, with the folder.
 - **Custom agents stay refused,** with why (`refusal`, `takesDiscord`); commands work for every bot. A
   custom agent's levels are the modes its definition names, or none, so Trace cannot be sure that it asks before commands.
 - **Not a run:** it does not count toward `runsPerDay` and makes no run record. At most **60 a day per bot** (this

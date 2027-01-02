@@ -30,9 +30,9 @@ const EDIT_KEYS = ['file_path', 'old_string', 'new_string', 'replace_all', 'edit
  */
 export function toolChanges(input: Record<string, unknown>) {
   const text = (value: unknown) => typeof value === 'string' ? value : null;
-  const change = (key: number, before: string | null, after: string) => <div key={key} className="chat-diff">{before !== null && <pre className="removed">{before}</pre>}<pre className="added">{after}</pre></div>;
-  if (text(input.old_string) !== null) return change(0, text(input.old_string), text(input.new_string) ?? '');
-  if (Array.isArray(input.edits)) { const edits = input.edits.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && text((item as Record<string, unknown>).old_string) !== null); return edits.length ? <>{edits.map((item, index) => change(index, text(item.old_string), text(item.new_string) ?? ''))}</> : null; }
+  const change = (key: number, before: string | null, after: string, all = false) => <div key={key} className="chat-diff">{before !== null && <pre className="removed">{before}</pre>}<pre className="added">{after}</pre>{all && <p>Every match is replaced, not only the first.</p>}</div>;
+  if (text(input.old_string) !== null) return change(0, text(input.old_string), text(input.new_string) ?? '', input.replace_all === true);
+  if (Array.isArray(input.edits)) { const edits = input.edits.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && text((item as Record<string, unknown>).old_string) !== null); return edits.length ? <>{edits.map((item, index) => change(index, text(item.old_string), text(item.new_string) ?? '', item.replace_all === true))}</> : null; }
   if (text(input.file_path) !== null && text(input.content) !== null) return change(0, null, text(input.content)!);
   return null;
 }
@@ -166,6 +166,8 @@ export function Permission({ item, agent, engine, answer, quiet = false }: { ite
     <p><strong>{agent} wants to use {item.toolName}</strong>{item.description && item.description !== summary ? ` · ${item.description}` : ''}</p>
     {summary && <pre>{summary}</pre>}
     {changes && <div className="chat-permission-changes">{changes}</div>}
+    {item.folders?.length ? <p>In the folder {item.folders.join(', ')}</p> : null}
+    {item.beyond && <p>This asks for more than one command or edit in the chat’s folder: another folder, the network or other access.</p>}
     {item.answer ? <p className="chat-permission-answer">{item.answer === 'allowed' ? 'Allowed' : item.answer === 'denied' ? 'Denied' : 'No longer waiting'}</p>
       : watching ? <p className="chat-permission-answer">{watching}</p>
       : <div className="chat-permission-actions">

@@ -371,6 +371,19 @@ describe('Discord: approvals as buttons', () => {
     const { coder } = await coderAsked(permission('f1', { toolName: 'Shell', description: 'rm -rf build', input: { command: 'rm -rf build' }, folders: [path.join(root, 'App', 'packages', 'site')] })); expect(last(coder)!.content).toContain('In the folder `site`, inside its own.'); expect(last(coder)!.content).not.toContain('packages');
     chat(permission('f2', { toolName: 'Shell', description: 'ls', input: { command: 'ls dist' } }), CODER_CHAT); await until(() => /ls dist/.test(last(coder)?.content ?? '')); expect(last(coder)!.content).not.toContain('In the folder');
   });
+  it('leaves to Trace what any agent asks beyond its folder: an added agent’s routine too', async () => {
+    await paired(); const coder = channelOf('coder'); bots = bots.map((bot) => bot.id === CODEX ? { ...bot, engine: 'custom' } : bot); routineIn = true;
+    chat(permission('x1', { toolName: 'Shell', description: 'ls', input: { command: 'ls', cwd: '/etc' }, beyond: true, folders: ['/etc'] }), CODER_CHAT); await until(() => /asks for more than.*Answer in Trace/.test(last(coder)?.content ?? ''));
+    expect(customIds(last(coder))).toEqual([]); expect(last(coder)!.content).not.toContain('inside its own'); expect(answers).toEqual([]);
+    chat(permission('x2', { toolName: 'Shell', description: 'ls', input: { command: 'ls dist' } }), CODER_CHAT); await until(() => customIds(last(coder)).length > 0); expect(last(coder)!.content).toContain('ls dist');
+  });
+  it('shows what a command is given besides itself, and says that an edit’s change is not shown', async () => {
+    const { ops } = await asked('o1', { input: { command: 'npm test', dangerouslyDisableSandbox: true, description: 'Run them', timeout: 60_000 } }); expect(last(ops)!.content).toContain('npm test\n\ndangerouslyDisableSandbox: true'); expect(last(ops)!.content).not.toContain('60000'); expect(last(ops)!.content).not.toContain('Only the');
+    chat(permission('o2', { toolName: 'Edit', description: '', input: { file_path: '/w/src/a.ts', old_string: 'one', new_string: 'two' } })); await until(() => /a\.ts/.test(last(ops)?.content ?? '')); expect(last(ops)!.content).toContain('Only the file is named here; Trace shows the change.');
+  });
+  it('says so for a Codex edit, which names its files alone', async () => {
+    const { coder } = await coderAsked(permission('o3', { toolName: 'File changes', description: 'a.ts', input: { files: ['src/a.ts'] } })); expect(last(coder)!.content).toContain('Only the files are named here, not what changes in them.');
+  });
   it('shows a Gemini CLI bot’s request whole, with Yes and No only, and leaves to Trace one it cannot show', async () => {
     // As agy 1.5.16 asks: the command under CommandLine, a tool of a server with its arguments, and a description that says neither.
     const command = `npm test -- ${'a'.repeat(150)} && rm -rf build`; await paired(); const coder = channelOf('coder'); bots = bots.map((bot) => bot.id === CODEX ? { ...bot, engine: 'gemini', permissions: 'full' } : bot);

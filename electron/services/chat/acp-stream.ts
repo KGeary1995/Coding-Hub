@@ -3,7 +3,7 @@ import { formQuestions, QuestionRequests } from './questions';
 import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import path from 'node:path';
-import { STOPPED, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, shortenText, type ChatEvent, type ChatHistoryMessage, type ChatImage, type ModelChange, type StopBy, type SubagentStep } from '../../../shared/chat';
+import { FOLDER_KEYS, STOPPED, SUBAGENT_SUMMARY_LIMIT, SUBAGENT_TEXT_LIMIT, TOOL_RESULT_LIMIT, shortenText, type ChatEvent, type ChatHistoryMessage, type ChatImage, type ModelChange, type StopBy, type SubagentStep } from '../../../shared/chat';
 import { STALE_GATEWAY } from './hermes-gateway';
 import { realTimers, type ChatTimers } from './chat-tape';
 import type { ChatStream, StreamState } from './claude-stream';
@@ -99,7 +99,7 @@ export function hermesSubagentStep(type: string, payload: Record<string, unknown
   return null;
 }
 /** What a command's request may hold besides the command (agy's: how long it waits for it, and a few words on it), and where it may say it runs. */
-const COMMAND_KEYS = ['command', 'CommandLine', 'description', 'timeout', 'timeout_ms', 'run_in_background', 'WaitMsBeforeAsync', 'toolSummary']; const FOLDER_KEYS = ['cwd', 'Cwd', 'workdir', 'working_dir', 'working_directory', 'workingDirectory', 'directory'];
+const COMMAND_KEYS = ['command', 'CommandLine', 'description', 'timeout', 'timeout_ms', 'run_in_background', 'WaitMsBeforeAsync', 'toolSummary'];
 const isFolder = (place: string) => { try { return statSync(place).isDirectory(); } catch { return false; } };
 /** Whether a command asks for more than to run in the chat's folder (`beyond`, as for Codex): it names another folder, two commands, or something Trace does not know, which could be a folder or the command's environment. */
 function beyondCommand(input: Record<string, unknown>, places: readonly string[], folder: string) {
