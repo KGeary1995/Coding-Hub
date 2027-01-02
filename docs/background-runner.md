@@ -184,6 +184,7 @@ A stream's state depends on that order (Claude's `owed`/`waiting`, Codex's `turn
 - Everything Trace does to the stream goes through `ChatTape.wrap`, which notes it first: `start`, `send` (text and images), `answer`, `interrupt`, `compact`, `permissions`, `read-only`. Each note starts with `at` (6 bytes): how many bytes of the program's output the stream had been given then. The action follows as JSON.
 - Output is given to the stream a line at a time (`ChatTape.push`). A note made while the stream read a line (a table answering an approval, say) therefore falls right after that line.
 - **Timers:** Claude's wait for a held reply's end (`HELD_DONE_MS`) is set through the tape's timers (a new `timers` argument of `ClaudeStream`). When one goes off, a `timer` note (its number) is written first. Codex has no timers.
+- **`back`:** does nothing to the stream. It says the person's own level while a routine's, a team's or Discord's turn holds the chat lower, and null once it is back, so that a Trace that takes the chat up in between can put it back (bots.md, section 7). An earlier Trace passes over it.
 - **`table`:** a chat that sits at a Round Table (`table-open`, `table-seats`) is noted so.
 
 ### Taking it up again

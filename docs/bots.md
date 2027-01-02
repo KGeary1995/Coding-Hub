@@ -557,8 +557,15 @@ the logic in `shared/bot-pickers.ts` and `modelChoices` in `shared/model-name.ts
   the routine's task goes on after a restart only when the person chooses, at their level. Then every
   seat goes back to its own level (one still in a turn when that turn ends). A message the person sends to the table
   meanwhile runs capped too. A routine's message the table refuses lifts every seat's cap at once. A later routine fired during a hold runs at the lower of the two levels, and if its message is held or refused, the hold stays as it was (`capTurn` keeps the cap it replaced, and `uncapTurn` puts it back); if the table comes to rest before its message is sent, its own cap stays for it. A cap also ends when the run that took the routine's message ends
-  (Stop, a crash, a restart), so it never holds the person's next turn. A chat kept in the runner and taken up during that turn keeps the lower level until the
-  person sets it again. In a `chat` run, approvals wait in the chat and in Needs you. In a `fresh` run nobody can answer:
+  (Stop, a crash, a restart), so it never holds the person's next turn. **A chat kept in the runner** (Claude Code and Codex) that a quit
+  left in such a turn comes back at the lower level, and goes back to the person's by itself once nothing runs in it: not
+  that turn, nor one the agent began by itself after it. The person's level is known from the chat's journal, where
+  Trace notes it as it lowers the chat and when the person picks another meanwhile (`back`, chat-tape.ts; `keptLow` and
+  `restoreLevel` in `pty-manager.ts`). It is never raised above the bot's level as set now (`botLevel`). When Trace cannot
+  tell (the bot cannot be read, or the turn began under 1.131.1 or before, which noted nothing), it stays low until the
+  person sets it. So does one a crash left answering an agent's message (section 26; a quit stops that one): nothing is
+  noted for it. Other agents' chats, Hermes' too, are not kept: they end with Trace and start again at their own level.
+  In a `chat` run, approvals wait in the chat and in Needs you. In a `fresh` run nobody can answer:
   Claude Code's print mode and `codex exec` decline what they would have asked (not verified live, section 11), and the
   run record says so.
 - **Untrusted input:** an event's text (an issue, a comment, a webhook body) is fenced in the routine message as

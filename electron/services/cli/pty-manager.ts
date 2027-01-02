@@ -213,6 +213,10 @@ interface ManagedRun {
   launchLevel?: PermissionLevel;
   /** The level the person set, while a bot routine's turn runs this chat at less (capTurn): it goes back to it when the turn ends. */
   restoreLevel?: PermissionLevel;
+  /** Taken up from the background runner while it was held lower so, by a cap this Trace knows nothing of: it goes back only once nothing runs (restoreLevel). */
+  keptLow?: boolean;
+  /** An agent's message is, or was, among what holds it lower (TurnCap.alone): a restart then does not learn the person's level. */
+  agentHeld?: boolean;
   /** A turn from Discord made its Ask Claude's default mode (strictAsk), until its cap ends. */
   strict?: boolean;
   /** Its Ask really asks (realAsk): a bot's chat or task, or a turn held at Ask. */
@@ -323,7 +327,7 @@ export class PtyManager {
 
   constructor(
     private emit: (owner: number, event: SessionEvent) => void,
-    private dependencies: { onEventError?: () => void; /** Whether this channel is a bot's chat or its routine's task: at Ask it really asks (realAsk). */ asks?: (sessionId: string) => boolean; /** A channel's program is about to be stopped: noted before anything is ended, so a Trace that ends mid-stop leaves where (host-health.json). */ onStopping?: (engine: string) => void; /** The person's safe commands setting (on unless false), for Gemini chats. */ safeActions?: () => boolean; onContextWindow?: (runId: string, size: number, used?: number) => void;stopDependencies?: StopDependencies; spawn?: Spawn; discover?: typeof discoverEngine; environment?: () => Record<string, string> | Promise<Record<string, string>>; profileEnvironment?: (base: Record<string, string>, id?: string, provider?: import('../../../shared/accounts').ProfileProvider) => Record<string, string>; onStarted?: (session: AgentRunningSession, config: AgentConfig, owner: number) => void; prepareLaunch?: (session: BuiltInRunningSession, config: CLIEngineConfig, info: EngineInfo, launch: { args: string[]; env: Record<string, string> }) => void;
+    private dependencies: { onEventError?: () => void; /** Whether this channel is a bot's chat or its routine's task: at Ask it really asks (realAsk). */ asks?: (sessionId: string) => boolean; /** The level of the bot whose chat this is, as it is set now; null when it is none's. */ botLevel?: (sessionId: string) => PermissionLevel | null; /** A channel's program is about to be stopped: noted before anything is ended, so a Trace that ends mid-stop leaves where (host-health.json). */ onStopping?: (engine: string) => void; /** The person's safe commands setting (on unless false), for Gemini chats. */ safeActions?: () => boolean; onContextWindow?: (runId: string, size: number, used?: number) => void;stopDependencies?: StopDependencies; spawn?: Spawn; discover?: typeof discoverEngine; environment?: () => Record<string, string> | Promise<Record<string, string>>; profileEnvironment?: (base: Record<string, string>, id?: string, provider?: import('../../../shared/accounts').ProfileProvider) => Record<string, string>; onStarted?: (session: AgentRunningSession, config: AgentConfig, owner: number) => void; prepareLaunch?: (session: BuiltInRunningSession, config: CLIEngineConfig, info: EngineInfo, launch: { args: string[]; env: Record<string, string> }) => void;
       /**
        * Work an agent launch waits for before prepareLaunch (a project's shared memory brought up to date), started with
        * discovery. Its errors are ignored, and a launch waits at most `beforeLaunchMilliseconds` (default 3 s) for it.
@@ -953,7 +957,8 @@ export class PtyManager {
     const stream = tape ? tape.wrap(inner) : inner;
     run.chat = stream;
     const listen = () => {
-      child.onData((data) => { void this.inOrder(() => { if (!run.finished) stream.push(data); }); });
+      // A turn the program began by itself may end with no `done`: a kept chat's level is looked at after each thing it says.
+      child.onData((data) => { void this.inOrder(() => { if (!run.finished) { stream.push(data); this.keptLevel(run); } }); });
       // Claude's own error messages explain a failed start, as a terminal's last lines do.
       child.onStderr((data) => { run.outputTail = (run.outputTail + data).slice(-OUTPUT_TAIL); });
     };
@@ -1015,10 +1020,11 @@ export class PtyManager {
     // The person's own words (not a waiting message's own) joined the channel's turn, whatever waits above it: they are there, so it asks them again.
     if (text.includes(live.marker)) { live.sent = true; live.runId = run.session.runId; }
     else { let joins: TurnCap | undefined = live; while (joins && !joins.sent && !joins.table && !text.includes(joins.marker)) joins = joins.prior; if (joins?.sent && joins.alone) { joins.alone = undefined; joins.joined = true; } }
+    if (live.alone) { if (!run.agentHeld && run.restoreLevel !== undefined) run.tape?.record({ do: 'back', level: null }); run.agentHeld = true; } else if (run.restoreLevel === undefined) run.agentHeld = false;
     const current = run.chat.permissions(); if (LEVEL_RANK[current] <= LEVEL_RANK[live.level]) return;
-    run.restoreLevel ??= current; run.chat.setPermissions(live.level);
-    if (live.alone) { this.tell(run, `This turn is an agent's message: it runs at ${LEVEL_WORDS[live.level]} and asks nobody. The chat is back at ${LEVEL_WORDS[run.restoreLevel]} with your next message.`); return; }
-    this.tell(run, `This turn is a bot routine's: it runs at ${LEVEL_WORDS[live.level]}, the level the bot's routines may use. The chat goes back to ${LEVEL_WORDS[run.restoreLevel]} when it ends.`);
+    const own = run.restoreLevel ?? current; this.goesBackTo(run, own); run.chat.setPermissions(live.level);
+    if (live.alone) { this.tell(run, `This turn is an agent's message: it runs at ${LEVEL_WORDS[live.level]} and asks nobody. The chat is back at ${LEVEL_WORDS[own]} with your next message.`); return; }
+    this.tell(run, `This turn is a bot routine's: it runs at ${LEVEL_WORDS[live.level]}, the level the bot's routines may use. The chat goes back to ${LEVEL_WORDS[own]} when it ends.`);
   }
   /**
    * A routine's message to a chat that leads a Round Table goes on to every seat, and the table works on it over many
@@ -1062,7 +1068,23 @@ export class PtyManager {
   /** A bot's chat, or the channel its routine's task runs in: set to Ask, it asks (the owner's rule, 2026-12-27). */
   private asksAlways(run: ManagedRun) { return Boolean(this.dependencies.asks?.(run.session.sessionId)); }
   private holdAsk(run: ManagedRun, on: boolean) { if (!run.chat?.realAsk || run.finished || Boolean(run.asking) === on) return; run.asking = on; run.chat.realAsk(on); }
-  private restoreLevel(run: ManagedRun) { const level = run.restoreLevel; run.restoreLevel = undefined; if (level !== undefined && run.chat && !run.finished) run.chat.setPermissions(level); }
+  /**
+   * The chat goes back to the person's level. One kept in the background runner while it was lower (`keptLow`) never while
+   * anything runs in it, as this Trace did not see whose turn that is; never above its bot's level now; and when that
+   * cannot be told, it stays as low as it is until the person sets it.
+   */
+  private restoreLevel(run: ManagedRun) {
+    let level = run.restoreLevel; if (level === undefined) return;
+    if (run.keptLow) {
+      if (run.turnOpen || run.chat?.atWork?.()) return; let most: PermissionLevel | null = null; try { most = this.dependencies.botLevel?.(run.session.sessionId) ?? null; } catch { /* It stays low. */ }
+      run.keptLow = false; if (most === null) level = undefined; else if (LEVEL_RANK[most] < LEVEL_RANK[level]) level = most;
+    }
+    this.goesBackTo(run, undefined); if (level !== undefined && run.chat && !run.finished) run.chat.setPermissions(level);
+  }
+  /** The person's level while a cap holds the chat lower. Noted in a kept chat's journal too, as nothing else says it after a restart; not for an agent's message, which a crash can leave there and whose level holds until the person writes. */
+  private goesBackTo(run: ManagedRun, level: PermissionLevel | undefined) { if (run.restoreLevel === level) return; run.restoreLevel = level; if (!run.agentHeld) run.tape?.record({ do: 'back', level: level ?? null }); }
+  /** A chat taken up while it was held lower: back at the person's level once nothing runs in it, and no message of a routine's is about to go. */
+  private keptLevel(run: ManagedRun) { if (run.keptLow && !this.caps.has(run.session.sessionId)) this.restoreLevel(run); }
   private tell(run: ManagedRun, text: string) { try { this.dependencies.onChat?.(run.owner, { sessionId: run.session.sessionId, runId: run.session.runId, event: { type: 'notice', text } }); } catch { this.dependencies.onEventError?.(); } }
 
   /** What a note says Trace did to a chat, done again as chatRequest did it (the run's turn and Stop with it). */
@@ -1074,6 +1096,7 @@ export class PtyManager {
     else if (action.do === 'answer') chat.answer(action.requestId, action.allow, action.allowEdits, action.answers, action.reason, action.by);
     else if (action.do === 'interrupt') { run.stopped = true; chat.interrupt(action.by); }
     else if (action.do === 'permissions') chat.setPermissions(action.level);
+    else if (action.do === 'back') { run.restoreLevel = action.level ?? undefined; run.keptLow = action.level !== null; }
     else if (action.do === 'read-only') chat.setReadOnly(action.value);
     else if (action.do === 'strict') { chat.strictAsk?.(action.value); run.strict = action.value; }
     else if (action.do === 'asks') { chat.realAsk?.(action.value); run.asking = action.value; }
@@ -1119,7 +1142,7 @@ export class PtyManager {
     if (replayed.commands) said(replayed.commands);
     if (replayed.contextWindow?.type === 'context-window') try { this.dependencies.onContextWindow?.(session.runId, replayed.contextWindow.size, replayed.contextWindow.used); } catch { this.dependencies.onEventError?.(); }
     for (const asked of replayed.open.values()) { said(asked); if (asked.type === 'permission') this.notifyAttention(session.runId, askMessage(asked), askKind(asked)); }
-    replayed.live?.();
+    replayed.live?.(); void this.inOrder(() => { if (!run.finished) this.keptLevel(run); });
     return session;
   }
 
@@ -1331,9 +1354,9 @@ export class PtyManager {
       // Auto is Claude's alone: another agent (a Round Table sets every seat) asks instead (levelFor).
       const level = levelFor(run.session.engine, request.level);
       // During a routine's turn the person's choice is what the chat goes back to; only a lower one applies at once.
-      if (run.restoreLevel !== undefined) { run.restoreLevel = level; if (LEVEL_RANK[level] < LEVEL_RANK[run.chat.permissions()]) run.chat.setPermissions(level); }
+      if (run.restoreLevel !== undefined) { this.goesBackTo(run, level); if (LEVEL_RANK[level] < LEVEL_RANK[run.chat.permissions()]) run.chat.setPermissions(level); }
       // So too while a channel's message holds a chat that was no higher: a higher level waits for the person's next message. Its cap may stand under one whose message waits.
-      else { let cap = this.caps.get(request.sessionId); while (cap && !cap.sent && !cap.table) cap = cap.prior; if (cap?.sent && cap.alone && LEVEL_RANK[level] > LEVEL_RANK[cap.level]) run.restoreLevel = level; else run.chat.setPermissions(level); }
+      else { let cap = this.caps.get(request.sessionId); while (cap && !cap.sent && !cap.table) cap = cap.prior; if (cap?.sent && cap.alone && LEVEL_RANK[level] > LEVEL_RANK[cap.level]) this.goesBackTo(run, level); else run.chat.setPermissions(level); }
     }
     else if (request.action === 'model') {
       // As permissions: a phone or linked computer changes it through the channel's settings, for which it needs that permission.

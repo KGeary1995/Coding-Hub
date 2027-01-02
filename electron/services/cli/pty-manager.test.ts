@@ -1984,6 +1984,105 @@ describe('chats kept in the background runner', () => {
   });
 });
 
+describe.each(['claude', 'codex'] as const)('the level a kept bot chat (%s) goes back to once the turn a quit cut off has ended', (engine) => {
+  const HEAD = '[Routine "Check" · schedule]'; const CONVERSATION = '11111111-2222-4333-8444-555555555555';
+  /** A stand-in runner and program: the journal as the runner keeps it, and what the program says, heard only by a Trace that is there. */
+  function keptChat() {
+    const journal = new Journal(); const wrote: Record<string, any>[] = []; let meta: HeldMeta; let heard: ((data: string) => void) | null = null; const exits: ((event: { exitCode: number }) => void)[] = [];
+    const facade = () => ({ pid: 99999999, cols: 80, rows: 24, process: engine, handleFlowControl: false, onData: (data: (text: string) => void) => { heard = data; return { dispose() {} }; }, onExit: (listener: (event: { exitCode: number }) => void) => { exits.push(listener); return { dispose() {} }; }, onStderr: () => {},
+      write: (data: string) => { journal.add('in', Buffer.from(data)); wrote.push(JSON.parse(data)); }, note: (bytes: Buffer) => { journal.add('note', bytes); }, kill: () => { queueMicrotask(() => exits.forEach((exit) => exit({ exitCode: 0 }))); }, resize: () => {}, pause: () => {}, resume: () => {}, clear: () => {} }) as unknown as NotedChat;
+    const says = (...messages: unknown[]) => { for (const message of messages) { const line = JSON.stringify(message) + '\n'; journal.add('out', Buffer.from(line)); heard?.(line); } };
+    let turn = 0;
+    const program = engine === 'claude' ? {
+      opens: () => says({ type: 'control_response', response: { subtype: 'success', request_id: wrote[0].request_id, response: { commands: [] } } }),
+      begins: () => says({ type: 'system', subtype: 'init', session_id: CONVERSATION, model: 'm' }, { type: 'assistant', message: { id: `m${++turn}`, content: [{ type: 'text', text: 'Looking.' }] } }),
+      ends: () => says({ type: 'result', subtype: 'success', is_error: false, result: 'ok' }),
+    } : {
+      opens: () => says({ id: 1, result: {} }, { id: 2, result: { thread: { id: CONVERSATION }, model: 'm' } }),
+      begins: () => { const start = wrote.filter((line) => line.method === 'turn/start').at(-1)!; says({ id: start.id, result: { turn: { id: `t${++turn}` } } }, { method: 'turn/started', params: { turn: { id: `t${turn}` } } }); },
+      ends: () => says({ method: 'turn/completed', params: { turn: { id: `t${turn}`, status: 'completed' } } }),
+    };
+    /** A turn the program began with no message of Trace's. */
+    const beginsItself = engine === 'claude' ? program.begins : () => says({ method: 'turn/started', params: { turn: { id: `t${++turn}` } } });
+    const spawnChat = async (_file: string, _args: string[], _options: IPtyForkOptions, given: HeldMeta) => { meta = given; return facade(); };
+    /** `older`: as a Trace that did not note the person's level wrote it. */
+    const take = (older = false): HeldRun => { const { entries, ...rest } = decodeJournal(journal.encode()); return { pty: facade() as unknown as IPty, meta, tail: '', journal: { ...rest, entries: older ? entries.filter((entry) => entry.dir !== 'note' || JSON.parse(entry.data.subarray(6).toString()).do !== 'back') : entries } }; };
+    /** Codex takes no message into the turn under way: it waits for the next. Claude Code says nothing of it. */
+    const refuses = () => { const steer = wrote.at(-1)!; if (steer.method === 'turn/steer') says({ id: steer.id, error: { code: -32600, message: 'No.' } }); };
+    return { wrote, ...program, beginsItself, refuses, spawnChat, take, quit: () => { heard = null; } };
+  }
+  const config = (permissions: 'ask' | 'edits' | 'full') => engine === 'claude' ? { engine: 'claude' as const, chat: true, model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null }, permissions } : { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null, permissions };
+  async function open(chat: ReturnType<typeof keptChat>, options: { again?: boolean; older?: boolean; owner?: number; level?: 'ask' | 'edits' | 'full'; bot?: () => 'ask' | 'edits' | 'full' | null } = {}) {
+    const owner = options.owner ?? HOST_OWNER;
+    const manager = new PtyManager(() => {}, { discover: async () => { const found = engines(engine); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, asks: () => true, botLevel: options.bot ?? (() => 'full'),
+      held: { spawn: async () => { throw new Error('No terminal here.'); }, spawnChat: chat.spawnChat, take: async () => options.again ? chat.take(options.older) : null }, chatsHeld: () => true });
+    managers.push(manager); const run = await manager.start(owner, { sessionId: 'bot-chat', cwd: process.cwd(), config: config(options.level ?? 'full'), cols: 80, rows: 24 }); expect(run).not.toHaveProperty('restarted'); const reference = { sessionId: run.sessionId, runId: run.runId };
+    if (!options.again) chat.opens();
+    return { manager, send: (text: string) => manager.chat(owner, { action: 'send', ...reference, text, images: [] }), pick: (level: 'ask' | 'edits' | 'full') => manager.chat(owner, { action: 'permissions', ...reference, level }),
+      level: () => (manager as unknown as { runs: Map<string, { chat: { permissions(): string } }> }).runs.get('bot-chat')!.chat.permissions(), quit: async () => { await manager.dispose(false); chat.quit(); } };
+  }
+  /** A chat the person set to Full access, in the middle of a routine's turn at Ask. */
+  async function midRoutine(owner?: number) { const chat = keptChat(); const first = await open(chat, { owner }); first.manager.capTurn('bot-chat', 'ask', HEAD); first.send(`${HEAD}\ncheck it`); chat.begins(); expect(first.level()).toBe('ask'); return { chat, first }; }
+
+  it('is the person’s, as soon as that turn ends, and not before', async () => {
+    for (const owner of [HOST_OWNER, 1]) {
+      const { chat, first } = await midRoutine(owner); await first.quit(); const second = await open(chat, { again: true, owner });
+      expect(second.manager.midTurn('bot-chat')).toBe(true); expect(second.level()).toBe('ask'); chat.ends(); expect(second.level()).toBe('full');
+      // The program itself was told, not only Trace.
+      second.send('mine'); if (engine === 'claude') expect(chat.wrote.filter((line) => line.request?.subtype === 'set_permission_mode').at(-1)!.request.mode).toBe('bypassPermissions'); else expect(chat.wrote.at(-1)).toMatchObject({ method: 'turn/start', params: { approvalPolicy: 'never' } });
+    }
+  });
+  it('is the person’s at once when that turn ended while Trace was closed', async () => {
+    const { chat, first } = await midRoutine(); await first.quit(); chat.ends(); expect((await open(chat, { again: true })).level()).toBe('full');
+  });
+  it('waits for a turn that began by itself after it, also when the person writes meanwhile', async () => {
+    for (const writes of [false, true]) {
+      const { chat, first } = await midRoutine(); await first.quit(); chat.ends(); chat.beginsItself(); const second = await open(chat, { again: true }); expect(second.manager.midTurn('bot-chat')).toBe(false); expect(second.level()).toBe('ask');
+      if (writes) { second.send('mine'); expect(second.level()).toBe('ask'); chat.refuses(); }
+      chat.ends(); if (writes && second.manager.midTurn('bot-chat')) { expect(second.level()).toBe('ask'); chat.begins(); chat.ends(); } expect(second.level()).toBe('full');
+    }
+  });
+  it('is what the person picked during that turn, before the quit or after it', async () => {
+    for (const after of [false, true]) {
+      const { chat, first } = await midRoutine(); if (!after) first.pick('edits'); expect(first.level()).toBe('ask'); await first.quit();
+      const second = await open(chat, { again: true }); if (after) second.pick('edits'); expect(second.level()).toBe('ask'); chat.ends(); expect(second.level()).toBe('edits');
+    }
+  });
+  it('is never more than the bot’s own level then, and stays low when that is not known, until the person sets it', async () => {
+    for (const [bot, level] of [['edits', 'edits'], ['ask', 'ask'], [null, 'ask']] as const) {
+      const { chat, first } = await midRoutine(); await first.quit(); const second = await open(chat, { again: true, bot: () => bot }); chat.ends(); expect(second.level(), String(bot)).toBe(level);
+      second.pick('full'); expect(second.level(), `${bot}, set by the person`).toBe('full');
+    }
+    const { chat, first } = await midRoutine(); await first.quit(); const second = await open(chat, { again: true, bot: () => { throw new Error('bots.json cannot be read'); } }); chat.ends(); expect(second.level()).toBe('ask');
+  });
+  it('stays low in a chat whose record does not say it, as an older Trace left it', async () => {
+    const { chat, first } = await midRoutine(); await first.quit(); const second = await open(chat, { again: true, older: true }); chat.ends(); expect(second.level()).toBe('ask'); second.pick('full'); expect(second.level()).toBe('full');
+  });
+  it('stays low after a crash in the middle of an agent’s message, which the program may go on with by itself, whatever the person picked meanwhile', async () => {
+    for (const how of ['alone', 'picked', 'over a routine’s', 'and the next routine’s is the person’s again'] as const) {
+      const chat = keptChat(); const first = await open(chat); const message = '[Message from CH1 (Fix) · 0011aabb]'; const routine = how === 'over a routine’s';
+      if (routine) { first.manager.capTurn('bot-chat', 'edits', HEAD); first.send(`${HEAD}\ncheck it`); chat.begins(); }
+      first.manager.capTurn('bot-chat', 'ask', message, undefined, false, []); first.send(`${message}\nlook`); if (!routine) chat.begins(); expect(first.level()).toBe('ask'); if (how === 'picked') first.pick('edits');
+      if (how === 'and the next routine’s is the person’s again') { chat.ends(); first.manager.capTurn('bot-chat', 'ask', HEAD); first.send(`${HEAD}\ncheck it`); chat.begins(); }
+      // A crash: nothing is stopped, and the runner goes on holding the chat.
+      chat.quit(); const second = await open(chat, { again: true }); expect(second.level(), how).toBe('ask'); if (routine) chat.refuses(); chat.ends(); if (second.manager.midTurn('bot-chat')) { chat.begins(); chat.ends(); }
+      expect(second.manager.midTurn('bot-chat'), how).toBe(false); expect(second.level(), how).toBe(how === 'and the next routine’s is the person’s again' ? 'full' : 'ask');
+    }
+  });
+  it('is known after a second restart too, and not taken for a later one once it is back', async () => {
+    const { chat, first } = await midRoutine(); await first.quit(); await (await open(chat, { again: true })).quit(); const third = await open(chat, { again: true }); expect(third.level()).toBe('ask'); chat.ends(); expect(third.level()).toBe('full');
+    // Back at it, the person lowers the chat: that holds after the next restart.
+    third.pick('ask'); await third.quit(); expect((await open(chat, { again: true })).level()).toBe('ask');
+  });
+  it('waits for a later routine’s message that is about to go, and comes back if it does not', async () => {
+    const { chat, first } = await midRoutine(); await first.quit(); const second = await open(chat, { again: true }); second.manager.capTurn('bot-chat', 'ask', '[Routine "Later" · webhook]'); chat.ends(); expect(second.level()).toBe('ask'); second.manager.uncapTurn('bot-chat'); expect(second.level()).toBe('full');
+  });
+  it('stays low after a Stop the program never confirmed, until it says that turn is over', async () => {
+    const { chat, first } = await midRoutine(); await first.quit(); const second = await open(chat, { again: true }); vi.useFakeTimers();
+    try { second.manager.interruptTurn('bot-chat', 'trace'); vi.advanceTimersByTime(10 * 60_000); expect(second.level()).toBe('ask'); chat.ends(); expect(second.level()).toBe('full'); } finally { vi.useRealTimers(); }
+  });
+});
+
 describe('suggested replies (1.60)', () => {
   type Used = { model: string; input: number; output: number; cached: number; reasoning: number | null };
   /** A Codex chat run whose app server has answered its start; `finish` ends a turn whose reply said `reply`. */

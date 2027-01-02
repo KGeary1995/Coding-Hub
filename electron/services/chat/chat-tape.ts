@@ -27,12 +27,12 @@ import type { ChatStream, StreamState } from './claude-stream';
  * a checkpoint is made at every quiet line, and counts only once nothing has come after it for CHECKPOINT_SETTLES_MS.
  */
 
-/** What Trace did to a chat's stream, as a note says it. `timer`: a timer the stream set went off (its number, from 1). `table`: the chat sat at a Round Table, whose state a replay cannot rebuild. */
+/** What Trace did to a chat's stream, as a note says it. `back`: nothing done to the stream, but the person's own level while Trace holds the chat lower for a turn, null once it is back (an earlier Trace passes over it). `timer`: a timer the stream set went off (its number, from 1). `table`: the chat sat at a Round Table, whose state a replay cannot rebuild. */
 export type ChatAction =
   | { do: 'start' } | { do: 'send'; text: string; images: ChatImage[] } | { do: 'compact' } | { do: 'interrupt'; by?: StopBy }
   | { do: 'answer'; requestId: string; allow: boolean; allowEdits?: boolean; answers?: Record<string, string>; reason?: string; by?: 'trace' }
   | { do: 'checkpoint'; state: ChatCheckpoint }
-  | { do: 'permissions'; level: PermissionLevel } | { do: 'read-only'; value: boolean } | { do: 'strict'; value: boolean } | { do: 'asks'; value: boolean } | { do: 'title'; id: string; context: string } | ({ do: 'model' } & ModelChange) | { do: 'timer'; n: number } | { do: 'table' };
+  | { do: 'permissions'; level: PermissionLevel } | { do: 'back'; level: PermissionLevel | null } | { do: 'read-only'; value: boolean } | { do: 'strict'; value: boolean } | { do: 'asks'; value: boolean } | { do: 'title'; id: string; context: string } | ({ do: 'model' } & ModelChange) | { do: 'timer'; n: number } | { do: 'table' };
 
 /** How much a chat's journal grows before its next quiet moment is a checkpoint: an eighth of JOURNAL_BYTES, so a short chat is replayed whole and a long reply still has room. */
 export const CHECKPOINT_BYTES = 4 * 1024 * 1024;

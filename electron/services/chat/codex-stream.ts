@@ -85,6 +85,8 @@ export class CodexStream implements ChatStream {
   private stopAsked: StopBy | null = null;
   /** A turn of Trace's is under way: from turn/start (or a compaction) until it ends. */
   private turning = false;
+  /** Also one Codex began by itself, which opens no reply of Trace's. */
+  atWork() { return this.turning; }
   /**
    * Messages sent while a turn runs, by the id Trace gives each. Checked against codex-cli 0.171 (2026-12-05): turn/steer
    * (threadId, expectedTurnId, clientUserMessageId, input) answers `{ turnId }` and the message joins that turn; Codex

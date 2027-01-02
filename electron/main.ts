@@ -682,7 +682,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   beforeLaunch: (cwd, config) => autoMemory ? autoMemory.ready(cwd, config.engine === 'gemini' || config.engine === 'custom' ? undefined : config.memoryKey) : Promise.resolve(),
   // A bot chat's Claude account, whatever the window sent, and how it was set up (docs/bots.md, section 15.5).
   refuseStart: (engine) => agentUpdates?.refuse(engine),
-  asks: (sessionId) => Boolean(bots?.ownsChannel(sessionId)),
+  asks: (sessionId) => Boolean(bots?.ownsChannel(sessionId)), botLevel: (sessionId) => bots?.botOfChat(sessionId)?.permissions ?? null,
   launchConfig: (sessionId, config) => { const bot = launchBot(sessionId, config); return bot ? bots!.launchConfig(bot, config) : config; },
   // A paused bot's chat takes no message, nor one just removed (docs/bots.md, section 21); approvals and Stop still reach it.
   undoNotes,
