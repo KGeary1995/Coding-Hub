@@ -645,16 +645,19 @@ export class AcpStream implements ChatStream {
     // Allow edits, for an agent whose own mode does not already say so: its file changes likewise.
     if (!this.readOnly && (this.level === 'full' || (this.level === 'edits' && ((this.agent.allowEdits && WRITES.has(kind)) || this.agent.allows?.(call, this.options.safeCommands !== false))) || (this.options.bot && this.agent.allows?.(call, false)))) { this.answer(requestId, true, false, undefined, undefined, undefined, false); return; }
     const paths = known?.paths.length ? known.paths : this.paths(call); const title = text(call.title) || text(call.name) || known?.title || '';
-    const toolName = WRITES.has(kind) ? 'File changes' : kind === 'execute' ? 'Shell' : title || 'Tool';
+    // A tool titled as Trace names an edit or a question is not taken for one: that would say less than all it was given.
+    const toolName = WRITES.has(kind) ? 'File changes' : kind === 'execute' ? 'Shell' : ['File changes', 'AskUserQuestion'].includes(title) ? 'Tool' : title || 'Tool';
     // A chat at Ask is read-only: a file change is declined, and said. (A table's read-only seat is the table's to decline.)
     if (WRITES.has(kind) && this.level === 'ask' && !this.readOnly) { this.answer(requestId, false, false, undefined, undefined, undefined, false); this.emit({ type: 'notice', text: `${this.agent.name} asked to change ${paths.length ? paths.join(', ') : 'files'}. At Ask it only reads, so Trace said no. Choose Allow edits to let it edit.` }); return; }
     const input = known ? known.input : record(call.rawInput);
     // Everything it said of this command counts, as what it then runs is not known: a folder named only once, or another command than the one asked for.
     const said = [...this.told.get(text(call.toolCallId)) ?? [], { input, paths }, { input: record(call.rawInput), paths: this.paths(call) }]; const command = (given: Record<string, unknown>) => given.command ?? given.CommandLine;
-    const beyond = ['Shell', 'Bash'].includes(toolName) && said.some((one) => beyondCommand(one.input, one.paths, this.options.cwd) || (command(one.input) !== undefined && command(one.input) !== command(input)));
+    const more = ['Shell', 'Bash'].includes(toolName) && said.some((one) => beyondCommand(one.input, one.paths, this.options.cwd) || (command(one.input) !== undefined && command(one.input) !== command(input)));
     // Where it may run: the folders it names to run in, else the chat's own; and one it gives as its place, which may be only what it works on (as a file there is).
     const places = (given: string[]) => given.map((place) => path.resolve(this.options.cwd, place)); const named = places(said.flatMap((one) => FOLDER_KEYS.map((key) => text(one.input[key])).filter(Boolean)));
     const folders = [...new Set([...(named.length ? named : places(['.'])), ...places(said.flatMap((one) => one.paths)).filter(isFolder)])];
+    // Any tool's, as its words alone would not say that the folder is not the chat's.
+    const beyond = more || folders.some((folder) => !withinFolder(folder, this.options.cwd));
     this.emit({ type: 'permission', requestId, toolName, description: paths.length ? paths.join(', ') : title, input, canAllowEdits: false, ...(beyond ? { beyond: true as const } : {}), ...(folders.some((folder) => folder !== path.resolve(this.options.cwd)) ? { folders } : {}), ...(text(call.toolCallId) ? { toolUseId: text(call.toolCallId) } : {}) });
   }
 }

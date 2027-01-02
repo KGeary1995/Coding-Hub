@@ -661,7 +661,7 @@ describe('Discord: a reply shown while it is written', () => {
   it('an approval in the middle: the reply comes below it, and what was written above it goes', async () => {
     const ops = await begin(); delta('I will delete it. '); await until(() => posts(ops).length === 1); const { id } = last(ops)!;
     chat({ type: 'permission', requestId: 'r1', toolName: 'Bash', description: '', input: { command: 'rm notes.txt' }, canAllowEdits: true }); await until(() => /wants to use/.test(last(ops)!.content));
-    said('Deleted it.', 'z'); done(); await until(() => last(ops)!.content === 'Deleted it.'); await until(() => posts(ops).every((message) => message.id !== id)); expect(posts(ops)).toHaveLength(2); expect(kept()).toHaveLength(0);
+    said('Deleted it.', 'z'); done(); await until(() => last(ops)!.content === 'Deleted it.'); await until(() => posts(ops).every((message) => message.id !== id)); expect(posts(ops)).toHaveLength(2); await until(() => kept().length === 0);
   });
 
   it('an owner’s message in the middle moves it below', async () => {

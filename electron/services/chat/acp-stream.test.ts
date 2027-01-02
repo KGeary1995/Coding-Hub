@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ChatEvent } from '../../../shared/chat';
+import { FOLDER_KEYS, toolRequest, type ChatEvent } from '../../../shared/chat';
 import { HERMES_STEER } from '../../../shared/hermes';
 import { AcpStream, type AcpAgent } from './acp-stream';
 import { spawnChatProcess, type ChatProcess } from './chat-process';
@@ -161,6 +161,25 @@ describe('custom agent chat over ACP (AcpStream)', () => {
       const beyond = (more: Record<string, unknown>) => { stream.push(JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'session/request_permission', params: { sessionId: 's', toolCall: { toolCallId: `t${id}`, kind: 'execute', title: 'ls', rawInput: { command: 'ls', ...more } }, options: [] } }) + '\n'); const asked = events.at(-1)!; return asked.type === 'permission' ? asked.beyond === true : null; };
       expect([beyond({}), beyond({ workdir: 'sub-of-the-chat' }), beyond({ cwd: path.join(cwd, 'sub-of-the-chat') }), beyond({ workdir: 'sub-of-the-chat/../..' }), beyond({ workdir: 'not-there' }), beyond({ cwd: 7 })]).toEqual([false, false, false, true, true, true]);
     } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
+  });
+  it('says that any tool, not only a command, asks beyond the chat’s folder when it names one outside, and which', () => {
+    const top = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'acp-places-'))); const cwd = path.join(top, 'chat'); const inside = path.join(cwd, 'sub'); const outside = path.join(top, 'other'); fs.mkdirSync(inside, { recursive: true }); fs.mkdirSync(outside); const events: ChatEvent[] = [];
+    try {
+      const stream = new AcpStream(() => {}, (event) => events.push(event), { cwd, permissions: 'ask' }, { ...AGENT, name: 'Example' }); let id = 0;
+      const ask = (toolCall: Record<string, unknown>) => { stream.push(JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'session/request_permission', params: { sessionId: 's', toolCall: { toolCallId: `t${id}`, kind: 'read', title: 'List folder', rawInput: { depth: 1 }, ...toolCall }, options: [] } }) + '\n'); return events.at(-1)!; };
+      expect(ask({ locations: [{ path: outside }] })).toMatchObject({ type: 'permission', toolName: 'List folder', beyond: true, folders: expect.arrayContaining([outside]) });
+      const within = ask({ locations: [{ path: inside }] }); expect(within).toMatchObject({ folders: expect.arrayContaining([inside]) }); expect(within).not.toHaveProperty('beyond');
+      const none = ask({}); expect(none).not.toHaveProperty('beyond'); expect(none).not.toHaveProperty('folders');
+      // Every key a folder may be under, which the request's words leave to `folders`.
+      for (const key of FOLDER_KEYS) expect(ask({ kind: 'execute', title: 'ls', rawInput: { command: 'ls', [key]: outside } }), key).toMatchObject({ toolName: 'Shell', beyond: true, folders: [outside] });
+    } finally { fs.rmSync(top, { recursive: true, force: true }); }
+  });
+  it('takes no tool for an edit or a question of Trace’s own by its title, so all it was given is shown', () => {
+    const events: ChatEvent[] = []; const stream = new AcpStream(() => {}, (event) => events.push(event), { cwd: '/p', permissions: 'ask' }, { ...AGENT, name: 'Example' });
+    for (const [id, title] of ['File changes', 'AskUserQuestion'].entries()) {
+      const input = { files: ['a.ts'], questions: [], target: 'everyone' }; stream.push(JSON.stringify({ jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 's', toolCall: { toolCallId: `t${id}`, title, rawInput: input }, options: [] } }) + '\n');
+      const asked = events.at(-1)!; expect(asked, title).toMatchObject({ type: 'permission', toolName: 'Tool', input }); expect(toolRequest('Tool', input, false)).toContain('everyone');
+    }
   });
   it('ends the run with the reason when the agent never answers session/set_mode, rather than holding messages for good', async () => {
     const agentWith = (agent: Partial<AcpAgent>, mode: string) => {

@@ -1861,7 +1861,7 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
   Trace did not know showed 120 characters of its first argument, on the chat's card in Trace too, which now shows all. One too
   long for Discord is left to Trace. Discord names an edit's files and not what changes, and says so. A command that runs in a
   folder inside the bot's own names that folder. One that asks for more than a command or an edit there (`beyond`: another
-  folder, the network, other access) is left to Trace for every agent, an added agent's routine too; the card in Trace, on the
+  folder, which any tool of an ACP agent may name, the network, other access) is left to Trace for every agent, an added agent's routine too; the card in Trace, on the
   phone and for a linked computer says so, with the folder.
 - **Custom agents stay refused,** with why (`refusal`, `takesDiscord`); commands work for every bot. A
   custom agent's levels are the modes its definition names, or none, so Trace cannot be sure that it asks before commands.
