@@ -382,7 +382,7 @@ export class DiscordTalk {
     const content = question ? `**${name}** asks:\n${block(summary)}` : `**${name}** wants to use **${plain(event.toolName)}**:\n${block(summary)}${described && described !== summary ? `\n${described.slice(0, 300)}` : ''}`;
     const nonce = randomBytes(16).toString('hex'); const id = (choice: string) => `ap:${nonce}:${choice}`;
     // Claude's alone: Codex's would be "this command, for the session", so it would run unasked in later turns from here; Gemini stays at Ask.
-    const edits = event.canAllowEdits && bot.engine !== 'codex' && bot.engine !== 'gemini' &&bot.permissions !== undefined && bot.permissions !== 'ask';
+    const edits = event.canAllowEdits && bot.engine !== 'codex' && bot.engine !== 'gemini' && bot.permissions !== undefined && bot.permissions !== 'ask';
     const buttons = question ? question.options.map((option, index) => ({ type: COMPONENT.BUTTON, style: BUTTON_STYLE.PRIMARY, label: option.label.slice(0, MAX_LABEL), custom_id: id(String(index)) }))
       : [{ type: COMPONENT.BUTTON, style: BUTTON_STYLE.SUCCESS, label: 'Yes', custom_id: id('y') }, { type: COMPONENT.BUTTON, style: BUTTON_STYLE.DANGER, label: 'No', custom_id: id('n') }, ...(edits ? [{ type: COMPONENT.BUTTON, style: BUTTON_STYLE.SECONDARY, label: 'Yes, and allow edits for this chat', custom_id: id('e') }] : [])];
     const minutes = approvalMinutes(bot.discord);
