@@ -42,7 +42,9 @@ import { repositoryState } from '../workbench/repository-state';
 import { ChatTape, SEED, seededIds, type ChatAction, type ReplayFailure } from '../chat/chat-tape';
 import { JOURNAL_BYTES, type JournalEntry } from '../runner/journal';
 import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
-import { allowedAlone, DECLINED_ALONE, toolAsked } from '../../../shared/bot-channel';
+import { allowedAlone, DECLINED_ALONE, READ_RULES, toolAsked } from '../../../shared/bot-channel';
+import { fromDiscord } from '../../../shared/bot-discord';
+import { sourceFile } from '../bots/lead-files';
 
 /** The runs of a table's seats other than its lead, which have no tile of their own. */
 const hiddenRuns = (table: RoundTableState) => (table.seats ?? []).slice(1).map((seat) => seat.runId);
@@ -939,6 +941,12 @@ export class PtyManager {
         const allow = !event.beyond && allowedAlone(rules, toolAsked(engine, event.tool ?? event.toolName), event.input, cwd, [], (files) => printable(files, cwd, event.folders)); run.chat?.answer(event.requestId, allow, false, undefined, allow ? undefined : DECLINED_ALONE, 'trace');
         if (!allow) emit({ type: 'notice', text: `Declined ${askMessage(event).replace(/^(Approve|Question:) /, '')}: nobody is asked while the bot works on a channel’s message. Write here to be asked.` }); return;
       }
+      // A Codex turn from Discord asks even to print a file (seen with codex-cli 0.172): Trace accepts a plain read itself, and the rest waits for the person (docs/bots.md, 19.1).
+      // In a folder inside the chat's own only files are read: it may be a link out of it, or another checkout.
+      if (event.type === 'permission' && run.session.engine === 'codex' && run.strict && now?.strict && now.sent && !now.table && fromDiscord(now.marker) && !event.beyond) {
+        const { cwd } = run.session; const folders = event.folders ?? [cwd]; const rules = event.folders ? READ_RULES.filter((rule) => rule.endsWith(':*)')) : READ_RULES;
+        if (allowedAlone(rules, toolAsked('codex', event.tool ?? event.toolName), event.input, cwd, [], (files) => folders.every((folder) => files.every((file) => sourceFile(cwd, path.resolve(folder, file)) !== undefined)))) { run.chat?.answer(event.requestId, true, false, undefined, undefined, 'trace'); return; }
+      }
       if (event.type === 'permission') { const handled = this.tables.observe({ sessionId, runId, event }) ?? this.chains.observe({ sessionId, runId, event }); if (handled !== null) { if (handled) emit({ type: 'notice', text: handled }); return; } }
       // Cut where it is made, as for a terminal's prompt: a whole shell command can be kilobytes.
       // Claude's question (AskUserQuestion) is said as one, not as a tool to approve.
@@ -1011,12 +1019,14 @@ export class PtyManager {
       if (late.size > LATE_CAPS) late.delete(late.keys().next().value!);
     }
   }
+  /** Whether a message from Discord must wait for this chat: a Codex one at work, also in a turn it began by itself (capSend). Asked first where the window sends, which could only say that it was not sent. */
+  strictBusy(sessionId: string) { const run = this.runs.get(sessionId); return run?.session.engine === 'codex' && !run.finished && (run.turnOpen === true || run.chat?.atWork?.() === true); }
   /** Before a message goes to a chat: at most the routine level while a routine's cap holds, or for a routine's message that comes after its cap ended (rememberCap); else the person's level. */
   private capSend(run: ManagedRun, text: string) {
     const id = run.session.sessionId; const cap = this.caps.get(id);
     // Codex takes its policy only as a turn starts: a message from Discord never joins one under way (one it began by itself too), which runs at the person's level. Before any cap is changed, so that turn goes on as it was.
     const strict = cap?.strict && text.includes(cap.marker) || [...this.lateCaps.get(id) ?? []].some(([marker, late]) => late.strict && text.includes(marker));
-    if (strict && run.session.engine === 'codex' && (run.turnOpen || run.chat?.atWork?.())) throw new HubError('STRICT_BUSY', 'Codex is working in this chat, so the message from Discord was not sent. Send it again once it has finished.');
+    if (strict && this.strictBusy(id)) throw new HubError('STRICT_BUSY', 'Codex is working in this chat, so the message from Discord was not sent. Send it again once it has finished.');
     if (cap && !cap.sent && !cap.table && Date.now() > cap.until) { this.rememberCap(id, { ...cap, prior: undefined }); if (cap.prior) this.caps.set(id, cap.prior); else this.caps.delete(id); }
     if (!this.caps.has(id) || !text.includes(this.caps.get(id)!.marker)) { const late = [...this.lateCaps.get(id) ?? []].find(([marker]) => text.includes(marker)); if (late) this.capTurn(id, late[1].level, late[0], undefined, late[1].strict, late[1].alone); }
     // The first message after a turn nobody was asked in: that turn's hold ends, and the chat is at the person's level again before a cap of this message's own. In a turn Claude began itself, it ends with that turn.

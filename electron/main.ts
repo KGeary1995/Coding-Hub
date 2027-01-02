@@ -2097,6 +2097,8 @@ else app.whenReady().then(() => {
       if (botChats && !botChats.tiled(request.sessionId)) return botChats.deliver(request, turn);
       // A tile still running in the folder the bot had: its turn, with what it may do in its own folder, is not for there (the window only sends).
       if (manager.runsElsewhere(request.sessionId, request.directory)) throw new HubError('BOT_CHAT_FOLDER', `${request.title}’s chat is open as a channel that still runs in another folder than the bot’s, so nothing was sent. Stop or close that channel, then try again.`);
+      // As the host's own chats do: held, and tried again, while Codex works.
+      if (turn.strict && manager.strictBusy(request.sessionId)) return 'held';
       manager.capTurn(request.sessionId, turn.level, turn.marker, undefined, turn.strict, turn.alone);
       let answer: 'held' | void; try { answer = await askWindowFor(request, IPC_CHANNELS.botRun); } catch (error) { manager.uncapTurn(request.sessionId, true); throw error; }
       if (answer === 'held') { manager.uncapTurn(request.sessionId); return 'held'; } return 'sent';
