@@ -1,5 +1,10 @@
 ## What's new
 
+1.132.1 says what an update waits for, and no longer makes it wait for an automatic check.
+
+- **An update names what holds it.** Before, Trace could only say to stop all channels, even when no channel was the reason. It now says, for example, "The update waits for CH2 · Fix login and a bot's run". Most channels hold nothing: they keep running through the restart, or start again after it on their conversation. A phone or another computer that asks for the update is told only the kinds of work and how many channels, never their names.
+- **Automatic checks no longer hold an update back.** When Trace was running a project's tests after an agent's turn, **Restart and install** was refused. It now stops the check, does not call it failed and sends the agent nothing. The check runs once after Trace opens again, or right away if the update does not go ahead. Quitting Trace does the same. A check that a task's pull request waits for still holds an update, and a backup still waits for any check. This is the same for Claude Code, Codex and Gemini CLI.
+
 1.132.0 shows what each bot run costs, and closes a few small gaps in bots and cloud sessions.
 
 - **What a bot's work costs.** A bot's **Runs** list now shows what each run used, also for runs in its chat and in a task's channel, and its cost where the model has a known price. A line at the top adds up today and the last 7 days, its chat included. It is an estimate at the prices Trace uses everywhere, not a bill: on a plan it shows how much of it a bot uses. A task run shows its whole channel, and a run still going says "so far". This is for Claude Code, Codex and Hermes. A Gemini bot runs only tasks, so each of its runs shows its whole channel. Another agent you added shows tokens only in its chat, and Codex chat runs from before this version show nothing.
