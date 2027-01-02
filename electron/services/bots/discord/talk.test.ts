@@ -293,6 +293,11 @@ describe('Discord: approvals as buttons', () => {
     chat({ type: 'done', isError: false, error: null }, CODER_CHAT); await until(() => /ended without/.test(last(coder)?.content ?? '')); routineIn = true;
     chat(permission('c2', { toolName: 'Shell' }), CODER_CHAT); await until(() => customIds(last(coder)).length > 0); expect(customIds(last(coder)).map((button) => button.label)).toEqual(['Yes', 'No']);
   });
+  it('leaves to Trace a Codex request it cannot show whole: files it does not name, or more than the command or files it names', async () => {
+    const { coder } = await coderAsked(permission('c1', { toolName: 'File changes', description: 'Edit', input: { files: ['/p/a.ts'] } })); expect(last(coder)!.content).toContain('/p/a.ts');
+    chat(permission('c2', { toolName: 'File changes', description: 'Edit files in this project', input: { files: [] } }), CODER_CHAT); await until(() => /did not say which files.*Answer in Trace/.test(last(coder)?.content ?? '')); expect(customIds(last(coder))).toEqual([]);
+    chat(permission('c3', { toolName: 'Shell', beyond: true }), CODER_CHAT); await until(() => /asks for more than.*Answer in Trace/.test(last(coder)?.content ?? '')); expect(customIds(last(coder))).toEqual([]); expect(answers).toEqual([]);
+  });
   it('sends the answer to a question Codex did not wait on as a turn from Discord, never into the chat at the person’s level', async () => {
     const question = { type: 'permission', requestId: 'codex-async-run-1', toolName: 'AskUserQuestion', description: 'Which theme?', canAllowEdits: false, input: { questions: [{ question: 'Which theme?', header: '', multiSelect: false, options: [{ label: 'Light', description: '' }, { label: 'Dark', description: '' }] }] } } as ChatEvent;
     const { coder, message } = await coderAsked(question); chat({ type: 'done', isError: false, error: null, open: ['codex-async-run-1'] }, CODER_CHAT);

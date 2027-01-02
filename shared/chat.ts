@@ -64,7 +64,7 @@ export type ChatEvent =
   | { type: 'permission'; requestId: string; toolName: string; description: string; input: Record<string, unknown>; canAllowEdits: boolean;
     /** The tool's own name when the name shown (Claude's display name) differs: a Round Table declines edits by either. */
     tool?: string;
-    /** Codex or an ACP agent asks for more than to run this command in the chat's folder: another folder, the network or another computer, or something Trace does not know. */
+    /** Codex or an ACP agent asks for more than to run this command in the chat's folder: another folder, the network or another computer, or something Trace does not know; or, for an edit, to write in a whole folder (Codex's grantRoot). */
     beyond?: true;
     /** The folders it says the command runs in (an ACP agent may say more than one), when that is not the chat's own folder alone. */
     folders?: string[];

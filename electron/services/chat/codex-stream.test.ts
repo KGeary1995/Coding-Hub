@@ -47,6 +47,17 @@ describe('a strict turn (a message from Discord: docs/bots.md, section 19)', () 
     for (const method of ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval']) expect(ask(run, 80, method)).toMatchObject({ type: 'permission', canAllowEdits: false });
     run.stream.strictAsk(false); expect(ask(run, 81)).toMatchObject({ type: 'permission', canAllowEdits: true });
   });
+  it('names the files of an edit to approve, which Codex says only as the edit begins, and marks a request for a whole folder', () => {
+    const run = codex(); run.stream.start(); run.reply(1, {}); run.reply(2, { thread: { id: 't' } }); run.stream.strictAsk(true); run.stream.send('from Discord', []); run.reply(Number(run.sent.at(-1)!.id), { turn: { id: 'u' } });
+    const edit = (id: number, extra = {}) => { run.stream.push(JSON.stringify({ id, method: 'item/fileChange/requestApproval', params: { threadId: 't', turnId: 'u', itemId: 'f', ...extra } }) + '\n'); return run.events.at(-1); };
+    const item = { type: 'fileChange', id: 'f', changes: [{ path: '/p/a.ts', kind: { type: 'update', move_path: '/p/b.ts' }, diff: 'x' }, { path: '/p/c.ts', kind: { type: 'add' }, diff: 'y' }] };
+    run.notify('item/started', { threadId: 't', turnId: 'u', item });
+    expect(edit(90)).toMatchObject({ toolName: 'File changes', description: 'a.ts, b.ts, c.ts', input: { files: ['/p/a.ts', '/p/b.ts', '/p/c.ts'] } }); expect(edit(90)).not.toHaveProperty('beyond');
+    expect(edit(91, { grantRoot: '/p' })).toMatchObject({ beyond: true });
+    // Over, or another turn's: not taken for this one's.
+    run.notify('item/completed', { threadId: 't', turnId: 'u', item }); expect(edit(92)).toMatchObject({ input: { files: [] } });
+    run.notify('item/started', { threadId: 't', turnId: 'u', item }); run.notify('turn/completed', { turn: { id: 'u', status: 'completed' } }); expect(edit(93)).toMatchObject({ input: { files: [] } });
+  });
   it('that Codex refuses ends with why, having run nothing, and the next one asks for it again', () => {
     const run = codex({ cwd: '/p', model: '', reasoningEffort: null, permissions: 'full' }); run.stream.start(); run.reply(1, {}); run.reply(2, { thread: { id: 't' } }); run.stream.strictAsk(true); run.stream.setPermissions('edits'); run.stream.send('from Discord', []);
     run.stream.push(JSON.stringify({ id: run.sent.at(-1)!.id, error: { code: -32600, message: 'approval policy is not allowed' } }) + '\n');

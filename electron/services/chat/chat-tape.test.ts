@@ -272,7 +272,7 @@ describe('a checkpoint: a long chat\'s state in place of its record', () => {
     // A field added to a stream fails here until it is saved (ClaudeStream.save, CodexStream.save) or checked there to be empty.
     const built = ['write', 'emit', 'ids', 'timers', 'options', 'launchLevel', 'showEffort'];
     const claudeEmpty = ['lines', 'pending', 'modeRequests', 'choices', 'settings', 'owed', 'waiting', 'lost', 'stopping', 'ending', 'agents', 'held', 'timer'];
-    const codexEmpty = ['lines', 'calls', 'questions', 'followUps', 'approvals', 'edits', 'turnId', 'queued', 'failed', 'turning', 'steered', 'quiet'];
+    const codexEmpty = ['lines', 'calls', 'questions', 'followUps', 'approvals', 'edits', 'changing', 'turnId', 'queued', 'failed', 'turning', 'steered', 'quiet'];
     const first = claudeChat(); first.cli(result); const names = (stream: ChatStream) => Object.keys(stream).filter((name) => !built.includes(name)).sort();
     expect(names(first.raw)).toEqual([...Object.keys(first.raw.save!()!), ...claudeEmpty].sort());
     const other = keep('codex'); other.stream.start(); other.cli({ id: 1, result: {} }, { id: 2, result: { thread: { id: 'thread-1' } } });

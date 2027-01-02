@@ -284,6 +284,9 @@ export class DiscordTalk {
     const question = questions?.length === 1 && !questions[0].multiSelect && questions[0].options.length >= 1 && questions[0].options.length <= MAX_BUTTONS && questions[0].options.every((option) => option.label.trim()) ? questions[0] : null;
     const name = plain(bot.name);
     if (questions && !question) { const asked = redactSecrets(questions[0].question).text; await this.post(channelId, `**${name}** asks:\n${block(asked.length > APPROVAL_TEXT ? `${asked.slice(0, APPROVAL_TEXT)}…` : asked)}\nAnswer in Trace: this question’s choices can’t be shown as buttons.`, []).catch(() => null); return; }
+    // Codex's that the message could not show whole: an edit whose files it did not name, or a request for more than it names.
+    const unsaid = bot.engine !== 'codex' || question ? null : event.beyond ? 'asks for more than one command or edit in its folder (another folder, the network or other access)' : event.toolName === 'File changes' && !toolSummary(event.toolName, event.input) ? 'wants to edit files, but did not say which files' : null;
+    if (unsaid) { await this.post(channelId, `**${name}** ${unsaid}. Answer in Trace.`, []).catch(() => null); return; }
     const tool = event.tool ?? event.toolName; const summary = redactSecrets(question ? question.question : toolSummary(tool, event.input) || event.description).text; const described = question ? '' : redactSecrets(event.description).text.trim();
     if (summary.length > APPROVAL_TEXT) { await this.post(channelId, `**${name}** wants to use **${plain(event.toolName)}**, with ${summary.length.toLocaleString('en')} characters that are too long to show here. Answer in Trace.`, []).catch(() => null); return; }
     const content = question ? `**${name}** asks:\n${block(summary)}` : `**${name}** wants to use **${plain(event.toolName)}**:\n${block(summary)}${described && described !== summary ? `\n${described.slice(0, 300)}` : ''}`;

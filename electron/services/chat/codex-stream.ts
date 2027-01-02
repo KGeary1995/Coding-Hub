@@ -64,6 +64,8 @@ export class CodexStream implements ChatStream {
   });
   private approvals = new Map<string, { id: number | string; method: string; file?: FileRequest; item?: string }>();
   private edits = new Map<string, FileRequest>();
+  /** The files of each edit under way, by its item: Codex's request to approve one names only the item. */
+  private changing = new Map<string, string[]>();
   pendingFile(id: string) {
     const pending = this.approvals.get(id);
     return this.active && !this.stopAsked && !this.strict && !this.readOnly && !this.options.forkOf && pending?.item && this.edits.get(pending.item) === pending.file ? pending.file : undefined;
@@ -243,7 +245,7 @@ export class CodexStream implements ChatStream {
   }
   /** The turn has an id (from turn/start's reply or the turn/started notification): a Stop pressed meanwhile applies, and messages sent meanwhile join it. */
   private started(turnId: string) {
-    if (this.turnId === turnId) return; this.edits.clear(); this.turnId = turnId;
+    if (this.turnId === turnId) return; this.edits.clear(); this.changing.clear(); this.turnId = turnId;
     if (this.interruptWanted) { this.interruptWanted = false; this.interrupt(this.stopAsked ?? 'you'); }
     else this.steer();
   }
@@ -271,11 +273,11 @@ export class CodexStream implements ChatStream {
     else { this.stopAsked = null; if (this.queued.length) { this.queued.splice(0); this.emit({ type: 'done', isError: true, error: 'Stopped before Codex had opened the conversation.' }); } }
   }
   close() { this.followUps.close(); this.closeTurn(); }
-  private closeTurn() { this.edits.clear(); this.questions.close(); for (const requestId of this.approvals.keys()) this.emit({ type: 'permission-done', requestId }); this.approvals.clear(); }
+  private closeTurn() { this.edits.clear(); this.changing.clear(); this.questions.close(); for (const requestId of this.approvals.keys()) this.emit({ type: 'permission-done', requestId }); this.approvals.clear(); }
 
   /** As ClaudeStream.save: every field is here or must be empty (chat-tape.test.ts compares them all). */
   save(): StreamState | null {
-    if (!this.threadId || this.failed || this.turning || this.turnId || this.calls.size || this.queued.length || this.steered.size || this.edits.size || this.awaiting()) return null;
+    if (!this.threadId || this.failed || this.turning || this.turnId || this.calls.size || this.queued.length || this.steered.size || this.edits.size || this.changing.size || this.awaiting()) return null;
     const { nextId, approvalNumber, asyncNumber, threadId, active, interruptWanted, stopAsked, readOnly, policyChanged, level, own, applied, strict, asking, choice } = this;
     return { nextId, approvalNumber, asyncNumber, threadId, active, interruptWanted, stopAsked, readOnly, policyChanged, level, own, applied, strict, asking, choice, use: this.use.save() };
   }
@@ -326,8 +328,8 @@ export class CodexStream implements ChatStream {
           params.threadId === this.threadId && params.turnId === this.turnId;
         const item = exact ? text(params.itemId) : undefined;
         this.approvals.set(requestId, { id: message.id as number | string, method, item, file: item ? this.edits.get(item) : undefined });
-        const files = Object.keys(record(params.fileChanges ?? params.changes));
-        if (!auto) this.emit({ type: 'permission', requestId, toolName: 'File changes', description: text(params.reason) || (files.length ? files.map((file) => file.split(/[\\/]/).pop()).join(', ') : 'Edit files in this project'), input: { files }, canAllowEdits: !this.strict });
+        const named = Object.keys(record(params.fileChanges ?? params.changes)); const files = named.length ? named : this.changing.get(text(params.itemId)) ?? [];
+        if (!auto) this.emit({ type: 'permission', requestId, toolName: 'File changes', description: text(params.reason) || (files.length ? files.map((file) => file.split(/[\\/]/).pop()).join(', ') : 'Edit files in this project'), input: { files }, canAllowEdits: !this.strict, ...(params.grantRoot != null ? { beyond: true as const } : {}) });
       } else if (method === 'mcpServer/elicitation/request' && record(params._meta).codex_approval_kind === 'mcp_tool_call') {
         // An MCP tool call to approve (Codex 0.172): answered as an elicitation. Declining it with an error read as "user rejected".
         const meta = record(params._meta); this.approvals.set(requestId, { id: message.id as number | string, method });
@@ -355,7 +357,8 @@ export class CodexStream implements ChatStream {
     }
     if (method === 'item/started' || method === 'item/completed') {
       const item = record(params.item); const id = text(item.id);
-      this.edits.delete(id);
+      this.edits.delete(id); this.changing.delete(id);
+      if (method === 'item/started' && item.type === 'fileChange' && id && Array.isArray(item.changes)) this.changing.set(id, item.changes.map(record).flatMap((change) => { const kind = record(change.kind); return [text(change.path), text(kind.movePath) || text(kind.move_path)]; }).filter(Boolean));
       if (method === 'item/started' && item.type === 'fileChange' && id && this.turnId && params.turnId === this.turnId && params.threadId === this.threadId) {
         const file = codexFile(item.changes); if (file) this.edits.set(id, file);
       }

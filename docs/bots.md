@@ -1809,6 +1809,9 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
     Yes and No in Discord (a routine's too), and its card in Trace during such a turn has no **Allow for this session**.
     What the person allowed for the session in their own turns in Trace may still run unasked from Discord until the
     chat stops, as what their own Codex rules allow may. The bot's settings say so.
+  - **An edit's files:** Codex names them as the edit begins, not in its request, so `CodexStream.changing` keeps them for
+    the card and the Discord message. A request whose files are not known, or for more than one command or edit in the
+    chat's folder (`beyond`: another folder, the network, or Codex's `grantRoot`), has no buttons: "Answer in Trace".
   - **A question Codex did not wait on** may be answered after its turn has ended. That answer is a message of its own, and
     would start a turn at the person's level. So from Discord the question is closed, and the choice goes as the owner's
     next message from Discord ("My answer: …"), capped as any.
