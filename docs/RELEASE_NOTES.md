@@ -1,5 +1,9 @@
 ## What's new
 
+1.131.1 stops Trace from reading a finished cloud session longer than it needs to.
+
+- **A command in the background is counted once.** When Claude ran one side by side with another step and the one in the background answered first, Trace counted it as two. The page of that session then went on saying that Claude may go on, and Trace read it again for up to an hour while it was open. Each look uses a little of your plan. This is for Claude Code sessions: a Codex task says by itself when it is done, and a Gemini remote agent is live in its terminal.
+
 1.131.0 folds what a bot learned into a short list, and follows a cloud session's background work more exactly.
 
 - **A bot's lessons no longer fill the page.** They begin with a line that says how many there are, then the newest three, one line each. Open one to read it whole, see where it is from, and undo it. The rest is folded by routine, ten at a time. A small "+2" says that a line holds two more lessons. Lessons that wait for you and skills a bot offers stay whole, at the top.
