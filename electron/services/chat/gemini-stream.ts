@@ -34,4 +34,6 @@ export function geminiAllows(call: Record<string, unknown>, safeCommands: boolea
  */
 export class GeminiStream extends AcpStream {
   constructor(write: (line: string) => void, emit: (event: ChatEvent) => void, options: AcpOptions) { super(write, emit, options, { name: 'Gemini', prefix: 'gemini', modes: GEMINI_MODE, agy: true, allows: geminiAllows }); }
+  /** A panel's turn must ask before every edit and command: Ask does here, as it is always plan mode, never one of the person's own, so there is nothing to change. */
+  strictAsk(_on: boolean) {}
 }

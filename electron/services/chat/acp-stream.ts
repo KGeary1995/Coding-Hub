@@ -96,8 +96,8 @@ export function hermesSubagentStep(type: string, payload: Record<string, unknown
   if (type === 'subagent.complete') { const status = words(payload.status) || 'completed'; const summary = words(payload.summary); return { kind: 'text', text: shortenText(`${count}${status === 'completed' ? 'Finished' : `Ended (${status})`}${summary ? `: ${summary}` : '.'}`, SUBAGENT_TEXT_LIMIT) }; }
   return null;
 }
-/** What a command's request may hold besides the command, and where it may say it runs. */
-const COMMAND_KEYS = ['command', 'CommandLine', 'description', 'timeout', 'timeout_ms', 'run_in_background']; const FOLDER_KEYS = ['cwd', 'Cwd', 'workdir', 'working_dir', 'working_directory', 'workingDirectory', 'directory'];
+/** What a command's request may hold besides the command (agy's: how long it waits for it, and a few words on it), and where it may say it runs. */
+const COMMAND_KEYS = ['command', 'CommandLine', 'description', 'timeout', 'timeout_ms', 'run_in_background', 'WaitMsBeforeAsync', 'toolSummary']; const FOLDER_KEYS = ['cwd', 'Cwd', 'workdir', 'working_dir', 'working_directory', 'workingDirectory', 'directory'];
 const isFolder = (place: string) => { try { return statSync(place).isDirectory(); } catch { return false; } };
 /** Whether a command asks for more than to run in the chat's folder (`beyond`, as for Codex): it names another folder, two commands, or something Trace does not know, which could be a folder or the command's environment. */
 function beyondCommand(input: Record<string, unknown>, places: readonly string[], folder: string) {

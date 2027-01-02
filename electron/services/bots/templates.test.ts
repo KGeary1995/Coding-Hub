@@ -48,7 +48,7 @@ describe('bot templates', () => {
 
   it('runs a routine where the agent can', () => {
     expect(templateTarget('fresh', 'claude')).toBe('fresh'); expect(templateTarget('fresh', 'custom')).toBe('chat');
-    expect(templateTarget('fresh', 'gemini')).toBe('task'); expect(templateTarget('chat', 'gemini')).toBe('task');
+    expect(templateTarget('fresh', 'gemini')).toBe('chat'); expect(templateTarget('chat', 'gemini')).toBe('chat'); expect(templateTarget('task', 'gemini')).toBe('task');
     const custom = fromTemplate('pr-reviewer', answers('pr-reviewer', { engine: { engine: 'custom', agent: 'hermes', model: '' } }));
     expect(custom.routines[0].target).toBe('chat'); expect(botInputSchema.safeParse(custom.bot).success).toBe(true);
   });

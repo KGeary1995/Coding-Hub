@@ -71,7 +71,8 @@ export interface ChatStream {
   compact?(): void | boolean;
   /**
    * Ask as Claude's default mode, whatever mode the person's own settings start Claude in (a turn from Discord, docs/bots.md
-   * section 19). Claude refusing that change stops the turn, with STRICT_REFUSED as a notice. Only Claude chats have it.
+   * section 19). Claude refusing that change stops the turn, with STRICT_REFUSED as a notice. Codex is read-only then,
+   * and Gemini's Ask is always plan mode; an added agent's chat has none, so it is sent no such turn.
    */
   strictAsk?(on: boolean): void;
   /**

@@ -464,16 +464,16 @@ describe('BotService', () => {
     const { service, board, spawns, delivered, root } = setup('2026-12-07T13:00:20Z'); const project = path.join(root, 'project'); const elsewhere = path.join(root, 'elsewhere'); fs.mkdirSync(project); fs.mkdirSync(elsewhere);
     const put = (title: string, directory: string, status: Task['status']) => board.tasks.push({ id: randomUUID(), title, directory, status, sessionId: null, scope: ['**'], notes: '', verificationId: null, createdAt: '2026-12-06T10:00:00Z' });
     put('Check the sync fix', project, 'review'); put('Another project’s', elsewhere, 'review'); put('Finished one', project, 'done');
-    const make = async (engine: 'claude' | 'codex' | 'gemini', own = false) => {
+    const make = async (engine: 'claude' | 'codex' | 'gemini', own = false, task = false) => {
       const made = fromTemplate('daily-standup', { ...templateAnswers('daily-standup', { timezone: 'Europe/London', engine: { engine, model: '' } }), directory: project }); const known = new Set(service.data().bots.map((bot) => bot.id));
       const bot = (await service.execute({ action: 'bot-save', bot: made.bot }) as BotData).bots.find((item) => !known.has(item.id))!;
-      const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...made.routines[0], ...(own ? { instruction: 'Say hello.' } : {}) } }) as BotData).bots.find((item) => item.id === bot.id)!.routines[0];
+      const routine = (await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: { ...made.routines[0], ...(own ? { instruction: 'Say hello.' } : {}), ...(task ? { target: 'task' as const } : {}) } }) as BotData).bots.find((item) => item.id === bot.id)!.routines[0];
       await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
     };
-    await make('claude'); await make('codex'); await make('gemini');
-    const messages = [spawns.at(-1)!.stdin, delivered.at(-1)!.message, board.tasks.at(-1)!.details!];
+    await make('claude'); await make('codex'); const codex = delivered.at(-1)!.message; await make('gemini'); const gem = delivered.at(-1)!.message; expect(gem).not.toBe(codex); await make('gemini', false, true);
+    const messages = [spawns.at(-1)!.stdin, codex, board.tasks.at(-1)!.details!, gem];
     for (const message of messages) { expect(message).toContain('\n- Ready for review: Check the sync fix\n</untrusted>'); expect(message).not.toContain('Another project’s'); expect(message).not.toContain('Finished one'); }
-    // Gemini's next standup is not given its earlier ones, which are tasks too; of a long board it gets what fits a task's 2,000 characters.
+    // A task routine's next standup is not given its earlier ones, which are tasks too; of a long board it gets what fits a task's 2,000 characters.
     for (let n = 0; n < 50; n++) put(`${n} ${'long title '.repeat(12)}`, project, 'queued');
     const gemini = service.data().bots.at(-1)!; board.running.clear(); await service.execute({ action: 'bot-run-now', botId: gemini.id, routineId: gemini.routines[0].id }); await flush();
     const details = board.tasks.at(-1)!.details!; expect(details).not.toBe(messages[2]); expect(details).not.toContain(gemini.routines[0].name);
@@ -839,9 +839,17 @@ describe('BotService', () => {
     const claude = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0];
     await service.execute({ action: 'bot-routine-save', botId: claude.id, routine: routineInput({ target: 'task' }) });
     const gemini = (await service.execute({ action: 'bot-save', bot: botInput({ name: 'Gem', engine: { engine: 'gemini', model: '' } }) }) as BotData).bots.at(-1)!;
-    await expect(service.execute({ action: 'bot-routine-save', botId: gemini.id, routine: routineInput() })).rejects.toThrow(/Gemini/);
-    await service.execute({ action: 'bot-routine-save', botId: gemini.id, routine: routineInput({ target: 'task' }) });
+    await expect(service.execute({ action: 'bot-routine-save', botId: gemini.id, routine: routineInput({ target: 'fresh' }) })).rejects.toThrow(/Gemini/);
+    for (const target of ['task', 'chat'] as const) await service.execute({ action: 'bot-routine-save', botId: gemini.id, routine: routineInput({ name: target, target }) });
     await service.tick(); expect(runner.table).toEqual([]);
+  });
+  it('runs a Gemini CLI bot’s routine in its chat with its instructions, and its task routine in a new channel as before', async () => {
+    const { service, delivered, turns, board } = setup(); const gemini = (await service.execute({ action: 'bot-save', bot: botInput({ name: 'Gem', engine: { engine: 'gemini', model: '' }, instructions: 'Read the docs first.' }) }) as BotData).bots[0];
+    const run = async (target: 'chat' | 'task') => { const routine = (await service.execute({ action: 'bot-routine-save', botId: gemini.id, routine: routineInput({ name: target, target }) }) as BotData).bots[0].routines.find((item) => item.name === target)!; await service.execute({ action: 'bot-run-now', botId: gemini.id, routineId: routine.id }); await flush(); };
+    await run('chat'); expect(board.opened).toHaveLength(0); expect(delivered.map((item) => item.sessionId)).toEqual([gemini.chatSessionId]); expect(turns.at(-1)!.level).toBe('ask'); expect(delivered[0].message).toContain(turns.at(-1)!.marker);
+    expect(delivered[0].message).toContain('Your instructions as Gem:'); expect(delivered[0].message).toContain('Read the docs first.');
+    service.chatEvent(gemini.chatSessionId, 'assistant', false, 'All well.'); service.chatEvent(gemini.chatSessionId, 'done'); await flush(); expect(service.store.runs(gemini.id).at(-1)).toMatchObject({ where: 'chat', result: 'done', summary: 'All well.' });
+    await run('task'); expect(board.opened).toHaveLength(1); expect(board.opened[0]).toMatchObject({ engine: 'gemini' }); expect(delivered).toHaveLength(1);
   });
 
   it('starts a bot’s run once when two events come while its chat is still opening', async () => {
@@ -1085,13 +1093,13 @@ describe('bot-to-bot hand-off', () => {
     expect(env.alerts.at(-1)).toContain('could not write its hand-off log');
   });
 
-  it('refuses a waiting job, with a note, when its bot became a Gemini CLI bot meanwhile', async () => {
+  it('gives a waiting job to its bot in its chat, with its instructions, when it became a Gemini CLI bot meanwhile', async () => {
     const env = setup(); const { sender, target, routine } = await pair(env, { target: 'chat' });
     await env.service.execute({ action: 'bot-run-now', botId: sender.id, routineId: routine.id });
     env.held('held'); await reply(env, sender.chatSessionId, 'Handoff: Reviewer: Check PR #5.');
     await env.service.execute({ action: 'bot-save', bot: { ...botInput({ name: 'Reviewer', engine: { engine: 'gemini', model: '' } }), id: target.id } });
-    env.held('sent'); await env.service.tick(); await flush();
-    expect(env.board.opened).toHaveLength(0); expect(env.service.store.runs(target.id).at(-1)).toMatchObject({ result: 'skipped', note: expect.stringContaining('is a Gemini CLI bot now') });
+    env.held('sent'); env.delivered.length = 0; await env.service.tick(); await flush();
+    expect(env.board.opened).toHaveLength(0); expect(env.delivered).toHaveLength(1); const sent = env.delivered[0]; expect(sent.sessionId).toBe(target.chatSessionId); expect(sent.message).toContain('Check PR #5.'); expect(sent.message).toContain('Your instructions as Reviewer:');
   });
 
   it('stops a chain at 4 steps and a job that comes back to the same bot, and asks no more at the last step', async () => {
@@ -1132,12 +1140,13 @@ describe('bot-to-bot hand-off', () => {
     const env = setup(); const { sender, target } = await pair(env);
     expect(fs.readFileSync(path.join(env.root, 'bots.json'), 'utf8')).not.toContain('acceptsFrom');
     await expect(env.service.execute({ action: 'bot-save', bot: { ...botInput({ name: 'Reviewer' }), id: target.id }, handoff: { acceptsFrom: [randomUUID()], instruction: '', target: 'fresh', paused: false } })).rejects.toThrow(/no longer here/);
-    // Itself is left out; a custom agent takes jobs in its chat; a Gemini CLI bot takes none.
+    // Itself is left out; a custom agent and a Gemini CLI bot take jobs in their chats.
     await env.service.execute({ action: 'bot-save', bot: { ...botInput({ name: 'Reviewer' }), id: target.id }, handoff: { acceptsFrom: [sender.id, target.id], instruction: ' Review. ', target: 'fresh', paused: false } });
     expect(env.service.data().bots.find((item) => item.id === target.id)!.handoff).toMatchObject({ acceptsFrom: [sender.id], instruction: 'Review.' });
     const hermes = (await env.service.execute({ action: 'bot-save', bot: botInput({ name: 'Hermes', engine: { engine: 'custom', agent: 'hermes', model: '' } }), handoff: { acceptsFrom: [sender.id], instruction: '', target: 'fresh', paused: false } }) as BotData).bots.find((item) => item.name === 'Hermes')!;
     expect(hermes.handoff?.target).toBe('chat');
-    await expect(env.service.execute({ action: 'bot-save', bot: botInput({ name: 'Gem', engine: { engine: 'gemini', model: '' } }), handoff: { acceptsFrom: [sender.id], instruction: '', target: 'fresh', paused: false } })).rejects.toThrow(/Gemini CLI bot cannot take jobs/);
+    const gem = (await env.service.execute({ action: 'bot-save', bot: botInput({ name: 'Gem', engine: { engine: 'gemini', model: '' } }), handoff: { acceptsFrom: [sender.id], instruction: '', target: 'fresh', paused: false } }) as BotData).bots.find((item) => item.name === 'Gem')!;
+    expect(gem.handoff?.target).toBe('chat'); expect(env.service.receiversOf(env.service.store.bot(sender.id)).map((item) => item.name)).toContain('Gem');
     await env.service.execute({ action: 'bot-delete', id: sender.id });
     expect(env.service.data().bots.find((item) => item.id === target.id)!.handoff?.acceptsFrom).toEqual([]);
     await env.service.execute({ action: 'bot-save', bot: { ...botInput({ name: 'Reviewer' }), id: target.id }, handoff: null });

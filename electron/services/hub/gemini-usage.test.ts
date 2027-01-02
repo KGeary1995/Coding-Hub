@@ -168,6 +168,12 @@ describe('a Gemini CLI run’s own usage', () => {
     expect(telemetry.dayCosts(['s1'], '2026-11-22')).toEqual([{ day: '2026-11-22', cost: expect.closeTo((300 + 300) / 1e6, 12) }]); telemetry.close();
   });
 
+  it('gives each run in a bot’s chat what its own turn used, by the whole second agy writes', async () => {
+    const root = home(); const { telemetry } = service(root, [{ model: NEON, input: 1, output: 10, cacheRead: 0.1, cacheWrite: 0 }]);
+    telemetry.startGemini(run('r1', 's1') as never, seat as never); telemetry.setGeminiConversation('r1', ID); const first = day(22, 9); const second = day(22, 10); conversation(root, ID, [row(200, 20, 0, first), row(300, 30, 2, second)]); await telemetry.end('r1');
+    // The first turn began partway into the second its request is written under; one before both used nothing.
+    expect(telemetry.usageBetween('s1', [{ from: 0, to: 1000 }, { from: first * 1000 + 400, to: first * 1000 + 60_000 }, { from: second * 1000, to: Infinity }])).toEqual([undefined, { input: 200, output: 20, costUsd: expect.closeTo(0.0004, 9) }, { input: 300, output: 30, costUsd: expect.closeTo(0.0006, 9) }]); telemetry.close();
+  });
   it('takes a seat’s context from what agy reports (usage_update: in use and the window), and makes none without a window', async () => {
     const root = home(); const { telemetry, published } = service(root);
     telemetry.startGemini(run('r1', 's1') as never, seat as never); telemetry.setGeminiConversation('r1', ID);

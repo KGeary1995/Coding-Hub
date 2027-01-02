@@ -497,6 +497,23 @@ describe('Chat channels', () => {
     expect(chats.map((chat) => chat.event.type)).toEqual(['ready']);
     expect(await manager.replayChat('gem-chat')).toBe(true); expect(asked).toEqual([expect.objectContaining({ engine: 'gemini', resumeId })]); expect(replays.map((chat) => chat.event)).toEqual([history, expect.objectContaining({ type: 'ready', conversationId: resumeId })]);
   });
+  it('holds a Gemini chat to Ask for an agent’s message and for a panel, and reads the command agy asks for', async () => {
+    const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const chats: ChatEnvelope[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => engines('gemini'), environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, spawnChat: () => pty as unknown as IPty, geminiKnown: () => [], onChat: (_owner, envelope) => chats.push(envelope) });
+    managers.push(manager); const { runId, sessionId } = await manager.start(HOST_OWNER, { sessionId: 'gem-held', cwd: process.cwd(), config: { engine: 'gemini', chat: true, model: '', permissions: 'edits' }, cols: 80, rows: 24 });
+    const lines = () => pty.write.mock.calls.map(([line]) => JSON.parse(String(line)) as { id: number | string; method?: string; params?: { modeId?: string }; result?: { outcome?: { optionId?: string } } }); const push = (message: object) => pty.data(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+    const reply = (method: string, result: object) => push({ id: lines().filter((line) => line.method === method).at(-1)!.id, result }); const prompts = () => lines().filter((line) => line.method === 'session/prompt').length;
+    const switched = () => { const mode = lines().filter((line) => line.method === 'session/set_mode').at(-1)!.params!.modeId!; reply('session/set_mode', {}); push({ method: 'session/update', params: { sessionId: 'G1', update: { sessionUpdate: 'current_mode_update', currentModeId: mode } } }); return mode; };
+    const ended = () => reply('session/prompt', { stopReason: 'end_turn' }); const send = (text: string) => manager.chatRemote({ action: 'send', sessionId, runId, text, images: [] });
+    // As agy 1.5.6 sends it (scripts/fixtures/agy-acp-1.5.6.jsonl).
+    let n = 0; const ask = (CommandLine: string, more: object = {}) => { const id = `g${++n}`; push({ id, method: 'session/request_permission', params: { sessionId: 'G1', toolCall: { toolCallId: id, name: 'run_command', kind: 'execute', title: CommandLine, rawInput: { CommandLine, WaitMsBeforeAsync: 5000, toolSummary: 'Look', ...more } }, options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } }); return lines().find((line) => line.id === id && line.result)?.result?.outcome?.optionId ?? 'asked'; };
+    reply('initialize', {}); reply('session/new', { sessionId: 'G1', configOptions: [{ id: 'model', currentValue: 'gemini-4-argon' }, { id: 'mode', currentValue: 'default' }] }); expect(switched()).toBe('accept-edits');
+    const head = '[Message from CH1 (Fix) · 0011aabb]'; manager.capTurn(sessionId, 'ask', head, undefined, false, ['Bash(gh pr view:*)', PRINT_RULE]); send(`${head}\n\nCheck it.`); expect(prompts()).toBe(0); expect(switched()).toBe('plan'); expect(prompts()).toBe(1);
+    expect([ask('gh pr view 12'), ask('sed -n 5p package.json'), ask('gh pr merge 12'), ask('sed -n 5p ../other.ts'), ask('gh pr view 12', { Cwd: os.tmpdir() }), ask('gh pr view 12', { Env: 'X=1' })]).toEqual(['allow', 'allow', 'deny', 'deny', 'deny', 'deny']); expect(chats.some((chat) => chat.event.type === 'permission')).toBe(false); ended();
+    send('Mine.'); expect(switched()).toBe('accept-edits'); expect(ask('gh pr view 12')).toBe('asked'); ended();
+    // A panel's turn must ask before every edit and command: plan mode does.
+    manager.capTurn(sessionId, 'ask', '[Team room]', undefined, true); send('[Team room]\nReview.'); expect(switched()).toBe('plan'); expect(ask('gh pr view 12')).toBe('asked'); ended(); expect(switched()).toBe('accept-edits');
+  });
   it('ties a one-time bot file decision to the live run, level, engine, folder and pending request', async () => {
     const pty = Object.assign(new FakePty(), { onStderr: () => {} });
     const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('claude'); found.info.supportsPermissions = true; return found; },

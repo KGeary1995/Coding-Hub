@@ -29,9 +29,9 @@ describe('the Bots page', () => {
     const targets = (html: string) => html.match(/aria-label="Routine target"[\s\S]*?<\/select>/)![0];
     const custom = renderToStaticMarkup(<RoutineEditor form={{ ...NEW_ROUTINE(), timezone: 'UTC' }} engine="custom" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />);
     expect(custom).toContain('Weekdays at 08:00, UTC. Next:'); expect(targets(custom)).toContain('As a task'); expect(targets(custom)).not.toContain('On its own');
-    // A Gemini CLI bot has no chat in Trace: its routines can only be tasks, so there is nothing to choose.
+    // A Gemini CLI bot's run in its chat or as a task: Trace has no run on its own for it.
     const gemini = renderToStaticMarkup(<RoutineEditor form={{ ...NEW_ROUTINE(), target: 'task' }} engine="gemini" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />);
-    expect(gemini).toMatch(/<select[^>]*aria-label="Routine target"[^>]*disabled=""/); expect(gemini).toContain('on the Tasks board');
+    expect(targets(gemini).match(/<option/g)).toHaveLength(2); expect(targets(gemini)).not.toContain('On its own'); expect(gemini).not.toMatch(/<select[^>]*aria-label="Routine target"[^>]*disabled=""/); expect(gemini).toContain('on the Tasks board');
     expect(targets(renderToStaticMarkup(<RoutineEditor form={NEW_ROUTINE()} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />)).match(/<option/g)).toHaveLength(3);
     expect(renderToStaticMarkup(<RoutineEditor form={{ ...NEW_ROUTINE(), pick: null, cron: '0 8 * *' }} engine="claude" setForm={() => {}} busy={false} onSave={() => {}} onCancel={() => {}} />)).toContain('Use a five-field cron');
   });
@@ -50,7 +50,7 @@ describe('the Bots page', () => {
     const opened = { ...NEW_ROUTINE(), id, notify: 'always' as const, notifyWas: 'always' as const };
     expect(routineSave(bot, opened, 'claude')).not.toHaveProperty('notify'); expect(routineSave(bot, { ...opened, notify: 'important' }, 'claude')).toMatchObject({ action: 'bot-routine-save', botId: bot, notify: 'important', routine: { id } });
     // A place the agent lacks becomes the first it has.
-    expect(routineSave(bot, { ...NEW_ROUTINE(), target: 'fresh' }, 'gemini').routine.target).toBe('task');
+    expect(routineSave(bot, { ...NEW_ROUTINE(), target: 'fresh' }, 'gemini').routine.target).toBe('chat'); expect(routineSave(bot, { ...NEW_ROUTINE(), target: 'task' }, 'gemini').routine.target).toBe('task');
   });
 
   it('shows a webhook routine’s address on this computer, and why it is not taken there', () => {
