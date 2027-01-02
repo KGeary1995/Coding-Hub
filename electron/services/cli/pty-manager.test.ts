@@ -2009,7 +2009,7 @@ describe.each(['claude', 'codex'] as const)('the level a kept bot chat (%s) goes
     const take = (older = false): HeldRun => { const { entries, ...rest } = decodeJournal(journal.encode()); return { pty: facade() as unknown as IPty, meta, tail: '', journal: { ...rest, entries: older ? entries.filter((entry) => entry.dir !== 'note' || JSON.parse(entry.data.subarray(6).toString()).do !== 'back') : entries } }; };
     /** Codex takes no message into the turn under way: it waits for the next. Claude Code says nothing of it. */
     const refuses = () => { const steer = wrote.at(-1)!; if (steer.method === 'turn/steer') says({ id: steer.id, error: { code: -32600, message: 'No.' } }); };
-    return { wrote, ...program, beginsItself, refuses, spawnChat, take, quit: () => { heard = null; } };
+    return { wrote, says, ...program, beginsItself, refuses, spawnChat, take, quit: () => { heard = null; } };
   }
   const config = (permissions: 'ask' | 'edits' | 'full') => engine === 'claude' ? { engine: 'claude' as const, chat: true, model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null }, permissions } : { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null, permissions };
   async function open(chat: ReturnType<typeof keptChat>, options: { again?: boolean; older?: boolean; owner?: number; level?: 'ask' | 'edits' | 'full'; bot?: () => 'ask' | 'edits' | 'full' | null } = {}) {
@@ -2054,6 +2054,13 @@ describe.each(['claude', 'codex'] as const)('the level a kept bot chat (%s) goes
       second.pick('full'); expect(second.level(), `${bot}, set by the person`).toBe('full');
     }
     const { chat, first } = await midRoutine(); await first.quit(); const second = await open(chat, { again: true, bot: () => { throw new Error('bots.json cannot be read'); } }); chat.ends(); expect(second.level()).toBe('ask');
+  });
+  it.each([true, false])('waits for a routine’s message that was still behind the person’s own turn at the quit (%s)', async (again) => {
+    const chat = keptChat(); const first = await open(chat); /** Claude Code says back each message as it takes it in, which is how one still waiting is known. */
+    const takes = (words: string) => { if (engine === 'claude') chat.says({ type: 'user', isReplay: true, uuid: chat.wrote.find((line) => JSON.stringify(line).includes(words))!.uuid, message: { role: 'user', content: words } }); };
+    first.send('mine'); chat.begins(); takes('mine'); first.manager.capTurn('bot-chat', 'ask', HEAD); first.send(`${HEAD}\ncheck it`); expect(first.level()).toBe('ask'); chat.refuses();
+    let now = first; if (again) { await first.quit(); now = await open(chat, { again: true }); } const seen = [now.level()]; chat.ends(); seen.push(now.level()); chat.begins(); takes('check it'); seen.push(now.level()); chat.ends(); seen.push(now.level());
+    expect(seen).toEqual(['ask', 'ask', 'ask', 'full']);
   });
   it('stays low in a chat whose record does not say it, as an older Trace left it', async () => {
     const { chat, first } = await midRoutine(); await first.quit(); const second = await open(chat, { again: true, older: true }); chat.ends(); expect(second.level()).toBe('ask'); second.pick('full'); expect(second.level()).toBe('full');

@@ -16,7 +16,7 @@ export const cloudLevelsFor = (engine: string) => engine === 'claude' ? CLOUD_LE
 /** How a turn ended: by itself, or stopped or failed. */
 export type CloudEnd = 'done' | 'failed';
 export type CloudItem =
-  | { kind: 'user' | 'assistant' | 'note'; text: string; at: string | null; failed?: true; /** The turn ended after it. */ last?: true; /** So did the first turn of what was read, where `last` does not say it. */ turn?: CloudEnd;/** Word of something in the background that is done. */ told?: true; /** Its ID, as the result of the call that started it names it. */ task?: string; /** Claude Code did not say whether it is a message or a tool's result, and no call was open. */ unsure?: true }
+  | { kind: 'user' | 'assistant' | 'note'; text: string; at: string | null; failed?: true; /** The turn ended after it. */ last?: true; /** So did the first turn of what was read, where `last` does not say it. */ turn?: CloudEnd; /** Word of something in the background that is done. */ told?: true; /** Its ID, as the result of the call that started it names it. */ task?: string; /** Claude Code did not say whether it is a message or a tool's result, and no call was open. */ unsure?: true }
   | { kind: 'tool'; name: string; input: string; output?: string; failed?: true; /** Its turn ended before it gave anything. */ ended?: true; /** Others were open when a result came, and Claude Code does not say whose it was: they may be swapped. */ together?: true; last?: true; turn?: CloudEnd; at: string | null };
 /** Said where only the start of something was given. */
 export const CLOUD_REST = '… The rest is on claude.ai.';

@@ -562,7 +562,7 @@ the logic in `shared/bot-pickers.ts` and `modelChoices` in `shared/model-name.ts
   that turn, nor one the agent began by itself after it. The person's level is known from the chat's journal, where
   Trace notes it as it lowers the chat and when the person picks another meanwhile (`back`, chat-tape.ts; `keptLow` and
   `restoreLevel` in `pty-manager.ts`). It is never raised above the bot's level as set now (`botLevel`). When Trace cannot
-  tell (the bot cannot be read, or the turn began under 1.131.1 or before, which noted nothing), it stays low until the
+  tell (the bot cannot be read, or the turn began under 1.131.0 or before, which noted nothing), it stays low until the
   person sets it. So does one a crash left answering an agent's message (section 26; a quit stops that one): nothing is
   noted for it. Other agents' chats, Hermes' too, are not kept: they end with Trace and start again at their own level.
   In a `chat` run, approvals wait in the chat and in Needs you. In a `fresh` run nobody can answer:

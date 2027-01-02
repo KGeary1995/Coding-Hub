@@ -1,8 +1,11 @@
 ## What's new
 
-1.131.1 stops Trace from reading a finished cloud session longer than it needs to.
+1.132.0 shows what each bot run costs, and closes a few small gaps in bots and cloud sessions.
 
-- **A command in the background is counted once.** When Claude ran one side by side with another step and the one in the background answered first, Trace counted it as two. The page of that session then went on saying that Claude may go on, and Trace read it again for up to an hour while it was open. Each look uses a little of your plan. This is for Claude Code sessions: a Codex task says by itself when it is done, and a Gemini remote agent is live in its terminal.
+- **What a bot's work costs.** A bot's **Runs** list now shows what each run used, also for runs in its chat and in a task's channel, and its cost where the model has a known price. A line at the top adds up today and the last 7 days, its chat included. It is an estimate at the prices Trace uses everywhere, not a bill: on a plan it shows how much of it a bot uses. A task run shows its whole channel, and a run still going says "so far". This is for Claude Code, Codex and Hermes. A Gemini bot runs only tasks, so each of its runs shows its whole channel. Another agent you added shows tokens only in its chat, and Codex chat runs from before this version show nothing.
+- **A bot's chat gets its level back after you quit.** If you quit Trace in the middle of a bot's routine with chats kept running, the chat stayed at the routine's lower level until you set it again. It now goes back to your level by itself once nothing runs in it, and never above what the bot may do. If Trace cannot be sure, it stays low. This is for Claude Code and Codex; other agents' chats end with Trace and start again at their own level.
+- **A command in the background is counted once.** When Claude ran one side by side with another step in a cloud session, and the one in the background answered first, Trace counted it as two. It then read the session again for up to an hour after it was done, and each look uses a little of your plan.
+- **Show earlier messages keeps results with their steps.** In a long cloud session, a step that never got a result could stay open, or take the result of a later one. This and the one above are for Claude Code sessions: a Codex task gives no conversation, and a Gemini remote agent is live in its terminal.
 
 1.131.0 folds what a bot learned into a short list, and follows a cloud session's background work more exactly.
 
