@@ -441,6 +441,16 @@ describe('BotChats: starts and stops that take time, and what the review found (
     await chats.say(scout.id, 'on the new model'); expect(started.at(-1)!.config).toMatchObject({ model: 'sonnet' }); const count = stopped.length; chats.refresh(); await flush(); expect(stopped).toHaveLength(count);
   });
 
+  it('starts a chat again when what its bot gets at a start changed (it leads its team now, or no longer): at rest now, mid-reply once the reply ends', async () => {
+    const { bots: [scout, vera], chats, host, stopped, replied } = setup(2); const changed = new Set<string>(); host.restamped = (bot) => changed.has(bot.id);
+    await chats.say(scout.id, 'hello'); replied(scout); await chats.say(vera.id, 'a long job'); chats.refresh(); await flush(); expect(stopped).toEqual([]);
+    changed.add(scout.id); changed.add(vera.id); chats.refresh(); await flush(); expect(stopped).toEqual([scout.chatSessionId]); replied(vera); await flush(); expect(stopped).toEqual([scout.chatSessionId, vera.chatSessionId]);
+  });
+  it('counts the messages that wait for a bot’s chat', async () => {
+    const { bots, chats } = setup(BOT_CHAT_LIMIT + 1); for (const bot of bots.slice(0, BOT_CHAT_LIMIT)) await chats.say(bot.id, 'work');
+    const last = bots[BOT_CHAT_LIMIT]; expect(chats.queuedFor(last.chatSessionId)).toBe(0); await chats.say(last.id, 'one'); await chats.say(last.id, 'two'); expect(chats.queuedFor(last.chatSessionId)).toBe(2); expect(chats.queuedFor(bots[0].chatSessionId)).toBe(0);
+  });
+
   it('forgets the chats to ask to go on when the quit is called off', async () => {
     const { bots: [scout], chats, root } = setup();
     await chats.say(scout.id, 'long job'); chats.quitting([scout.chatSessionId]);

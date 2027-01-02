@@ -722,7 +722,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
       if (!nativeSessions.source('gemini', config.resumeId, config.accountProfileId)) throw new HubError('NATIVE_SESSION', 'Gemini no longer has this conversation. Clear the resume, or pick another from Session history.');
     }
     const plugin = geminiPluginReady(config.accountProfileId);
-    if (plugin) { autoMemory?.prepare(run, config.model, info, launch); const toolsUrl = channelTools.register(run.runId); if (toolsUrl) launch.env.CODING_HUB_CHANNEL_TOOLS_URL = toolsUrl; }
+    if (plugin) { autoMemory?.prepare(run, config.model, info, launch); const toolsUrl = channelTools.register(run.runId, run.sessionId); if (toolsUrl) launch.env.CODING_HUB_CHANNEL_TOOLS_URL = toolsUrl; }
     // At Allow edits (shared/safe-actions.ts): the safe commands, as agy matches them exactly, and Trace's own tools that
     // Codex runs without asking, beside the person's own rules. A terminal only: `agy acp` (a chat, a Round Table seat)
     // takes no --settings (agy 1.5.16 prints its help and exits 1). There Trace answers agy's requests for the same safe
@@ -750,7 +750,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   const ownBot = config.engine === 'claude' || config.engine === 'codex' ? launchBot(run.sessionId, config, run.cwd) : null;
   if (ownBot && !side) { botConversations.set(run.runId, ownBot.id); if (config.resumeId) botConversations.set(config.resumeId, ownBot.id); }
   const own = ownBot ? bots!.ownOnly(ownBot, run.cwd, config.engine === 'claude' && config.accountProfileId ? claudeProfiles.directory(config.accountProfileId) : undefined) : undefined;
-  const toolsUrl = side ? null : channelTools.register(run.runId);
+  const toolsUrl = side ? null : channelTools.register(run.runId, run.sessionId);
   // Let the agent say when it is waiting for the person. Older CLIs run without it.
   if (config.engine === 'claude' && info.supportsSettings && supportsHttpHooks(info.version)) {
     const url = attention.register(run.runId);
@@ -800,7 +800,7 @@ const manager = new PtyManager((owner, event) => timed(`session-${event.type}`, 
   let args = launch.args;
   if (skill && !bot && (config.engine === 'claude' ? info.supportsAppendSystemPrompt : info.supportsConfig)) args = withBotPrompt(config.engine, args, skillNote(skill), (text) => codexInstructions(run.cwd, text));
   if (bot && (config.engine === 'claude' ? info.supportsAppendSystemPrompt : info.supportsConfig)) {
-    args = withBotPrompt(config.engine, args, bots!.promptFor(bot), (text) => codexInstructions(run.cwd, text));
+    args = withBotPrompt(config.engine, args, bots!.promptFor(bot, channelTools.token(run.runId) !== null), (text) => codexInstructions(run.cwd, text));
     if (config.engine === 'claude' && info.supportsMcpConfig) try { args = withBotApps(args, bot.apps, path.join(storageRoot, 'bots', bot.id)); } catch { /* Started without its apps. */ }
   }
   // Only its own skills and apps, read from the Claude folder it signs in with (its account is imposed: launchConfig);
@@ -908,9 +908,9 @@ async function customLaunch(run: AgentRunningSession, config: CustomChannelConfi
     if ((takesTools(definition) || config.chat) && !isSideConfig(config)) {
       const memory = autoMemory?.customMemory(run.cwd) ?? null; if (memory) { servers['coding-hub-memory'] = memory.server; instructions = memory.context; }
       // A bot's chat: its system prompt, where the definition takes instructions (docs/bots.md, section 3).
-      const bot = config.chat ? bots?.botOfChat(run.sessionId) : null; if (bot) instructions = [bots!.promptFor(bot), instructions].filter(Boolean).join('\n\n');
+      const bot = config.chat ? bots?.botOfChat(run.sessionId) : null; if (bot) instructions = [bots!.promptFor(bot, channelTools.listening !== null), instructions].filter(Boolean).join('\n\n');
       else instructions = [watchNote(), instructions].filter(Boolean).join('\n\n') || null;
-      const toolsUrl = channelTools.register(run.runId);
+      const toolsUrl = channelTools.register(run.runId, run.sessionId);
       // Servers given as arguments (codex-toml) name a private file that holds the address, never the address, as Codex's do (prepareLaunch).
       let toolsEnv: Record<string, string> | null = toolsUrl ? { CODING_HUB_CHANNEL_TOOLS_URL: toolsUrl } : null;
       if (toolsUrl && serversInArguments(definition, Boolean(config.chat))) try {
@@ -1973,6 +1973,7 @@ else app.whenReady().then(() => {
     replies: (bot, count) => { if (bot.engine.engine === 'custom') return botsReady().runReplies(bot.id, count); const source = transcriptSource(bot.chatSessionId); return source ? writtenReplies(source.engine, source.file, count).map((reply) => reply.text) : []; },
     working: (bot) => manager.midTurn(bot.chatSessionId), waiting: (bot) => channelTools.waitingOf(bot.chatSessionId), doing: (bot) => botsReady().doing(bot),
     askAsPerson: (from, bot, folder, text) => { refuseDataWrite(); return sendAsMe!.ask(from, bot, folder, text); }, asking: (sessionId, botId) => sendAsMe!.asking(sessionId, botId),
+    leads: (sessionId) => bots?.leads(sessionId) === true, teammates: (sessionId) => botsReady().teammates(sessionId), teammate: (sessionId, name) => botsReady().teammate(sessionId, name),
   };
   /**
    * Discord (docs/bots.md, section 18): its token kept only as the system encrypts it (systemCipher), and never sent to the
@@ -1996,7 +1997,7 @@ else app.whenReady().then(() => {
       stop: (by) => bots?.stopAll(by),
       interrupt: (sessionId) => { manager.interruptTurn(sessionId); },
       keep: (name, bytes) => saveAttachment(attachmentRoot, name, Buffer.from(bytes).toString('base64')),
-      status: (botId) => bots?.discordStatus(botId) ?? 'Bots are unavailable on this computer.',
+      status: (botId) => bots?.discordStatus(botId) ?? 'Bots are unavailable on this computer.', team: (botId) => bots?.discordTeamStatus(botId) ?? 'Bots are unavailable on this computer.',
       routineIn: (sessionId) => Boolean(bots?.routineIn(sessionId)),
       answer: (reference, requestId, allow, allowEdits, answers) => manager.chatRemote({ action: 'answer', ...reference, requestId, allow, ...(allowEdits ? { allowEdits: true } : {}), ...(answers ? { answers } : {}) }),
       notify: (title, body) => desktopAlert({ title, body, target: { view: 'bots' } }, true),
@@ -2123,6 +2124,7 @@ else app.whenReady().then(() => {
       if (!hub) throw new HubError('STORAGE_UNAVAILABLE', 'Shared rules storage is unavailable.');
       hub.rules.verifyLaunch(directory);
     },
+    chatNow: (sessionId) => { const state = manager.chatState(sessionId); return { working: manager.midTurn(sessionId), waiting: state?.awaiting === true || channelTools.waitingOf(sessionId) !== null, queued: botChats?.queuedFor(sessionId) ?? 0, ...(state?.turn ? { turn: state.turn } : {}) }; },
     chatStamp: (sessionId) => manager.stampOf(sessionId), atTable: (sessionId) => manager.seatedAtTable(sessionId),
     stopChat: (sessionId) => { const run = manager.running().find((item) => item.sessionId === sessionId); const owner = run ? runOwners.get(run.runId) : undefined; if (run && owner !== undefined) void manager.stop(owner, { sessionId, runId: run.runId }).catch(() => hostHealth?.record('bot-chat-stop-failed')); },
     ghCheck: writeGhCheck(path.join(storageRoot, 'bots', 'bin'), process.execPath, path.join(__dirname, 'services', 'bots', 'gh-check.js')),
@@ -2182,6 +2184,8 @@ else app.whenReady().then(() => {
     refusal: (bot) => bots?.chatRefusal(bot.chatSessionId) ?? null,
     removed: (botId) => Boolean(bots?.trash.holds(botId)),
     folderOf: (bot) => bots!.store.folderOf(bot), teamFolder: (bot) => bots!.teams.teamFolder(bot), profileOf: (bot) => bots!.profileOf(bot), inWorkspace,
+    // Its tools are listed as its chat starts, so a bot that leads its team now, or no longer, starts again. A chat with no stamp is none of these.
+    restamped: (bot) => { const stamp = manager.stampOf(bot.chatSessionId); try { return typeof stamp === 'string' && stamp !== bots!.launchStamp(bot); } catch { return false; } },
     // A bot's chat that is still a channel: the conversation it is saved with, kept for the bot so its page goes on with it once the channel is closed.
     tiles: () => (storage?.load()?.sessions ?? []).flatMap((session) => { const config = session.config as { chat?: boolean; resumeId?: string; accountProfileId?: string }; return config.chat && config.resumeId ? [{ sessionId: session.id, engine: session.config.engine, conversation: config.resumeId, profile: config.accountProfileId ?? null, cwd: session.binding && 'cwd' in session.binding ? session.binding.cwd : null }] : []; }),
     hasConversation: (engine, conversation, profile) => { try { return Boolean(nativeSessions.source(engine, conversation, profile ?? undefined)); } catch { return false; } },

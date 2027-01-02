@@ -49,7 +49,7 @@ function talkHost(): TalkHost {
     turn: async (botId, text, images, level, marker) => { tries++; if (hold) await hold; if (answer === 'sent') { turns.push({ botId, text, images, level, marker }); during?.(text); } return answer; },
     run: async (botId, routine) => { if (routine === 'Broken') throw new HubError('ROUTINE_BUSY', 'This routine’s last run is still going.'); if (routine === 'Leaky') throw new Error('ENOENT C:\Users\kim\secret.txt'); did.push(`run ${routine}`); },
     pause: (botId, paused) => { did.push(`${paused ? 'pause' : 'resume'} ${botId}`); return pausedView; }, resumeAll: () => { did.push('resume all'); }, stop: (by) => { did.push(`stop by ${by}`); }, interrupt: (sessionId) => { did.push(`interrupt ${sessionId}`); }, paused: () => pausedState,
-    status: () => '**Ops** is idle.', routineIn: () => routineIn,
+    status: () => '**Ops** is idle.', team: (botId) => `The team of ${botId}`, routineIn: () => routineIn,
     answer: (reference, requestId, allow, allowEdits, given) => { if (requestId === 'gone') throw new HubError('ANSWERED', 'That request was already answered.'); answers.push({ requestId, allow, ...(allowEdits ? { allowEdits } : {}), ...(given ? { answers: given } : {}) }); },
     notify: (title, body) => told.push({ title, body }),
     keep: async (name, bytes) => { if (keepFails) throw new Error('ENOSPC /Users/kim'); kept.push({ name, bytes }); return `/kept/${name}`; },
@@ -260,6 +260,15 @@ describe('Discord: owners’ messages become turns in the bot’s chat', () => {
 });
 
 describe('Discord: commands', () => {
+  it('team is answered by Trace in any bot’s channel, for the owners alone, with no turn; help names it', async () => {
+    await paired(); const ops = channelOf('ops'); const coder = channelOf('coder'); const teams = (channel: string) => posts(channel).filter((message) => /^The team of/.test(message.content ?? ''));
+    fake.say(PERSON, '/Team', ops, GUILD); await until(() => last(ops)?.content === `The team of ${OPS}`); fake.say(STRANGER, 'team', ops, GUILD); fake.say(PERSON, 'team', coder, GUILD); await until(() => last(coder)?.content === `The team of ${CODEX}`); expect(teams(ops)).toHaveLength(1);
+    fake.say(PERSON, 'help', ops, GUILD); await until(() => /\*\*team\*\*/.test(last(ops)?.content ?? '')); expect(teams(ops)).toHaveLength(1);
+    fake.say(PERSON, 'status', ops, GUILD); await until(() => /Messages from Discord today: 0 of 60/.test(last(ops)?.content ?? '')); expect(turns).toEqual([]);
+  });
+  it('counts the messages that wait for a bot, which its team’s list shows', async () => {
+    await paired(); answer = 'busy'; expect(service.waiting(OPS)).toBe(0); fake.say(PERSON, 'one', channelOf('ops'), GUILD); fake.say(PERSON, 'two', channelOf('ops'), GUILD); await until(() => service.waiting(OPS) === 2); expect(service.waiting(CODEX)).toBe(0);
+  });
   it('help, status, pause, resume, run, stop and resume all, answered by Trace without the agent', async () => {
     await paired(); const ops = channelOf('ops');
     fake.say(PERSON, 'help', ops, GUILD); await until(() => /Commands:/.test(last(ops)?.content ?? '')); expect(last(ops)!.content).toMatch(/Routines: Morning check, Broken, Leaky/); expect(last(ops)!.content).toMatch(/Ask: it asks before editing files or running commands \(read-only commands run without asking, as in Claude’s default mode\)/); expect(last(ops)!.content).toMatch(/safe commands \(npm test, build and the like\) are not allowed unasked/);

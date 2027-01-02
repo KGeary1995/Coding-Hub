@@ -587,7 +587,8 @@ describe('Chat channels', () => {
     // At rest it would not be cut off by a quit; with channels started again after one, a chat never holds an update back.
     expect(manager.interrupted()).toEqual([]); expect(manager.blocksUpdate(false, true)).toBe(false);
     manager.chat(1, { action: 'send', sessionId: session.sessionId, runId: session.runId, text: 'please write a file', images: [] });
-    expect(manager.chatState('bot-chat')?.turnOpen).toBe(true);
+    // With when that turn began and its first line, which says whose it is (docs/bots.md, section 21.4).
+    expect(manager.chatState('bot-chat')).toMatchObject({ turnOpen: true, turn: { at: expect.stringMatching(/^\d{4}-.*Z$/), head: 'please write a file' } });
     // Mid-reply: a quit now would cut it off, so the next start asks it to go on (BotChats.quitting); with starting again
     // turned off nothing would, so it holds the update back instead of being cut off silently.
     expect(manager.interrupted()).toEqual(['bot-chat']); expect(manager.blocksUpdate(false, true)).toBe(false); expect(manager.blocksUpdate(false, false)).toBe(true);
@@ -602,7 +603,7 @@ describe('Chat channels', () => {
     expect(chats[0].envelope.event).toMatchObject({ type: 'history', working: true, messages: history.messages });
     expect((chats[2].envelope.event as { requestId: string }).requestId).toBe(permission.requestId);
     manager.chat(1, { action: 'answer', sessionId: session.sessionId, runId: session.runId, requestId: permission.requestId, allow: true });
-    await until(() => manager.chatState('bot-chat')?.turnOpen === false);
+    await until(() => manager.chatState('bot-chat')?.turnOpen === false); expect(manager.chatState('bot-chat')).not.toHaveProperty('turn');
     replays.length = 0; await manager.replayChat('bot-chat'); expect(chats.map((chat) => chat.envelope.event.type)).toEqual(['history', 'ready']);
     expect(await manager.replayChat('no-such-chat')).toBe(false);
   });

@@ -116,6 +116,8 @@ export class DiscordService {
   }
   /** A bot chat's event (main.ts): turns from Discord end with their reply, and approvals go to and from Discord. */
   chatEvent(sessionId: string, runId: string, event: ChatEvent) { if (this.token && this.phase !== 'stopped') this.talk?.chatEvent(sessionId, runId, event); }
+  /** How many owners' messages wait for a bot here, for its team's list (BotService.looks). */
+  waiting(botId: string): number { return this.talk?.waitingFor(botId) ?? 0; }
   private state(): DiscordState { try { const state = this.store.state(); this.unreadable = false; return state; } catch { this.unreadable = true; return EMPTY_STATE(); } }
   private set(change: (state: DiscordState) => DiscordState) { try { this.store.update(change); } catch { this.unreadable = true; } }
   private local() { return Boolean(this.host.api); }
