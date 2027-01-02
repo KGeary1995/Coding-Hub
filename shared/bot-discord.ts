@@ -8,7 +8,7 @@ import { fenced } from './bots';
  * host's side is electron/services/bots/discord/. Every value below is Discord's, checked against its developer
  * documentation (docs.discord.com, 2026-12-09; section 18 lists the pages).
  */
-export const DISCORD_API ='https://discord.com/api/v10';
+export const DISCORD_API = 'https://discord.com/api/v10';
 export const GATEWAY_VERSION = 10;
 export const DEVELOPER_PORTAL = 'https://discord.com/developers/applications';
 /**
