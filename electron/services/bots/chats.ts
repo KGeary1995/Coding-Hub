@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { botMemoryKey, LEVEL_ORDER, type Bot, type BotChatRequest, type BotLevel } from '../../../shared/bots';
 import { BOT_CHAT_IDLE_MS, BOT_CHAT_LIMIT, BOT_CHAT_QUEUE, BOT_CHAT_SILENT_MS, BOT_CHAT_WRITING_MS, botChatBase, botChatConfig, CONTINUE_REQUEST, exitReason, type BotChatView } from '../../../shared/bot-chat';
+import { discordCeiling } from '../../../shared/bot-discord';
 import { sameFolder } from '../../../shared/channel-name';
 import { teamKey } from '../../../shared/bot-teams';
 import { validResumeId } from '../../../shared/agent-definition';
@@ -43,7 +44,7 @@ export interface BotChatsHost {
    */
   tiles?(): { sessionId: string; engine: string; conversation: string; profile: string | null; /** The folder the channel runs in. */ cwd?: string | null }[];
   /** Whether a CLI still has that conversation (in that Claude account's folder), so a chat can resume it. */
-  hasConversation(engine: 'claude' | 'codex', conversation: string, profile: string | null): boolean;
+  hasConversation(engine: 'claude' | 'codex' | 'gemini', conversation: string, profile: string | null): boolean;
   start(sessionId: string, cwd: string, config: ChannelConfig): Promise<{ runId: string }>;
   stop(sessionId: string, runId: string): Promise<void>;
   /**
@@ -103,7 +104,7 @@ interface Chat {
   /** A capped turn (a routine's, a hand-off's, a Team room request's, Discord's) sent since its reply last ended: a quit that cuts the reply off cuts that turn off, never the person's. */ capped: Turn | null;
 }
 // Unknown fields are dropped, not refused: a field a later Trace adds must not make this one treat the file as unreadable.
-const conversationSchema = z.object({ conversation: z.string().min(1).max(200), engine: z.enum(['claude', 'codex', 'custom']), profile: z.uuid().nullable().optional(),
+const conversationSchema = z.object({ conversation: z.string().min(1).max(200), engine: z.enum(['claude', 'codex', 'gemini', 'custom']), profile: z.uuid().nullable().optional(),
   /** The folder the conversation was made in: an agent resumes one only from there (Claude Code keeps conversations by folder). */ cwd: z.string().min(1).max(4096).optional() });
 /**
  * Whose turn a quit cut off (`by`): the person's, a run BotService records (a routine's, a hand-off's, a Team room request's)
@@ -145,8 +146,6 @@ const word = (error: unknown, fallback: string) => error instanceof HubError ? e
 const moved = (name: string) => new HubError('BOT_MOVED', `${name} moved to another folder after this was asked, so Trace did not send it there. Ask again if it still needs doing.`);
 /** A cut-off turn that was the person's own (`quit.turns` `by`): the only one asked to go on as theirs; a run's or Discord's has its own recovery. */
 const PERSON = 'person';
-/** The most a turn from Discord may run at, whatever the bot's own level (BotService.discordTurn; docs/bots.md, section 19.1). */
-const DISCORD_CEILING: BotLevel = 'edits';
 
 export class BotChats {
   private chats = new Map<string, Chat>(); private starts = new Map<string, Promise<Chat>>(); private writingAt = new Map<string, number>(); private typedAt = new Map<string, number>();
@@ -191,15 +190,15 @@ export class BotChats {
   queuedFor(sessionId: string): number { return this.chats.get(sessionId)?.queue.length ?? 0; }
   /** Whether this session is a bot's chat the host runs (or ran): its events are routed here. */
   owns(sessionId: string) { return this.chats.has(sessionId); }
-  /** Every bot's chat there can be (not a Gemini CLI bot's), running or not: a phone may read, follow and answer each as a channel's chat. */
-  sessions(): string[] { try { return this.host.bots().filter((bot) => bot.engine.engine !== 'gemini').map((bot) => bot.chatSessionId); } catch { return []; } }
+  /** Every bot's chat, running or not: a phone may read, follow and answer each as a channel's chat. */
+  sessions(): string[] { try { return this.host.bots().map((bot) => bot.chatSessionId); } catch { return []; } }
   /** The bot whose chat the host runs on this session, by name, for alerts. */
   nameOf(sessionId: string): { botId: string; name: string } | null { const chat = this.chats.get(sessionId); if (!chat) return null; let name = 'A bot'; try { name = this.host.bots().find((bot) => bot.id === chat.botId)?.name ?? name; } catch { /* Said without its name. */ } return { botId: chat.botId, name }; }
   private push() { try { this.host.changed(this.list()); } catch { /* The window reads the list when it opens. */ } }
   /** The conversation kept for a bot's chat that is not a channel, to read while it is stopped (main.ts transcriptSource). */
-  transcript(sessionId: string): { engine: 'claude' | 'codex'; conversation: string; profile: string | null } | null {
+  transcript(sessionId: string): { engine: 'claude' | 'codex' | 'gemini'; conversation: string; profile: string | null } | null {
     let bot: Bot | undefined; try { bot = this.host.bots().find((item) => item.chatSessionId === sessionId); } catch { return null; }
-    const kept = bot && this.saved.chats[bot.id]; if (!bot || !kept || (kept.engine !== 'claude' && kept.engine !== 'codex')) return null;
+    const kept = bot && this.saved.chats[bot.id]; if (!bot || !kept || kept.engine === 'custom') return null;
     return { engine: kept.engine, conversation: kept.conversation, profile: kept.profile ?? null };
   }
 
@@ -252,7 +251,7 @@ export class BotChats {
   }
   /** A bot's chat named its conversation (`ready`): kept for the bot, a tile's too, so its next start resumes it wherever it runs. */
   private remember(sessionId: string, conversation: string) {
-    let bot: Bot | undefined; try { bot = this.host.bots().find((item) => item.chatSessionId === sessionId); } catch { return; } if (!bot || bot.engine.engine === 'gemini') return;
+    let bot: Bot | undefined; try { bot = this.host.bots().find((item) => item.chatSessionId === sessionId); } catch { return; } if (!bot) return;
     if (bot.engine.engine === 'custom' ? !validResumeId(conversation) : !isUuid(conversation)) return;
     // The folder it runs in now: its run's when the host runs it, else the bot's (a channel's chat runs there too).
     const running = this.chats.get(sessionId); let cwd: string | null = running && running.status !== 'stopped' ? running.cwd : null; if (!cwd) try { cwd = this.host.folderOf(bot); } catch { cwd = null; }
@@ -260,7 +259,7 @@ export class BotChats {
   }
   /** Whether what is kept for the bot changed. `cwd`: the folder the conversation was made in, when known. */
   private keepConversation(bot: Bot, conversation: string, profile: string | null, cwd: string | null): boolean {
-    const engine = bot.engine.engine; if (engine === 'gemini') return false; const was = this.saved.chats[bot.id];
+    const engine = bot.engine.engine; const was = this.saved.chats[bot.id];
     if (was?.conversation === conversation && was.engine === engine && (was.profile ?? null) === profile && (!cwd || (was.cwd !== undefined && sameFolder(was.cwd, cwd)))) return false;
     // The same conversation named again without its folder keeps the folder known for it.
     const folder = cwd ?? (was?.conversation === conversation ? was.cwd : undefined);
@@ -273,7 +272,7 @@ export class BotChats {
    */
   private adoptTiles(bots: readonly Bot[]) {
     // The saved workspace is read only while there is a bot whose chat it could hold.
-    if (!bots.some((bot) => bot.engine.engine !== 'gemini')) return;
+    if (!bots.length) return;
     let tiles: ReturnType<NonNullable<BotChatsHost['tiles']>>; try { tiles = this.host.tiles?.() ?? []; } catch { return; } if (!tiles.length) return;
     let changed = false;
     for (const tile of tiles) {
@@ -323,7 +322,7 @@ export class BotChats {
     const config = botChatConfig({ engine: bot.engine, permissions: bot.permissions, ...(bot.folder.kind === 'own' ? { memoryKey: botMemoryKey(bot.id) } : {}), ...(profile ? { profile } : {}) }, botChatBase(bot.engine));
     // Its conversation, when it is this agent's and account's, and the CLI still has it; otherwise a new one.
     const kept = this.saved.chats[bot.id]; const engine = bot.engine.engine;
-    if (!kept || engine === 'gemini' || kept.engine !== engine || (kept.profile ?? null) !== profile) return config;
+    if (!kept || kept.engine !== engine || (kept.profile ?? null) !== profile) return config;
     // Made in another folder (the bot's folder was changed): an agent resumes a conversation only from where it was made, so a new one.
     if (kept.cwd !== undefined) { let cwd: string | null = null; try { cwd = this.host.folderOf(bot); } catch { /* Tried as it is. */ } if (cwd && !sameFolder(kept.cwd, cwd)) return config; }
     const resumable = engine === 'custom' ? validResumeId(kept.conversation) : this.host.hasConversation(engine, kept.conversation, profile);
@@ -341,7 +340,6 @@ export class BotChats {
     if (chat && chat.status === 'running' && !await this.ended(chat)) throw new HubError('BOT_CHAT_STOPPING', `${bot.name}’s chat is still stopping. Send this again in a moment.`);
     const meanwhile = this.starts.get(id); if (meanwhile) return meanwhile;
     const why = this.host.refusal(bot); if (why) throw new HubError('BOT_PAUSED', why);
-    if (bot.engine.engine === 'gemini') throw new HubError('BOT_NO_CHAT', `${bot.name} is a Gemini CLI bot: it works through its routines, each as a task in a new channel, and Trace runs no chat for it.`);
     if (this.tiled(id)) throw new HubError('BOT_CHAT_CHANNEL', `${bot.name}’s chat is open as a channel in the workspace. Write to it there, or close that channel first.`);
     if (!await this.room()) return 'full';
     // Another start may have begun while room was made.
@@ -489,7 +487,8 @@ export class BotChats {
         if (opened === 'full') break;
         this.dropMoved(opened, bot, [opened.cwd, this.folderNow(bot.id)]); this.dropChanged(opened); if (!opened.queue.length) continue;
         this.settleKept(bot);
-        const state = this.host.state(opened.sessionId); if (!state || (state.turnOpen && bot.engine.engine === 'custom')) continue;
+        // Gemini and custom agents answer one message at a time (PtyManager refuses one sent during a reply).
+        const state = this.host.state(opened.sessionId); if (!state || (state.turnOpen && (bot.engine.engine === 'custom' || bot.engine.engine === 'gemini'))) continue;
         // A Send as me waits on for the run its card spoke of: this one, mid-reply, is still on what its bot had before.
         if (opened.queue[0].bound && this.outdated(opened, this.host.bots().find((item) => item.id === bot.id) ?? bot)) { this.refresh(); continue; }
         const next = opened.queue.shift()!; try { this.post(opened, state.runId, next); } catch (error) { this.letGo(opened, [next], word(error, 'the message could not be delivered.')); }
@@ -603,11 +602,11 @@ export class BotChats {
       chat.stale = true;
     }
   }
-  /** Whether the chat's run was started on another agent, model, level or folder than its bot has now, or set up otherwise (`restamped`). */
+  /** Whether the chat's run was started on another agent, model, level or folder than its bot has now, or set up otherwise (`restamped`). Gemini's model names its effort, so its settings hold none. */
   private outdated(chat: Chat, bot: Bot): boolean {
     if (!chat.config) return false; if (this.host.restamped?.(bot)) return true; const config = chat.config as RunConfig; const level = config.permissions ?? 'ask';
     let cwd = chat.cwd; try { cwd = this.host.folderOf(bot); } catch { /* As it runs. */ }
-    return config.engine !== bot.engine.engine || (config.model ?? '') !== bot.engine.model || (config.effort ?? config.reasoningEffort ?? undefined) !== bot.engine.effort || level !== bot.permissions || (bot.engine.engine === 'custom' && config.agentId !== bot.engine.agent) || !sameFolder(chat.cwd, cwd);
+    return config.engine !== bot.engine.engine || (config.model ?? '') !== bot.engine.model || (bot.engine.engine !== 'gemini' && (config.effort ?? config.reasoningEffort ?? undefined) !== bot.engine.effort) || level !== bot.permissions || (bot.engine.engine === 'custom' && config.agentId !== bot.engine.agent) || !sameFolder(chat.cwd, cwd);
   }
   /** Chats the runner kept that could not be taken up as Trace started: tried again, so none runs on unseen with no idle stop. */
   private async retake(bots: readonly Bot[]) {
@@ -665,7 +664,7 @@ export class BotChats {
     const kept = await this.host.kept?.().catch(() => [] as string[]) ?? []; let bots: Bot[]; try { bots = this.host.bots(); } catch { this.cuts.clear(); return { kept: 0, resumed: 0 }; }
     let taken = 0; let resumed = 0; this.adoptTiles(bots);
     for (const bot of bots) {
-      if (bot.engine.engine === 'gemini' || this.tiled(bot.chatSessionId)) continue;
+      if (this.tiled(bot.chatSessionId)) continue;
       if (kept.includes(bot.chatSessionId)) {
         // It never stopped: taken up as it is, paused or not (a pause stops its work, not the chat), past any allowance. As the
         // one start there is for it (`starts`): a message for it meanwhile waits for this, and does not start it a second time.
@@ -683,8 +682,8 @@ export class BotChats {
         // A turn from Discord goes on at its own cap, in a strict Ask, with its first line (so the cap is that turn's), while start channels again is on.
         else if (cut.by === 'discord' && cut.level && cut.marker && this.host.continueOn?.() !== false) {
           const asked = { botId: bot.id, sessionId: bot.chatSessionId, title: bot.name, engine: bot.engine, directory: this.host.folderOf(bot), permissions: bot.permissions, message: `${cut.marker}\n\n${CONTINUE_REQUEST}` };
-          // The note's level is never trusted alone: at most Allow edits (Discord's ceiling, as BotService.discordTurn) and the bot's own level.
-          const level = [cut.level, DISCORD_CEILING, bot.permissions].reduce((low, item) => LEVEL_ORDER[item] < LEVEL_ORDER[low] ? item : low);
+          // The note's level is never trusted alone: at most its agent's ceiling (as BotService.discordTurn) and the bot's own level.
+          const level = [cut.level, discordCeiling(bot.engine.engine), bot.permissions].reduce((low, item) => LEVEL_ORDER[item] < LEVEL_ORDER[low] ? item : low);
           if (await this.deliver(asked, { level, marker: cut.marker, strict: true, discord: true }) === 'sent') resumed++;
         }
       } catch { /* Said on its chat (error). */ }

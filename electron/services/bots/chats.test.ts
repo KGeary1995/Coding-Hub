@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Bot } from '../../../shared/bots';
 import { BOT_CHAT_LIMIT, CONTINUE_REQUEST, type BotChatView } from '../../../shared/bot-chat';
+import { channelConfigSchema } from '../../../shared/schemas';
 import type { ChannelConfig } from '../../../shared/types';
 import { HubError } from '../cli/engine-adapter';
 import { BOT_CHATS_FILE, BotChats, exitReason, type BotChatsHost } from './chats';
@@ -164,14 +165,33 @@ describe('BotChats: a bot’s chat the host runs (docs/bots.md, section 22)', ()
     replied(scout); expect(await chats.deliver(request(scout, '[Discord · kevin]\n\nAnd now?'), { level: 'ask', marker: '[Discord · kevin]', strict: true })).toBe('sent');
   });
 
-  it('refuses a paused bot’s chat, a Gemini CLI bot and a bot whose chat is a channel in the workspace, saying why', async () => {
+  it('runs a Gemini CLI bot’s chat as any bot’s: on its settings, its conversation kept, resumed and read, its waiting messages one at a time', async () => {
+    const { bots: [scout], chats, started, state, root, view, replied, sent, runs, stopped } = setup(); scout.engine = { engine: 'gemini', model: 'gemini-4-argon-high' }; scout.folder = { kind: 'own' };
+    await chats.say(scout.id, 'hello'); const conversation = '70253404-1a63-473e-8348-dd2f445bd93c';
+    // What a Gemini channel's settings take, and nothing else: its model names its effort, and it has no memory key of its own.
+    expect(started[0].config).toEqual({ engine: 'gemini', chat: true, permissions: 'edits', model: 'gemini-4-argon-high' }); expect(channelConfigSchema.safeParse(started[0].config).success).toBe(true);
+    chats.chatEvent({ sessionId: scout.chatSessionId, runId: view(scout)!.runId!, event: { type: 'ready', conversationId: conversation, model: 'gemini-4-argon-high' } });
+    expect(JSON.parse(fs.readFileSync(path.join(root, BOT_CHATS_FILE), 'utf8')).chats[scout.id]).toEqual({ conversation, engine: 'gemini', cwd: '/work/app' });
+    expect(chats.transcript(scout.chatSessionId)).toEqual({ engine: 'gemini', conversation, profile: null }); expect(chats.sessions()).toEqual([scout.chatSessionId]);
+    // It answers one message at a time: one that waited stays until the reply ends, then goes alone.
+    const waiting = (text: string) => ({ text, images: [], shown: false }); (chats as unknown as { chats: Map<string, { queue: unknown[] }> }).chats.get(scout.chatSessionId)!.queue.push(waiting('second'), waiting('third'));
+    chats.tick(); await flush(); expect(sent.map((item) => item.text)).toEqual(['hello']);
+    replied(scout); await flush(); expect(sent.map((item) => item.text)).toEqual(['hello', 'second']); replied(scout); await flush(); expect(sent.map((item) => item.text)).toEqual(['hello', 'second', 'third']);
+    replied(scout); expect(runs.size).toBe(1); await chats.close(scout.chatSessionId); state.conversations.add(conversation);
+    await chats.say(scout.id, 'again'); expect(started[1].config).toMatchObject({ engine: 'gemini', resumeId: conversation });
+    // An effort saved for it says nothing of its run (the model names it), so the chat is not stopped for it; another model is.
+    replied(scout); const before = stopped.length; scout.engine = { ...scout.engine, effort: 'high' }; chats.refresh(); await flush(); expect(stopped).toHaveLength(before);
+    scout.engine = { engine: 'gemini', model: 'gemini-4-neon-high' }; chats.refresh(); await flush(); expect(stopped).toHaveLength(before + 1);
+    // A later Trace reads what this one kept.
+    const again = new BotChats(root, { ...setup().host, bots: () => [scout] }); expect(again.transcript(scout.chatSessionId)?.conversation).toBe(conversation);
+  });
+
+  it('refuses a paused bot’s chat and a bot whose chat is a channel in the workspace, saying why', async () => {
     const { bots: [scout], chats, state } = setup();
     state.paused.set(scout.id, 'Scout is paused, so this was not sent. Resume it on the Bots page, then send it again.');
     await expect(chats.say(scout.id, 'hello')).rejects.toThrow(/Scout is paused/); await expect(chats.deliver(request(scout), turn)).rejects.toThrow(/Scout is paused/);
     state.paused.clear(); state.workspace.add(scout.chatSessionId);
     await expect(chats.say(scout.id, 'hello')).rejects.toThrow(/open as a channel in the workspace/);
-    const gemini = makeBot('Quill', { engine: { engine: 'gemini', model: '' } }); const { chats: other, bots, started } = setup(); bots.push(gemini);
-    await expect(other.say(gemini.id, 'hello')).rejects.toThrow(/Gemini CLI bot/); expect(started).toEqual([]);
   });
 
   it('notes the chats a quit cut off mid-reply, then starts them again and asks them to go on; takes up those the runner kept; none with restarting off', async () => {
@@ -206,9 +226,9 @@ describe('BotChats: a bot’s chat the host runs (docs/bots.md, section 22)', ()
     await chats.say(scout.id, 'hello again'); expect(started[0]).toMatchObject({ sessionId: scout.chatSessionId, config: { resumeId: conversation } });
   });
 
-  it('lists every bot’s chat a phone may read (not a Gemini CLI bot’s), clears what waited when its reply ends, and holds the person’s queued message as theirs', async () => {
+  it('lists every bot’s chat a phone may read, a Gemini CLI bot’s too, clears what waited when its reply ends, and holds the person’s queued message as theirs', async () => {
     const { bots, chats, runs, view, replied, sent } = setup(BOT_CHAT_LIMIT + 1); bots.push(makeBot('Quill', { engine: { engine: 'gemini', model: '' } }));
-    expect(chats.sessions()).toEqual(bots.slice(0, BOT_CHAT_LIMIT + 1).map((bot) => bot.chatSessionId));
+    expect(chats.sessions()).toEqual(bots.map((bot) => bot.chatSessionId));
     await chats.say(bots[0].id, 'write it'); const run = runs.get(bots[0].chatSessionId)!;
     chats.sessionEvent({ type: 'attention', sessionId: bots[0].chatSessionId, runId: run.runId, message: 'Approve Write: notes.txt', at: '2026-12-15T10:00:00Z' });
     expect(view(bots[0])?.waiting?.message).toBe('Approve Write: notes.txt');
@@ -547,6 +567,12 @@ describe('BotChats: a quit that cuts off a turn that was not the person’s (aud
     scout.permissions = 'full'; const next = new BotChats(root, host); use(next);
     expect(await next.takeUp()).toEqual({ kept: 0, resumed: 2 });
     expect(capped).toEqual([{ level: 'edits', marker: '[Discord · kevin]', strict: true }, { level: 'ask', marker: '[Discord · kevin]', strict: true }]);
+  });
+
+  it('goes on with a Gemini CLI bot’s cut-off Discord turn at Ask, whatever the note and its own level say', async () => {
+    const { bots: [scout], root, host, use, capped } = setup(); scout.engine = { engine: 'gemini', model: '' }; scout.permissions = 'full';
+    fs.writeFileSync(path.join(root, BOT_CHATS_FILE), JSON.stringify({ chats: {}, quit: { interrupted: [], turns: [{ sessionId: scout.chatSessionId, by: 'discord', level: 'edits', marker: '[Discord · kevin]' }] } }));
+    const next = new BotChats(root, host); use(next); expect(await next.takeUp()).toEqual({ kept: 0, resumed: 1 }); expect(capped).toEqual([{ level: 'ask', marker: '[Discord · kevin]', strict: true }]);
   });
 
   it('with the runner keeping a chat whose Discord reply ended while Trace was closed: nothing is stopped, told or sent again', async () => {

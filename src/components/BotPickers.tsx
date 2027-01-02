@@ -24,7 +24,7 @@ const ENGINE_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini CL
 export function BotAgentField({ engine, agents, onChange }: { engine: BotEngine; agents: { id: string; name: string }[]; onChange: (engine: BotEngine) => void }) {
   const use = useEngineUse(); const offered = (name: 'claude' | 'codex' | 'gemini') => engineOffered(use, name) || engine.engine === name;
   return <label className="ui-field">Agent<select aria-label="Bot agent" value={engine.engine === 'custom' ? `custom:${engine.agent}` : engine.engine} onChange={(e) => { const value = e.target.value; onChange(value.startsWith('custom:') ? { engine: 'custom', agent: value.slice(7), model: '' } : { engine: value as 'claude' | 'codex' | 'gemini', model: '' }); }}>
-    {offered('claude') && <option value="claude">Claude Code chat</option>}{offered('codex') && <option value="codex">Codex chat</option>}{offered('gemini') && <option value="gemini">Gemini CLI (task routines only, no chat)</option>}{agents.map((agent) => <option key={agent.id} value={`custom:${agent.id}`}>{agent.name} chat</option>)}</select></label>;
+    {offered('claude') && <option value="claude">Claude Code chat</option>}{offered('codex') && <option value="codex">Codex chat</option>}{offered('gemini') && <option value="gemini">Gemini CLI chat</option>}{agents.map((agent) => <option key={agent.id} value={`custom:${agent.id}`}>{agent.name} chat</option>)}</select></label>;
 }
 /**
  * A Claude Code bot's account: the Claude account profiles a channel offers (Settings → Accounts), Default first, as new

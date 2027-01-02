@@ -252,9 +252,15 @@ describe('Discord: owners’ messages become turns in the bot’s chat', () => {
     fake.say(PERSON, 'pause', coder, GUILD); await until(() => did.includes(`pause ${CODEX}`));
   });
 
-  it.each([['custom', /levels are its own, so Trace cannot be sure that it asks before running commands/], ['gemini', /has no chat \(it runs only tasks\)/]] as const)('a %s agent’s bot is refused, saying why; commands still work for it', async (engine, why) => {
-    await paired(); const coder = channelOf('coder'); bots = bots.map((bot) => bot.id === CODEX ? { ...bot, engine } : bot);
-    fake.say(PERSON, 'fix the bug', coder, GUILD); await until(() => why.test(last(coder)?.content ?? '')); expect(turns).toEqual([]);
+  it('a Gemini CLI bot takes messages at Ask only, also where Allow edits is saved, and help says so', async () => {
+    await paired(); const coder = channelOf('coder'); bots = bots.map((bot) => bot.id === CODEX ? { ...bot, engine: 'gemini', permissions: 'full', discord: { level: 'edits' } } : bot);
+    fake.say(PERSON, 'what does the readme say?', coder, GUILD); await until(() => turns.length === 1); expect(turns[0]).toMatchObject({ botId: CODEX, level: 'ask', text: '[Discord · Kim]\nwhat does the readme say?' });
+    fake.say(PERSON, 'help', coder, GUILD); await until(() => /Commands:/.test(last(coder)?.content ?? '')); expect(last(coder)!.content).toMatch(/It works at Ask: it reads and answers; Trace declines its edits, and it asks before running commands/); expect(last(coder)!.content).not.toMatch(/Claude|Codex|safe commands|Allow edits/);
+  });
+
+  it('a custom agent’s bot is refused, saying why; commands still work for it', async () => {
+    await paired(); const coder = channelOf('coder'); bots = bots.map((bot) => bot.id === CODEX ? { ...bot, engine: 'custom' } : bot);
+    fake.say(PERSON, 'fix the bug', coder, GUILD); await until(() => /levels are its own, so Trace cannot be sure that it asks before running commands/.test(last(coder)?.content ?? '')); expect(turns).toEqual([]);
     fake.say(PERSON, 'pause', coder, GUILD); await until(() => did.includes(`pause ${CODEX}`));
   });
 });
@@ -349,6 +355,17 @@ describe('Discord: approvals as buttons', () => {
     const { coder } = await coderAsked(permission('c1', { toolName: 'File changes', description: 'Edit', input: { files: ['/p/a.ts'] } })); expect(last(coder)!.content).toContain('/p/a.ts');
     chat(permission('c2', { toolName: 'File changes', description: 'Edit files in this project', input: { files: [] } }), CODER_CHAT); await until(() => /did not say which files.*Answer in Trace/.test(last(coder)?.content ?? '')); expect(customIds(last(coder))).toEqual([]);
     chat(permission('c3', { toolName: 'Shell', beyond: true }), CODER_CHAT); await until(() => /asks for more than.*Answer in Trace/.test(last(coder)?.content ?? '')); expect(customIds(last(coder))).toEqual([]); expect(answers).toEqual([]);
+  });
+  it('shows a Gemini CLI bot’s request whole, with Yes and No only, and leaves to Trace one it cannot show', async () => {
+    // As agy 1.5.16 asks: the command under CommandLine, a tool of a server with its arguments, and a description that says neither.
+    const command = `npm test -- ${'a'.repeat(150)} && rm -rf build`; await paired(); const coder = channelOf('coder'); bots = bots.map((bot) => bot.id === CODEX ? { ...bot, engine: 'gemini', permissions: 'full' } : bot);
+    fake.say(PERSON, 'run the tests', coder, GUILD); await until(() => turns.length === 1); chat({ type: 'user', text: turns[0].text, images: 0 }, CODER_CHAT);
+    const asks = (requestId: string, extra: Parameters<typeof permission>[1]) => chat(permission(requestId, { toolName: 'Shell', description: 'run_command', ...extra }), CODER_CHAT);
+    asks('g1', { input: { toolSummary: 'Running the tests', CommandLine: command, WaitMsBeforeAsync: 500 } }); await until(() => customIds(last(coder)).length > 0); expect(last(coder)!.content).toContain(command); expect(customIds(last(coder)).map((button) => button.label)).toEqual(['Yes', 'No']);
+    asks('g2', { toolName: 'Call tool', input: { ServerName: 'tracker', ToolName: 'close_issue', Arguments: { id: 42 } } }); await until(() => /Call tool/.test(last(coder)?.content ?? '')); for (const part of ['tracker', 'close_issue', '42']) expect(last(coder)!.content).toContain(part); expect(customIds(last(coder))).toHaveLength(2);
+    asks('g3', { toolName: 'Call tool', input: { ServerName: 'tracker', Arguments: { text: 'x'.repeat(2000) } } }); await until(() => /too long to show here. Answer in Trace/.test(last(coder)?.content ?? '')); expect(customIds(last(coder))).toEqual([]);
+    asks('g4', { beyond: true, input: { CommandLine: 'ls', Cwd: '/elsewhere' } }); await until(() => /asks for more than.*Answer in Trace/.test(last(coder)?.content ?? '')); expect(customIds(last(coder))).toEqual([]);
+    asks('g5', { input: {} }); await until(() => /did not say what for. Answer in Trace/.test(last(coder)?.content ?? '')); expect(customIds(last(coder))).toEqual([]); expect(answers).toEqual([]);
   });
   it('sends the answer to a question Codex did not wait on as a turn from Discord, never into the chat at the person’s level', async () => {
     const question = { type: 'permission', requestId: 'codex-async-run-1', toolName: 'AskUserQuestion', description: 'Which theme?', canAllowEdits: false, input: { questions: [{ question: 'Which theme?', header: '', multiSelect: false, options: [{ label: 'Light', description: '' }, { label: 'Dark', description: '' }] }] } } as ChatEvent;
@@ -564,7 +581,7 @@ describe('Discord: a reply shown while it is written', () => {
   const kept = () => (JSON.parse(fs.readFileSync(path.join(root, STATE_FILE), 'utf8')) as { live?: unknown[] }).live ?? [];
 
   it('one message shows the text so far, is edited, and becomes the reply; it pings no one and shows no preview', async () => {
-    const ops = await begin(); delta('Looking at '); await until(() => posts(ops).length === 1); expect(last(ops)!.content).toMatch(/^Looking at/); expect(last(ops)!.content).toMatch(WRITING); const { id } = last(ops)!; expect(kept()).toHaveLength(1);
+    const ops = await begin(); delta('Looking at '); await until(() => posts(ops).length === 1); expect(last(ops)!.content).toMatch(/^Looking at/); expect(last(ops)!.content).toMatch(WRITING); const { id } = last(ops)!; await until(() => kept().length === 1);
     delta('the build now. '); await until(() => /the build now\./.test(last(ops)!.content)); expect(last(ops)!.content).toMatch(WRITING);
     said('Looking at the build now. It passed.'); done(); await until(() => last(ops)!.content === 'Looking at the build now. It passed.');
     expect(posts(ops)).toHaveLength(1); expect(last(ops)!.id).toBe(id); await until(() => kept().length === 0);

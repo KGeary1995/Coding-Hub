@@ -73,7 +73,8 @@ export interface ChatStream {
   compact?(): void | boolean;
   /**
    * Ask as Claude's default mode, whatever mode the person's own settings start Claude in (a turn from Discord, docs/bots.md
-   * section 19). Claude refusing that change stops the turn, with STRICT_REFUSED as a notice. Only Claude chats have it.
+   * section 19). Claude refusing that change stops the turn, with STRICT_REFUSED as a notice. Codex is read-only then,
+   * and Gemini's Ask is always plan mode; an added agent's chat has none, so it is sent no such turn.
    */
   strictAsk?(on: boolean): void;
   /**
@@ -84,7 +85,7 @@ export interface ChatStream {
   realAsk?(on: boolean): void;
   /** Asks what the chat is about (topic.ts), under an id of the caller's that starts with TOPIC_ID; the answer is a `title`. Claude chats only. */
   title?(id: string, context: string): void;
-  /** Its state as plain values, for a checkpoint (chat-tape.ts); null while anything is under way that only a replay can rebuild. A chat kept in the runner only (Claude Code, Codex). */
+  /** Its state as plain values, for a checkpoint (chat-tape.ts); null while anything is under way that only a replay can rebuild. A chat kept in the runner only (Claude Code's, Codex's, a Gemini CLI bot's). */
   save?(): StreamState | null;
   /** Puts back what `save` gave, into a stream just built as the first one was. */
   restore?(state: StreamState): void;

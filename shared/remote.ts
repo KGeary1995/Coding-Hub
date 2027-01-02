@@ -215,7 +215,7 @@ export type RemoteTaskStatus = 'todo' | 'working' | 'review' | 'done';
 export interface RemoteBot {
   id: string; name: string; title: string; avatar: { initial: string; color: string } | { image: string }; agent: string; state: 'idle' | 'queued' | 'running' | 'held' | 'paused'; paused: boolean;
   lastRun: { at: string; result: string; note: string } | null; nextAt: string | null; chatSessionId: string; routines: { id: string; name: string; trigger: string; paused: boolean }[];
-  /** False for a bot with no chat to open (Gemini CLI: its routines are tasks); absent for every other bot. */
+  /** False only from a computer whose Trace is from before Gemini CLI bots had a chat (docs/bots.md, section 22.12): a bot with none to open. */
   chat?: false;
   /** Only for a bot whose name another bot has (names are a team's own; docs/bots.md, section 21): what tells it apart, its team's name (its project folder's last part), shown beside its name. No other bot's folder reaches a phone. */
   team?: string;
@@ -506,7 +506,7 @@ export interface RemoteRoom {
 }
 /**
  * A bot as a linked computer's tab shows it (the phone's Bots list, less its picture and its agent's settings): what it is
- * doing, its last and next run, its routines, what it learned and what waits for the person. `chat: false`: a bot with no chat to open.
+ * doing, its last and next run, its routines, what it learned and what waits for the person. `chat: false`: a bot with no chat to open (RemoteBot).
  */
 export interface LinkedBot { id: string; name: string; title: string; agent: string; state: RemoteBot['state']; doing?: string; needs?: number; paused: boolean; teamPaused?: true; chat?: false;
   lastRun: RemoteBot['lastRun']; nextAt: string | null; routines: RemoteBot['routines']; learned?: RemoteBot['learned']; waiting?: RemoteBotWaiting[]; problem?: string }
@@ -515,7 +515,7 @@ export interface LinkedBotTeams { pausedAll: boolean; teams: (RemoteBotTeam & { 
 /** A bot's skills on another computer as its tab reads them (that computer's GET /api/bot-settings, less all else): each with its text, and the skills its runs offer. */
 export interface LinkedBotSkills { id: string; name: string; skills: RemoteSkill[]; offered: RemoteSkillOffer[] }
 /** A bot's chat there as the tab opens it: `workspace` is a chat that is a channel there (it is among its channels); `saved` is its conversation while it is stopped. */
-export interface LinkedBotChatOpen { sessionId: string; runId: string | null; engine: 'claude' | 'codex' | 'custom'; running: boolean; workspace: boolean; agentName?: string; saved: ChannelTranscript }
+export interface LinkedBotChatOpen { sessionId: string; runId: string | null; engine: 'claude' | 'codex' | 'gemini' | 'custom'; running: boolean; workspace: boolean; agentName?: string; saved: ChannelTranscript }
 /** A channel's app as a picture (a JPEG data URL, as the phone shows it) and the address it was taken from. */
 export interface LinkedPreview { image: string; url: string | null }
 /** What a device asks of a team's room: read it, write to it, stop a bot's work in it (the last two need Can start and stop agents). */

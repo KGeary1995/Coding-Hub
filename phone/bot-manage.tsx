@@ -112,10 +112,14 @@ export function routineFormOf(routine?: RemoteRoutineSettings, zone = localZone(
   if (pick?.kind === 'minutes') return { ...form, when: 'minutes', every: String(pick.every) as RoutineForm['every'] };
   return form;
 }
-/** The request a routine form makes, or what to fix first. The computer checks every field again, and a cron or a repository it does not take is said in its words. */
-export function routineManage(botId: string, routineId: string | undefined, form: RoutineForm): RemoteBotManage | { problem: string } {
+/**
+ * The request a routine form makes, or what to fix first. The computer checks every field again, and a cron or a repository it does not take
+ * is said in its words. `engine`: the bot's agent; a place it cannot run in is saved as the first it can, which is what the form then shows.
+ */
+export function routineManage(botId: string, routineId: string | undefined, form: RoutineForm, engine: RemoteBotSettings['engine'] = 'claude'): RemoteBotManage | { problem: string } {
   if (!form.name.trim()) return { problem: 'Give the routine a name.' }; if (!form.instruction.trim()) return { problem: 'Say what it should do.' };
-  const base = { action: 'routine-save' as const, botId, ...(routineId ? { routineId } : {}), name: form.name.trim(), instruction: form.instruction.trim(), target: form.target, notify: form.notify };
+  const targets = routineTargets(engine); const target = targets.includes(form.target) ? form.target : targets[0];
+  const base = { action: 'routine-save' as const, botId, ...(routineId ? { routineId } : {}), name: form.name.trim(), instruction: form.instruction.trim(), target, notify: form.notify };
   if (form.when === 'github') {
     const repos = form.repos.split(/[\s,]+/).filter(Boolean); if (!repos.length) return { problem: 'Name at least one repository, as owner/name.' }; if (!form.events.length) return { problem: 'Choose at least one event.' };
     return { ...base, trigger: { kind: 'github', repos, events: form.events } };
@@ -239,7 +243,7 @@ export function BotSettingsScreen({ botId, canRun, manage, approve, onBack, onRu
     {edit && <div className="phone-card"><h3>{editingRoutine ? `Edit ${editingRoutine.name}` : 'New routine'}</h3>
       <RoutineEditor form={edit.form} set={(next) => setEditing({ ...edit, form: next })} engine={bot.engine} />
       {problem && <p className="error" role="alert">{problem}</p>}
-      <div className="row"><button type="button" className="primary small" disabled={busy} onClick={() => { const request = routineManage(botId, edit.id, edit.form); if ('problem' in request) { setProblem(request.problem); return; } setProblem(''); void act(request, `${edit.form.name.trim()} is saved.`, true).then((ok) => { if (ok) setEditing(null); }); }}>Save routine</button><button type="button" className="small" onClick={() => { setEditing(null); setProblem(''); }}>Cancel</button></div></div>}
+      <div className="row"><button type="button" className="primary small" disabled={busy} onClick={() => { const request = routineManage(botId, edit.id, edit.form, bot.engine); if ('problem' in request) { setProblem(request.problem); return; } setProblem(''); void act(request, `${edit.form.name.trim()} is saved.`, true).then((ok) => { if (ok) setEditing(null); }); }}>Save routine</button><button type="button" className="small" onClick={() => { setEditing(null); setProblem(''); }}>Cancel</button></div></div>}
   </section>;
 }
 

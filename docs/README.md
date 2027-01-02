@@ -19,7 +19,7 @@ Keep these accurate when you change the behaviour they describe.
 | [cloud-sessions.md](cloud-sessions.md) | Cloud sessions in the sidebar: what each agent's CLI allows, how they are started and read, what is kept, and what was tried for real |
 | [custom-agents.md](custom-agents.md) | Custom agents: the design, with **as built** sections for 1.40.0 and 1.41.0 that say where the code differs from it |
 | [strata.md](strata.md) | Strata, local models as a chat: how Trace starts its agent, what is left out, the gate that asks first, and what was checked |
-| [background-runner.md](background-runner.md) | The background runner: the reviewed plan, with what is built (terminal channels from 1.36.0; Claude Code and Codex chats behind a preference, section 10) |
+| [background-runner.md](background-runner.md) | The background runner: the reviewed plan, with what is built (terminal channels from 1.36.0; Claude Code and Codex chats, and Gemini CLI bots', behind a preference, section 10) |
 | [design/midnight/](design/midnight/README.md) | **Midnight**, the visual design specification: tokens, shared parts, the frame, the channel tile, pages, words and the rules for changing a screen. `src/tokens.css` and `src/ui.css` implement it |
 | [design/trace/DECISIONS.md](design/trace/DECISIONS.md) | Design decisions and deviations from October 2026 on, including why Midnight replaced Flight Deck Lite |
 

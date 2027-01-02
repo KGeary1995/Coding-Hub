@@ -108,6 +108,7 @@ describe('a linked computer’s tab reads and changes what its phones’ screens
     const stopped = await mac.botChatOpen(PC, BOT); expect(stopped).toMatchObject({ sessionId: 'bot-chat-1', runId: null, engine: 'claude', running: false, workspace: false, saved: { type: 'history' } });
     expect((await mac.botChatOpen(PC, BOT, false)).saved).toBeNull();
     host.botChatList = () => [chat({ running: true, runId: 'r9' }) as never]; expect(await mac.botChatOpen(PC, BOT)).toMatchObject({ running: true, runId: 'r9' });
+    host.botChatList = () => [chat({ engine: 'gemini' }) as never]; expect(await mac.botChatOpen(PC, BOT)).toMatchObject({ engine: 'gemini' });
     host.botChatList = () => [chat({ botId: '77777777-7777-4777-8777-777777777777' }) as never]; await expect(mac.botChatOpen(PC, BOT)).rejects.toMatchObject({ code: 'LINK_FAILED', message: 'Obsidian-Halo has no chat for that bot now.' });
     expect(await mac.botChatSay(PC, BOT, 'Hi there')).toEqual({ queued: true }); expect(said).toEqual([`${BOT}:Hi there`]);
     answer(404, OLD); await expect(mac.botChatOpen(PC, BOT)).rejects.toMatchObject({ code: 'LINK_OLD', message: 'Update Trace on Obsidian-Halo to open its bots’ chats from here.' }); await expect(mac.botChatSay(PC, BOT, 'x')).rejects.toMatchObject({ code: 'LINK_OLD' });

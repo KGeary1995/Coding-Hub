@@ -4,6 +4,7 @@ import { decodeJournal, Journal, JOURNAL_BYTES } from '../runner/journal';
 import { ChatTape, CHECKPOINT_BYTES, CHECKPOINT_SETTLES_MS, SEED, seededIds, type ChatAction } from './chat-tape';
 import { ClaudeStream, type ChatStream } from './claude-stream';
 import { CodexStream } from './codex-stream';
+import { GeminiStream } from './gemini-stream';
 
 /**
  * A kept chat (docs/background-runner.md, section 10) recorded as the runner keeps it: what Trace writes and notes, and
@@ -14,6 +15,12 @@ const SEED_ID = '6f1c2a3b-4d5e-4f60-8a7b-8c9d0e1f2a3b';
 type Build = (write: (line: string) => void, emit: (event: ChatEvent) => void, tape: ChatTape) => ChatStream;
 const claude: Build = (write, emit, tape) => new ClaudeStream(write, emit, 'ask', 'ask', seededIds(SEED_ID), tape.timers);
 const codex: Build = (write, emit) => new CodexStream(write, emit, { cwd: '/p', model: '', reasoningEffort: null, ids: seededIds(SEED_ID) });
+const gemini: Build = (write, emit, tape) => new GeminiStream(write, emit, { cwd: '/p', permissions: 'edits', bot: { instructions: 'You are Gem.' }, ids: seededIds(SEED_ID), timers: tape.timers });
+/** What agy answers as a chat at Allow edits opens: its session, then the mode Trace set, answered and reported. */
+const agyOpens = [{ id: 1, result: {} }, { id: 2, result: { sessionId: 'g1', configOptions: [{ id: 'model', currentValue: 'gemini-4-argon' }, { id: 'mode', currentValue: 'default' }] } }, { id: 3, result: {} }];
+const agyMode = (currentModeId: string) => agyUpdate({ sessionUpdate: 'current_mode_update', currentModeId });
+const agyUpdate = (update: object) => ({ method: 'session/update', params: { sessionId: 'g1', update } });
+const agyAsks = (id: string, CommandLine: string) => ({ id, method: 'session/request_permission', params: { sessionId: 'g1', toolCall: { toolCallId: id, name: 'run_command', kind: 'execute', title: CommandLine, rawInput: { CommandLine } }, options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }] } });
 
 function live(build: Build) {
   const journal = new Journal(); const events: ChatEvent[] = []; const written: string[] = []; const waiting: string[] = [];
@@ -164,13 +171,32 @@ describe('a Codex chat kept in the runner, taken up again', () => {
   });
 });
 
+describe('a Gemini CLI bot’s chat kept in the runner, taken up again', () => {
+  it('knows its session, its turn and that it has its instructions, and answers the approval left open', () => {
+    const first = live(gemini); first.stream.start(); first.cli(...[agyOpens[0]]); first.cli(agyOpens[1]); first.cli(agyOpens[2]); first.cli(agyMode('accept-edits'));
+    first.stream.send('look', []); expect(first.written.at(-1)).toContain('You are Gem.'); first.cli(agyUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: 'Looking.' } }));
+    // One Trace answers itself (a safe command), then one the person is asked.
+    first.cli(agyAsks('a1', 'git status')); expect(first.written.at(-1)).toContain('"optionId":"allow"'); first.cli(agyAsks('a2', 'touch a.txt'));
+    const again = reopen(gemini, first.journal); expect(again.failure).toBeNull(); expect(again.written).toEqual([]); expect(again.events).toEqual(first.events); expect(again.stream.awaiting?.()).toBe(true);
+    expect(again.stream.answer('gemini-a2', true)).toBe(true); expect(JSON.parse(again.written[0])).toMatchObject({ id: 'a2', result: { outcome: { optionId: 'allow' } } });
+    again.stream.push(JSON.stringify({ id: 4, result: { stopReason: 'end_turn' } }) + '\n'); expect(again.events.at(-1)).toEqual({ type: 'done', isError: false, error: null });
+    again.stream.send('and now', []); expect(JSON.parse(again.written.at(-1)!)).toMatchObject({ id: 5, method: 'session/prompt', params: { prompt: [{ type: 'text', text: 'and now' }] } });
+  });
+  it('gives up on a mode agy never confirmed where the first run did, and waits for one still to come', () => {
+    vi.useFakeTimers(); const opens = () => { const chat = live(gemini); chat.stream.start(); chat.cli(agyOpens[0]); chat.cli(agyOpens[1]); return chat; }; const failed = (events: ChatEvent[]) => events.filter((event) => event.type === 'notice');
+    const late = opens(); vi.advanceTimersByTime(20_000); expect(failed(late.events)).toHaveLength(1);
+    const again = reopen(gemini, late.journal); expect(again.failure).toBeNull(); expect(failed(again.events)).toEqual(failed(late.events)); vi.advanceTimersByTime(60_000); expect(failed(again.events)).toHaveLength(1);
+    const waiting = reopen(gemini, opens().journal); expect(waiting.failure).toBeNull(); expect(failed(waiting.events)).toEqual([]); vi.advanceTimersByTime(20_000); expect(failed(waiting.events)).toHaveLength(1);
+  });
+});
+
 describe('a checkpoint: a long chat\'s state in place of its record', () => {
   /** As live() and reopen(), with the runner taking checkpoints; `raw` is the stream itself, whose fields are compared. */
-  function keep(engine: 'claude' | 'codex', journal = new Journal(), again = false) {
+  function keep(engine: 'claude' | 'codex' | 'gemini',journal = new Journal(), again = false) {
     const events: ChatEvent[] = []; const written: string[] = []; const ids = seededIds(SEED_ID); let taken = 0; const sent: ChatAction[] = [];
     const tape = new ChatTape((bytes) => journal.add('note', bytes), { ids, shown: () => ({ mark: 'window' }), checkpoint: (bytes) => { journal.checkpoint(bytes); taken++; return true; } });
     const write = (line: string) => { if (tape.captured(line)) return; written.push(line); journal.add('in', Buffer.from(line)); }; const emit = (event: ChatEvent) => { events.push(event); };
-    const raw: ChatStream = engine === 'claude' ? new ClaudeStream(write, emit, 'ask', 'ask', ids, tape.timers) : new CodexStream(write, emit, { cwd: '/p', model: '', reasoningEffort: null, approvalScope: 'scope', ids });
+    const raw: ChatStream = engine === 'claude' ? new ClaudeStream(write, emit, 'ask', 'ask', ids, tape.timers) : engine === 'gemini' ? gemini(write, emit, tape) : new CodexStream(write, emit, { cwd: '/p', model: '', reasoningEffort: null, approvalScope: 'scope', ids });
     const stream = tape.wrap(raw); const cli = (...messages: unknown[]) => { for (const message of messages) { const line = JSON.stringify(message) + '\n'; journal.add('out', Buffer.from(line)); stream.push(line); } };
     /** Lines the runner had all read before Trace read the first. */
     const together = (...messages: unknown[]) => { const lines = messages.map((message) => JSON.stringify(message) + '\n'); for (const line of lines) journal.add('out', Buffer.from(line)); for (const line of lines) stream.push(line); };
@@ -178,7 +204,8 @@ describe('a checkpoint: a long chat\'s state in place of its record', () => {
     return { journal, events, written, stream, raw, cli, together, tape, ids, failure, sent, taken: () => taken };
   }
   /** Every field of a stream but what it was built with: what a checkpoint must carry, or find empty. */
-  const fields = (stream: ChatStream) => JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(stream).filter(([key]) => !['write', 'emit', 'ids', 'timers', 'options', 'launchLevel', 'showEffort'].includes(key))), (_key, value: unknown) => value instanceof Map ? ['map', ...value] : value instanceof Set ? ['set', ...value] : value)) as Record<string, unknown>;
+  const built = ['write', 'emit', 'ids', 'timers', 'options', 'launchLevel', 'showEffort', 'agent', 'run', 'onward'];
+  const fields = (stream: ChatStream) => JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(stream).filter(([key]) => !built.includes(key))), (_key, value: unknown) => value instanceof Map ? ['map', ...value] : value instanceof Set ? ['set', ...value] : value)) as Record<string, unknown>;
   const big = 'x'.repeat(CHECKPOINT_BYTES);
   const result = { type: 'result', subtype: 'success', is_error: false, result: 'ok' };
   const echo = (line: string) => ({ type: 'user', isReplay: true, uuid: uuidOf(line), message: { role: 'user', content: [] } });
@@ -270,13 +297,25 @@ describe('a checkpoint: a long chat\'s state in place of its record', () => {
 
   it('has every field of a stream: saved, or empty at a checkpoint', () => {
     // A field added to a stream fails here until it is saved (ClaudeStream.save, CodexStream.save) or checked there to be empty.
-    const built = ['write', 'emit', 'ids', 'timers', 'options', 'launchLevel', 'showEffort', 'onward'];
     const claudeEmpty = ['lines', 'pending', 'modeRequests', 'choices', 'settings', 'owed', 'waiting', 'lost', 'stopping', 'ending', 'agents', 'held', 'timer'];
     const codexEmpty = ['lines', 'calls', 'questions', 'followUps', 'approvals', 'edits', 'changing', 'turnId', 'queued', 'failed', 'turning', 'steered', 'quiet'];
     const first = claudeChat(); first.cli(result); const names = (stream: ChatStream) => Object.keys(stream).filter((name) => !built.includes(name)).sort();
     expect(names(first.raw)).toEqual([...Object.keys(first.raw.save!()!), ...claudeEmpty].sort());
     const other = keep('codex'); other.stream.start(); other.cli({ id: 1, result: {} }, { id: 2, result: { thread: { id: 'thread-1' } } });
     expect(names(other.raw)).toEqual([...Object.keys(other.raw.save!()!), ...codexEmpty].sort());
+    const geminiEmpty = ['buffer', 'calls', 'questions', 'approvals', 'queued', 'after', 'joining', 'prompting', 'ending', 'asked', 'replay', 'failed', 'confirmTimer', 'tools', 'wanted', 'setting'];
+    const third = keep('gemini'); third.stream.start(); third.cli(...agyOpens, agyMode('accept-edits'));
+    expect(names(third.raw)).toEqual([...Object.keys(third.raw.save!()!), ...geminiEmpty].sort());
+  });
+
+  it('is made for a Gemini CLI bot too, not during a reply or while a mode is being set, and the chat goes on from it exactly', () => {
+    const first = keep('gemini'); first.stream.start(); first.cli(...agyOpens, agyMode('accept-edits'), agyUpdate({ sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'compact' }] }));
+    first.stream.send('one', []); first.cli(agyUpdate({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Read', kind: 'read', rawInput: { text: big } }), agyUpdate({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' }), agyAsks('a1', 'touch a.txt'), agyUpdate({ sessionUpdate: 'agent_message_chunk', content: { text: 'Done.' } })); expect(first.taken()).toBe(0);
+    first.stream.answer('gemini-a1', true); first.stream.setPermissions('ask'); first.cli({ id: 4, result: { stopReason: 'end_turn' } }); expect(first.taken()).toBe(0);
+    first.cli({ id: 5, result: {} }); expect(first.taken()).toBe(0); first.cli(agyMode('plan')); expect(first.taken()).toBe(1); expect(first.journal.length).toBeLessThan(5000);
+    const quiet = keep('gemini', first.journal, true); expect(quiet.failure).toBeNull(); expect(fields(quiet.raw)).toEqual(fields(first.raw)); expect(quiet.stream.permissions()).toBe('ask');
+    first.stream.send('two', []); const again = keep('gemini', first.journal, true); expect(again.failure).toBeNull(); expect(fields(again.raw)).toEqual(fields(first.raw)); expect(JSON.parse(first.written.at(-1)!)).toMatchObject({ id: 6, params: { prompt: [{ text: 'two' }] } });
+    again.cli({ id: 6, result: { stopReason: 'end_turn' } }); expect(again.events.filter((event) => event.type === 'done')).toHaveLength(1); expect(again.stream.compact!()).toBe(true);
   });
 
   it('from another version is not taken up', () => {

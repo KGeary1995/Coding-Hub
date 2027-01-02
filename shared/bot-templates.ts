@@ -87,13 +87,13 @@ export function templateAnswers(id: BotTemplateId, start: Pick<TemplateAnswers, 
 }
 /**
  * Where the routine runs for this agent: the template's place when the agent has it, a chat for a run on its own otherwise
- * (a custom agent), else what it has (Gemini CLI: a task). A Codex run on its own at Ask is `codex exec -s read-only`,
+ * (Gemini CLI, a custom agent). A Codex run on its own at Ask is `codex exec -s read-only`,
  * which has no network (Codex's `network_access` setting exists only for workspace-write), so a routine that needs `gh`
  * or npm (`needsCommands`) runs in a Codex bot's chat instead, where it asks the person.
  */
 export function templateTarget(target: RoutineTarget, engine: BotEngine['engine'], needsCommands = false): RoutineTarget {
-  const allowed = routineTargets(engine); if (target === 'fresh' && needsCommands && engine === 'codex') return 'chat';
-  return allowed.includes(target) ? target : target === 'fresh' && allowed.includes('chat') ? 'chat' : allowed[0];
+  if (target === 'fresh' && needsCommands && engine === 'codex') return 'chat';
+  return routineTargets(engine).includes(target) ? target : 'chat';
 }
 /** The template's routine this one still is: its instruction (as shipped now or by an earlier version) and trigger kind unchanged. */
 function shipped(routine: Pick<Routine, 'instruction'> & { trigger: Pick<Routine['trigger'], 'kind'> }): TemplateRoutine | null {

@@ -98,9 +98,9 @@ describe('the Bots page’s teams', () => {
     expect(draw({ bot: scout, panelOpen: true })).toContain('<div class="bot-teams panel-open">'); expect(draw({ bot: scout, panelOpen: true })).toContain('aria-expanded="true">Details');
     expect(html).toContain('<button type="button" class="bot-scrim" aria-label="Close details" tabindex="-1"></button>');
   });
-  it('says plainly that a Gemini CLI bot has no chat, and what Pause and the one switch hold', () => {
+  it('shows a Gemini CLI bot’s chat as any other’s, and what Pause and the one switch hold', () => {
     const gemini = draw({ team: teams[0], bot: quill });
-    expect(gemini).not.toContain('Open chat'); expect(gemini).toContain('Quill has no chat: Trace runs no chat for a Gemini CLI bot. It works through its routines, each as a task in a new channel.'); expect(gemini).not.toContain('<textarea');
+    expect(gemini).not.toContain('has no chat'); expect(gemini).toContain('data-bot-chat="c"'); expect(gemini).toContain('<textarea');
     expect(gemini).toContain(PAUSED_NOTE); expect(gemini).toContain('Resume</button>'); expect(gemini).toContain('<p>Paused</p>');
     const all = draw({ bot: scout, data: { bots, pausedAll: true } });
     expect(all).toContain(PAUSED_ALL_RUN); expect(all).not.toContain(PAUSED_NOTE); expect(all).toMatch(/aria-label="Run now, Morning check" disabled="" title="Every bot is paused: resume them to run"/);
@@ -362,10 +362,10 @@ describe('teams with a record: a pause, a lead, and no bots yet (section 21)', (
     expect(about(lead)).toContain('<dt>Role</dt><dd>Team lead<small>Scout leads the App team. The lead answers what you ask in the team room, or hands it to the right bot.</small></dd>'); expect(about(lead)).toContain('>Stop leading the team</button>');
     expect(about(reviewer)).toContain('<dt>Role</dt><dd>Reviewer<small>Scout leads the App team. The lead answers what you ask in the team room, or hands it to the right bot.</small></dd>'); expect(about(reviewer)).toContain('>Lead the team instead of Scout</button>');
   });
-  it('says under About that a Claude Code or Codex bot can be written to in its Discord channel, and no other', () => {
+  it('says under About that a Claude Code, Codex or Gemini CLI bot can be written to in its Discord channel, and no other', () => {
     const about = (engine: BotView['engine']) => renderToStaticMarkup(<BotDesk bot={{ ...scout, engine, discord: { on: true, full: false, handoffs: false, channel: 'scout', note: null, talk: true, level: 'ask', minutes: 15 } } as BotView} team={teams[1]} data={{ bots, pausedAll: false }} learned={{ on: true, items: [] }} runs={[]} tab="about" busy={false} started={null} local="UTC" agentName={() => 'Codex'} actions={actions} />);
-    for (const engine of ['claude', 'codex'] as const) expect(about({ engine, model: '' })).toContain('Posts to Discord in #scout; you can write to it there.');
-    for (const engine of [{ engine: 'gemini', model: '' }, { engine: 'custom', agent: 'hermes', model: '' }] as const) expect(about(engine)).toContain('Posts to Discord in #scout.');
+    for (const engine of ['claude', 'codex', 'gemini'] as const) expect(about({ engine, model: '' })).toContain('Posts to Discord in #scout; you can write to it there.');
+    expect(about({ engine: 'custom', agent: 'hermes', model: '' })).toContain('Posts to Discord in #scout.');
   });
   it('keeps Team actions and Add a bot in reach at every width, each with its whole name', () => {
     const css = readFileSync(resolve(__dirname, '../../styles/bots.css'), 'utf8');

@@ -31,10 +31,7 @@ export const BOT_COLOR_NAMES: readonly string[] = ['Blue', 'Violet', 'Green', 'A
 export const botColorName = (color: string) => BOT_COLOR_NAMES[Math.max(0, BOT_COLORS.indexOf(color.toLowerCase()))];
 /** The class that draws a saved colour (`bot-tone-0` to `-6`, in src/styles/bots.css and phone/phone.css). */
 export const botTone = (color: string) => `bot-tone-${Math.max(0, BOT_COLORS.indexOf(color.toLowerCase()))}`;
-/**
- * A Gemini CLI bot runs only `task` routines: Trace runs no chat for it (the owner's decision). Trace does have Gemini chats
- * (a Round Table's seats, a Gemini chat channel), but a bot's permanent chat is never one.
- */
+/** A Gemini CLI bot has a chat as any other (the owner's decision of 2027-01-02; before, only task routines). What differs: docs/bots.md, section 22.12. */
 export type BotEngine = { engine: 'claude' | 'codex' | 'gemini'; model: string; effort?: string } | { engine: 'custom'; agent: string; model: string; effort?: never };
 export type BotFolder = { kind: 'project'; directory: string } | { kind: 'own' };
 export interface BotSkill { name: string; description: string; instructions: string }
@@ -61,10 +58,10 @@ export type RoutineTrigger =
  * conversation; task: a new channel and a task on the Tasks board for each run, as scheduled jobs (1.39.0) ran.
  */
 export type RoutineTarget = 'chat' | 'fresh' | 'task';
-/** The targets an engine's routines may have: a custom agent has no one-shot mode Trace knows, a Gemini CLI bot no chat. */
-export function routineTargets(engine: BotEngine['engine']): RoutineTarget[] { return engine === 'gemini' ? ['task'] : engine === 'custom' ? ['chat', 'task'] : ['chat', 'fresh', 'task']; }
-/** Whether the bot has a chat to open (every engine but Gemini CLI). */
-export const botHasChat = (engine: BotEngine['engine']) => engine !== 'gemini';
+/** Whether Trace can run a message on its own for this engine (`fresh`), with the bot's instructions as its system prompt: not Gemini CLI or a custom agent, which get them in the message. */
+export const runsAlone = (engine: BotEngine['engine']) => engine === 'claude' || engine === 'codex';
+/** The targets an engine's routines may have. */
+export function routineTargets(engine: BotEngine['engine']): RoutineTarget[] { return runsAlone(engine) ? ['chat', 'fresh', 'task'] : ['chat', 'task']; }
 export interface Routine {
   id: string; name: string; instruction: string; trigger: RoutineTrigger;
   target: RoutineTarget; paused: boolean;

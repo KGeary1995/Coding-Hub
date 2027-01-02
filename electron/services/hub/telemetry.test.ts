@@ -382,7 +382,7 @@ describe('what a chat used in a stretch of time (a bot’s runs)', () => {
       expect(telemetry.dayCosts(['s'], '2026-12-20')).toEqual([{ day: '2026-12-20', cost: expect.any(Number) }, { day: '2026-12-20', cost: null }]); expect(telemetry.dayCosts(['s'], '2026-12-21')).toEqual([]);
       telemetry.startCustom(custom, 'm', 'ACP'); telemetry.addAgentUsage(custom.runId, { tokens: { input: 7, output: 3, cached: 0, cacheWrite: 0, reasoning: null } }); telemetry.addAgentUsage(custom.runId, { cost: 0.5 });
       expect(telemetry.usageBetween('custom', [{ from: base, to: Infinity }])).toEqual([{ input: 7, output: 3 }]); expect(telemetry.usageOf(['custom']).get('custom')).toEqual({ input: 7, output: 3, costUsd: 0.5 });
-      // Hermes Agent is priced by the model its session reports. (A Gemini CLI bot runs only tasks: gemini-usage.test.ts.)
+      // Hermes Agent is priced by the model its session reports. (Gemini CLI's: gemini-usage.test.ts.)
       const hermes = { runId: randomUUID(), sessionId: 'hermes', cwd: '/project' }; telemetry.startCustom(hermes, 'Agent default', 'Hermes Agent', 'hermes'); telemetry.addAgentUsage(hermes.runId, { tokens: { input: 1000, output: 100, cached: 0, cacheWrite: 0, reasoning: null }, model: 'm' });
       expect(telemetry.usageBetween('hermes', [{ from: base, to: Infinity }])[0]).toMatchObject({ input: 1000, costUsd: expect.closeTo(0.002, 9) });
       // Rates can change with the day (rateFor, `until`): a fresh run's own count is priced by its day too.

@@ -89,7 +89,10 @@ describe('a routine’s form', () => {
   });
   it('offers only where the bot’s agent can run a routine, and no webhook among the ways to start one', () => {
     const html = (engine: RemoteBotSettings['engine']) => renderToStaticMarkup(<RoutineEditor form={routineFormOf(undefined)} set={() => {}} engine={engine} />);
-    expect(html('claude')).toContain('A fresh run each time'); expect(html('gemini')).not.toContain('A fresh run each time'); expect(html('gemini')).not.toContain('In its chat'); expect(html('gemini')).toContain('As a task in a new channel');
+    expect(html('claude')).toContain('A fresh run each time'); expect(html('gemini')).not.toContain('A fresh run each time'); expect(html('gemini')).toContain('In its chat'); expect(html('gemini')).toContain('As a task in a new channel');
+    // Saved with the place the form shows: a new routine's own, a fresh run, is none of a Gemini CLI bot's or another agent's.
+    const made = (engine: RemoteBotSettings['engine']) => routineManage('bot-1', undefined, { ...routineFormOf(undefined), name: 'N', instruction: 'Do it.' }, engine);
+    expect(made('claude')).toMatchObject({ target: 'fresh' }); for (const engine of ['gemini', 'custom'] as const) expect(made(engine)).toMatchObject({ target: 'chat' });
     expect(html('claude').toLowerCase()).not.toContain('webhook'); expect(html('claude')).toContain('Tell me'); expect(html('claude')).toContain('Important things');
     expect(renderToStaticMarkup(<RoutineEditor form={{ ...routineFormOf(undefined), when: 'github' }} set={() => {}} engine="claude" />)).toContain('An issue is opened');
   });

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import { KEPT_THUMBNAIL_DATA, KEPT_THUMBNAIL_MESSAGES, TOOL_RESULT_LIMIT, type ChatBlock, type ChatEvent, type ChatHistoryMessage, type ChatImage } from '../../../shared/chat';
 import { nextTaskPrompt, SIGNAL_INSTRUCTION } from '../../../shared/task-signal';
+import { withoutInstructions } from '../../../shared/bot-chat';
 import path from 'node:path';
 import { geminiConversations, openGeminiDatabase } from '../cli/gemini-conversations';
 import { fields, text as protobufText } from '../hub/gemini-usage';
@@ -108,11 +109,12 @@ function geminiStep(kind: number, payload: Uint8Array, idx: number, longest: num
     let typed = ''; const parts: string[] = []; let images = 0;
     fields(payload, start, start + length, (field, wire, at, size) => {
       if (wire !== 2) return;
-      if (field === 2 && !typed) typed = words(at, size);
-      else if (field === 3) { const part = protobufPart(payload, at, at + size, 1); if (part) parts.push(words(...part)); }
+      // Whole, as a bot's instructions ahead of the message may be longer than what is kept.
+      if (field === 2 && !typed) typed = protobufText(payload, at, size);
+      else if (field === 3) { const part = protobufPart(payload, at, at + size, 1); if (part) parts.push(protobufText(payload, ...part)); }
       else if (field === 9) images++;
     });
-    const said = typed || parts.join('').trim(); return said || images ? { role: 'user', text: said, images } : null;
+    const said = withoutInstructions(typed || parts.join('').trim()).slice(0, longest); return said || images ? { role: 'user', text: said, images } : null;
   }
   let reply = ''; let thinking = ''; const tools: ChatBlock[] = [];
   fields(payload, start, start + length, (field, wire, at, size) => {

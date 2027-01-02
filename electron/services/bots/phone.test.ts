@@ -34,9 +34,9 @@ describe('bots on the phone', () => {
     expect(bots).toEqual({ pausedAll: false, teams: [{ key, name: 'secret-project', paused: false, lead: null }], bots: [{ id: data.bots[0].id, name: 'ops', title: 'Release manager', avatar: { initial: 'O', color: '#4f8cff' }, agent: 'Hermes Agent', state: 'idle', paused: false, lastRun: { at: '2026-12-07T08:01:00.000Z', result: 'done', note: 'Replied in the bot’s chat.' }, nextAt: '2026-12-08T08:00:00.000Z', chatSessionId: data.bots[0].chatSessionId, routines: [{ id: data.bots[0].routines[0].id, name: 'Morning check', trigger: 'Weekdays at 08:00 (Europe/London)', paused: false }], teamKey: key, doing: 'Ready' }] });
     // Nothing of the folder but its last part: no drive, no parent folder, no separator.
     const text = JSON.stringify(bots); expect(text).not.toMatch(/Private|linear|Users|C:|\\\\|\/me\b/); expect(text.match(/secret-project/g)).toHaveLength(1);
-    // A Gemini CLI bot (a scheduled job moved to Bots) has no chat to open.
+    // A Gemini CLI bot has a chat to open, as every bot has.
     const gemini = remoteBots({ ...data, bots: [{ ...data.bots[0], engine: { engine: 'gemini', model: '' } }] }, (id) => id).bots[0];
-    expect(gemini).toMatchObject({ agent: 'Gemini CLI', chat: false });
+    expect(gemini).toMatchObject({ agent: 'Gemini CLI', chatSessionId: data.bots[0].chatSessionId }); expect(gemini).not.toHaveProperty('chat');
   });
 
   it('tells two bots of one name apart by their team, and says when a bot is paused with its team', () => {

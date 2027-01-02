@@ -5,7 +5,7 @@ import type { BotService } from '../bots/service';
 import type { PlanLimits } from '../../../shared/plan-limits';
 import type { NativeConversation, Task } from '../../../shared/workbench';
 import type { RemoteBot, RemoteBotAction, RemoteBots, RemoteBotTeam, RemoteBotWaiting, RemoteChannelFactsMap, RemoteHistoryItem, RemoteMemory, RemoteTask, RemoteTaskSave, RemoteTaskStatus, RemoteUsage, RemoteUsagePeriod } from '../../../shared/remote';
-import { botHasChat, type BotData, type BotRequest, type BotView } from '../../../shared/bots';
+import { type BotData, type BotRequest, type BotView } from '../../../shared/bots';
 import { LEARNED_ON_PHONE, type LearnedItem } from '../../../shared/bot-learning';
 import { describeCron } from '../../../shared/cron';
 import { DEFAULT_WARNING } from '../alerts';
@@ -140,7 +140,7 @@ export function remoteBots(data: BotData, agentName: (id: string) => string, lea
   const teams = phoneTeams(data); const keyOf = new Map(teams.flatMap(({ team, key }) => team.bots.map((bot) => [bot.id, key] as const)));
   return { pausedAll: data.pausedAll, ...(data.quiet ? { quiet: data.quiet } : {}), teams: teams.map(({ team, key, name }): RemoteBotTeam => ({ key, name, paused: team.paused, lead: team.lead, ...(team.directory === null ? { own: true as const } : {}) })),
     bots: data.bots.map((bot): RemoteBot => { const extra = about(bot.id); const problem = botProblem(bot); const needs = (extra.waiting?.length ?? 0) + (problem ? 1 : 0); return { id: bot.id, name: bot.name, title: bot.title, ...(labels.get(bot.id) ? { team: labels.get(bot.id)! } : {}), ...(bot.teamPaused ? { teamPaused: true as const } : {}), avatar: bot.avatar.kind === 'image' ? { image: bot.avatar.data } : { initial: bot.name.trim().charAt(0).toUpperCase() || '?', color: bot.avatar.color },
-    agent: bot.engine.engine === 'custom' ? agentName(bot.engine.agent) : bot.engine.engine === 'claude' ? 'Claude Code' : bot.engine.engine === 'gemini' ? 'Gemini CLI' : 'Codex', state: bot.state, paused: bot.paused, ...(botHasChat(bot.engine.engine) ? {} : { chat: false as const }),
+    agent: bot.engine.engine === 'custom' ? agentName(bot.engine.agent) : bot.engine.engine === 'claude' ? 'Claude Code' : bot.engine.engine === 'gemini' ? 'Gemini CLI' : 'Codex', state: bot.state, paused: bot.paused,
     lastRun: bot.lastRun ? { at: bot.lastRun.endedAt ?? bot.lastRun.at, result: bot.lastRun.result, note: bot.lastRun.note } : null, nextAt: bot.nextAt, chatSessionId: bot.chatSessionId,
     routines: bot.routines.map((routine) => ({ id: routine.id, name: routine.name, trigger: trigger(routine), paused: routine.paused })), ...extra,
     ...(bot.discord?.on ? { discord: { linked: Boolean(bot.discord.channel), channel: bot.discord.channel } } : {}),

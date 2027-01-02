@@ -123,7 +123,8 @@ export const toolAsked = (engine: string, tool: string) => engine !== 'claude' &
  */
 export function allowedAlone(rules: readonly string[], tool: string, input: unknown, folder = '', repos: readonly string[] = [], mayPrint: (files: readonly string[]) => boolean = () => false): boolean {
   if (tool !== 'Bash' && tool !== 'Shell') return !tool.startsWith('Bash(') && rules.includes(tool);
-  const asked = input as { command?: unknown; run_in_background?: unknown } | null; const given = asked?.command; if (typeof given !== 'string' || asked!.run_in_background) return false;
+  // Gemini CLI says its command as `CommandLine`; one that says both, and not the same, is `beyond` (acp-stream.ts).
+  const asked = input as { command?: unknown; CommandLine?: unknown; run_in_background?: unknown } | null; const given = asked?.command ?? asked?.CommandLine; if (typeof given !== 'string' || asked!.run_in_background) return false;
   const windows = WINDOWS.exec(given); if (windows && /[^\n\x20-\x7e]/.test(given)) return false;
   // An added agent does not say which shell it uses: on Windows, by the folder, it may be PowerShell. Claude Code's Bash never is.
   const unnamed = tool === 'Shell' && /^(?:[A-Za-z]:|[\\/]{2})/.test(folder);
