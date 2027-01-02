@@ -10,6 +10,7 @@ import { HubError } from '../cli/engine-adapter';
 import { BOT_CHATS_FILE, BotChats, exitReason, type BotChatsHost } from './chats';
 import { SendAsMe } from './send-as-me';
 import { sleptBetween } from '../../../shared/asleep.fixture';
+import { SleepWatch, sleepTold } from '../../../shared/awake-time';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
@@ -383,6 +384,15 @@ describe('BotChats: starts and stops that take time, and what the review found (
     clock.now += 6 * 60_000; chats.tick(); expect(interrupted).toEqual([vera.chatSessionId]);
     // Nor for one that does not end within a minute of being stopped.
     slept = 60 * 60_000; clock.now += 60 * 60_000 + 30_000; chats.tick(); await flush(); expect(stopped).toEqual([]); slept = 0; chats.tick(); await flush(); expect(stopped).toContain(vera.chatSessionId);
+  });
+
+  it('goes by the app’s own watch for a reply with no sign of work', async () => {
+    const { bots: [scout], chats, clock, host, interrupted } = setup(1); scout.budgets = { runsPerDay: 24, minutesPerRun: 10 }; const watch = new SleepWatch(() => clock.now); Object.assign(host, sleepTold(watch));
+    /** The watch looks at the clock all the while. */ const awake = (ms: number) => { for (let passed = 0; passed < ms; passed += 20_000) { clock.now += 20_000; host.slept!(0); } };
+    try {
+      await chats.deliver(request(scout), turn); awake(5 * 60_000); clock.now += 600 * 60_000; chats.tick(); expect(interrupted).toEqual([]); awake(4 * 60_000); chats.tick(); expect(interrupted).toEqual([]);
+      awake(2 * 60_000); chats.tick(); expect(interrupted).toEqual([scout.chatSessionId]);
+    } finally { watch.stop(); }
   });
 
   it('ends a silent reply, and one that does not stop, on time after a long sleep before it', async () => {

@@ -9,15 +9,16 @@ import { TaskPullRequests } from './services/workbench/task-pr';
 import { gh, PullRequestWatch, readFailure, readPullRequest } from './services/workbench/pr-watch';
 import { processUsage } from './services/bots/team-health';
 import { writeGhCheck } from './services/bots/gh-check';
-import { BotService, type SealedSpawn } from './services/bots/service';
-import { BotChats, exitReason, type Bound } from './services/bots/chats';
+import { BotService, type BotHost, type SealedSpawn } from './services/bots/service';
+import { BotChats, exitReason, type BotChatsHost, type Bound } from './services/bots/chats';
 import { SendAsMe } from './services/bots/send-as-me';
 import { DiscordService } from './services/bots/discord/service';
+import type { TalkHost } from './services/bots/discord/talk';
 import { LocalHookServer } from './services/bots/local-hook';
 import { BOT_HOOK_PORT, botMemoryKey } from '../shared/bots';
 import { GitHubWatch } from './services/bots/github';
 import { liveTitles } from '../shared/bot-learning';
-import { SleepWatch } from '../shared/awake-time';
+import { SleepWatch, sleepTold, type SleepTold } from '../shared/awake-time';
 import type { MemoryNote, DayUsage as DayUsageTotals, UsageRecord } from '../shared/hub';
 import { phoneTaskFields, remoteBots, remoteObjectives, channelFactsMemo, remoteUsagePeriod, runBotAction, runBotRoom } from './services/remote/phone-data';
 import { remoteBotRuns, remoteBotSettings, runBotManage, skillManageSchema } from './services/remote/bot-manage';
@@ -1513,7 +1514,7 @@ function applyLoginItem(changed = false) {
   } catch { hostHealth?.record('login-item-failed'); }
 }
 /** When this computer slept: bots' limits leave it out, and nothing scheduled starts in a brief wake (docs/bots.md, section 4.3). */
-const sleepWatch = new SleepWatch().start();
+const asleep = sleepTold(new SleepWatch());
 /** Settings → Keep this computer awake: looked at every 10 seconds with Tailscale (below), and at once when the setting or the power changes. */
 const awake = new KeepAwake(powerSaveBlocker, () => ({ wanted: hub?.preferences().keepAwake !== false, onBattery: powerMonitor.isOnBatteryPower(), reached: Boolean(connector?.forPhones()?.on) || Boolean(remote?.enabled && remote.status().devices.length) }));
 /**
@@ -1961,7 +1962,7 @@ else app.whenReady().then(() => {
     // Owners talk to bots from Discord (docs/bots.md, section 19): their messages are capped turns in the bot's chat, a few
     // words are commands, and approvals are answered here as from a phone (chatRemote), never raising a chat's level.
     talk: {
-      slept: (since) => sleepWatch.slept(since),
+      ...asleep,
       turn: (botId, text, images, level, marker) => { if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); return bots.discordTurn(botId, text, images, level, marker); },
       run: async (botId, name) => {
         if (!bots) throw new HubError('BOTS_STORAGE', 'Bots are unavailable on this computer.'); if (backups?.busy) throw new HubError('BACKUP_BUSY', 'A backup or restore is running. Try again once it is done.');
@@ -1976,7 +1977,7 @@ else app.whenReady().then(() => {
       routineIn: (sessionId) => Boolean(bots?.routineIn(sessionId)),
       answer: (reference, requestId, allow, allowEdits, answers) => manager.chatRemote({ action: 'answer', ...reference, requestId, allow, ...(allowEdits ? { allowEdits: true } : {}), ...(answers ? { answers } : {}) }),
       notify: (title, body) => desktopAlert({ title, body, target: { view: 'bots' } }, true),
-    },
+    } satisfies TalkHost & SleepTold,
     switchOff: (botId) => { bots?.extra.setBot(botId, { discord: null }); sendToRenderer(IPC_CHANNELS.botsChanged, null); },
     notify: (title, body) => desktopAlert({ title, body, target: { view: 'settings', section: 'discord' } }, true),
     changed: () => sendToRenderer(IPC_CHANNELS.botsChanged, null),
@@ -2116,7 +2117,7 @@ else app.whenReady().then(() => {
       return { file: found.executable.file, args: [...found.executable.prefixArgs, ...args(found.info)], cwd: bots!.store.folderOf(bot), env: signed, stdin } satisfies SealedSpawn;
     },
     run: (spawn, minutes, idleSeconds) => sealedRun(spawn, minutes, idleSeconds),
-    slept: (since) => sleepWatch.slept(since), settled: () => sleepWatch.settled(),
+    ...asleep,
     runner: () => { const held = runner(); return held instanceof BackgroundRunner ? held : null; },
     // A superseded note (a retired lesson) and the retiring note are left out (docs/bots.md, section 12).
     memoryTitles: (key) => liveTitles(hub?.memory.list(key) ?? []),
@@ -2142,7 +2143,7 @@ else app.whenReady().then(() => {
       open: (request) => askWindow(request, IPC_CHANNELS.scheduledRun),
       changed: tasksChanged,
     },
-  });
+  } satisfies BotHost & SleepTold);
   /**
    * Bots' chats on the Bots page (docs/bots.md, section 22): the host runs each (HOST_OWNER) with no tile, starts it when a
    * message is for it, stops it when idle, and keeps its conversation per bot on this computer (bot-chats.json). A test's
@@ -2150,7 +2151,7 @@ else app.whenReady().then(() => {
    */
   const testIdle = !app.isPackaged && Number(process.env.CODING_HUB_TEST_BOT_CHAT_IDLE_MS) > 0 ? { idleMs: Number(process.env.CODING_HUB_TEST_BOT_CHAT_IDLE_MS) } : {};
   botChats = new BotChats(storageRoot, {
-    reserved: () => bots?.objectives.seats ?? 0, slept: (since) => sleepWatch.slept(since),
+    reserved: () => bots?.objectives.seats ?? 0, ...asleep,
     bots: () => bots?.store.bots() ?? [],
     // Only a pause of the bot or its team holds its chat; Pause all leaves chats as they were (docs/bots.md, section 7).
     refusal: (bot) => bots?.chatRefusal(bot.chatSessionId) ?? null,
@@ -2188,7 +2189,7 @@ else app.whenReady().then(() => {
     changed: (list) => { sendToRenderer(IPC_CHANNELS.botChats, list); try { remote?.botChatsChanged(); } catch { hostHealth?.record('remote-event-failed'); } },
     kept: async () => await runner()?.kept().catch(() => []) ?? [],
     continueOn: () => preference((saved) => saved.resumeOnStart !== false, true),
-  }, testIdle);
+  } satisfies BotChatsHost & SleepTold, testIdle);
   // Scheduled jobs become bot routines, once (docs/bots.md, section 10): before the clock starts, so none is run twice.
   try {
     const moved = migrateScheduledJobs(storageRoot, bots.store);

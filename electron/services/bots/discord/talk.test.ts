@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatEvent, ChatImage } from '../../../../shared/chat';
 import { sleepFor, sleptBetween } from '../../../../shared/asleep.fixture';
+import { SleepWatch, sleepTold } from '../../../../shared/awake-time';
 import { DISCORD_TURNS_PER_DAY, type DiscordLevel } from '../../../../shared/bot-discord';
 import { HubError } from '../../cli/engine-adapter';
 import { FakeDiscord } from './discord.fixture';
@@ -105,6 +106,15 @@ describe('Discord: owners’ messages become turns in the bot’s chat', () => {
       // As long, awake: a long sleep before the message changes nothing.
       slept = sleptBetween(Date.now() - 600 * 60_000, Date.now()); answer = 'busy'; fake.say(PERSON, 'and this', ops, GUILD); await again(); sleepFor(31 * 60_000); await vi.waitFor(() => expect(gaveUp()).toBe(true), { timeout: 5000 }); expect(turns).toHaveLength(1);
     } finally { vi.useRealTimers(); }
+  });
+
+  it('goes by the app’s own watch for how long a message waited', async () => {
+    await paired(); const ops = channelOf('ops'); const again = async () => { const before = tries; await vi.waitFor(() => expect(tries).toBeGreaterThan(before + 1), { timeout: 5000 }); };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], shouldAdvanceTime: true }); const watch = new SleepWatch(); ({ slept } = sleepTold(watch));
+    try {
+      answer = 'busy'; fake.say(PERSON, 'when you can', ops, GUILD); await again(); sleepFor(40 * 60_000); await again(); expect(posts(ops).some((message) => /stayed busy for 30 minutes/.test(message.content))).toBe(false);
+      answer = 'sent'; await vi.waitFor(() => expect(turns).toHaveLength(1), { timeout: 5000 });
+    } finally { watch.stop(); vi.useRealTimers(); }
   });
 
   it('says so when no reply comes within the bot’s minutes, not counting the time the computer slept', async () => {

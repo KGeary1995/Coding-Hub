@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BotData, BotInput, BotRun, RoutineInput } from '../../../shared/bots';
 import { sleepFor, sleptBetween } from '../../../shared/asleep.fixture';
+import { SleepWatch, sleepTold } from '../../../shared/awake-time';
 import type { EngineInfo } from '../../../shared/ipc';
 import type { FiredRun, RunnerRoutine } from '../runner/routines';
 import { BotService, RUNNER_LOST_NOTE, type BotChatRequest, type BotHost } from './service';
@@ -243,9 +244,20 @@ describe('BotService', () => {
     fs.rmSync(file); const many = Array.from({ length: 505 }, () => randomUUID()); broken.store.addTaskChannels(many); expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(many.slice(-500));
   });
 
-  it('is told by the app when the computer slept, and the app’s own runs leave it out too', () => {
-    const main = fs.readFileSync(path.join(__dirname, '..', '..', 'main.ts'), 'utf8').replace(/\r\n/g, '\n'); expect(main).toContain('slept: (since) => sleepWatch.slept(since), settled: () => sleepWatch.settled(),'); expect(main).toContain('talk: {\n      slept: (since) => sleepWatch.slept(since),'); expect(main).toContain('slept: (since) => sleepWatch.slept(since),\n    bots: () => bots?.store.bots() ?? [],');
-    expect(main).toContain('run: (spawn, minutes, idleSeconds) => sealedRun(spawn, minutes, idleSeconds),'); expect(main).toContain('new SleepWatch().start()');
+  it('goes by the app’s own watch: starts nothing scheduled in a brief wake, and counts a hold’s 30 minutes awake', async () => {
+    const { service, host, clock, delivered, held } = setup('2026-12-07T12:00:00Z'); const watch = new SleepWatch(() => clock.now.getTime()); Object.assign(host, sleepTold(watch));
+    const sleeps = (ms: number) => { clock.now = new Date(clock.now.getTime() + ms); }; /** The watch looks at the clock all the while. */ const awake = (ms: number) => { for (let passed = 0; passed < ms; passed += 20_000) { sleeps(20_000); host.settled!(); } };
+    try {
+      const bot = (await service.execute({ action: 'bot-save', bot: botInput() }) as BotData).bots[0]; await service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput() });
+      sleeps(60 * 60_000 + 20_000); await service.tick(); expect(delivered).toEqual([]); awake(40_000); await service.tick(); expect(delivered).toEqual([]);
+      held('held'); awake(20_000); await service.tick(); expect(delivered).toHaveLength(1); expect(service.data().bots[0].state).toBe('held');
+      sleeps(50 * 60_000); await service.tick(); expect(service.data().bots[0].state).toBe('held'); awake(29 * 60_000); await service.tick(); expect(service.data().bots[0].state).toBe('held');
+      awake(2 * 60_000); await service.tick(); expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'held', note: expect.stringMatching(/^Not sent: for 30 minutes/) });
+    } finally { watch.stop(); }
+  });
+
+  it('has the app’s own runs leave out the time the computer slept', () => {
+    expect(fs.readFileSync(path.join(__dirname, '..', '..', 'main.ts'), 'utf8')).toContain('run: (spawn, minutes, idleSeconds) => sealedRun(spawn, minutes, idleSeconds),');
   });
 
   it('holds a routine while the person writes in the chat, and gives up after 30 minutes', async () => {

@@ -43,3 +43,6 @@ export class SleepWatch {
   /** Whether work nobody asked for just now may start: not in the first minute after sleep, which may be a brief wake. */
   settled(): boolean { this.look(); const gap = this.gaps.at(-1); return !gap || this.now() - gap.to >= SETTLED_MS; }
 }
+/** Starts the app's watch, and gives what bots, their chats and Discord's messages ask of it: main.ts hands all three the same. */
+export function sleepTold(watch: SleepWatch) { watch.start(); return { slept: (since: number) => watch.slept(since), settled: () => watch.settled() }; }
+export type SleepTold = ReturnType<typeof sleepTold>;
