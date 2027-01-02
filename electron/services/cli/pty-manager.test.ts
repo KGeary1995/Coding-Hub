@@ -816,6 +816,29 @@ describe('Chat channels', () => {
       send('Mine.'); expect(turns()).toHaveLength(n + 2); expect(turns().at(-1)!.params!.sandboxPolicy, level).toEqual({ type: 'dangerFullAccess' }); end(`b-${level}`);
     }
   });
+  it('runs a Codex chat’s turn from Discord read-only and asking, never in a turn already under way, and gives the chat its own policy back after', async () => {
+    const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const thread = '01a24cce-b49a-7a41-8dd7-67d166eb3e4f'; const chats: ChatEnvelope[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('codex'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), spawnChat: () => pty as unknown as IPty });
+    managers.push(manager); const { sessionId, runId } = await manager.start(1, { ...chatRequest('chat-discord-codex'), config: { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null, permissions: 'full' as const } }); const head = '[Discord · Kim]';
+    const push = (line: object) => pty.data(JSON.stringify(line) + '\n'); push({ id: 1, result: {} }); push({ id: 2, result: { thread: { id: thread }, model: 'm' } });
+    const lines = () => pty.write.mock.calls.flatMap(([data]) => String(data).split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { id?: number | string; method?: string; params?: Record<string, unknown>; result?: { decision?: string } });
+    const sent = (method: string) => lines().filter((line) => line.method === method); const send = (text: string) => manager.chatRemote({ action: 'send', sessionId, runId, text, images: [] });
+    const began = (turn: string) => push({ id: sent('turn/start').at(-1)!.id, result: { turn: { id: turn } } }); const ended = (turn: string) => push({ method: 'turn/completed', params: { threadId: thread, turn: { id: turn, status: 'completed' } } });
+    const allowed = (id: string) => { push({ id, method: 'item/commandExecution/requestApproval', params: { command: 'npm test' } }); return lines().some((line) => line.id === id && line.result?.decision === 'accept'); };
+    const strict = { approvalPolicy: 'untrusted', sandboxPolicy: { type: 'readOnly' } }; const own = { approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } };
+    for (const level of ['ask', 'edits'] as const) {
+      // One Codex began by itself, at the chat's own Full access: the message does not join it, and that turn goes on as it was.
+      push({ method: 'turn/started', params: { threadId: thread, turn: { id: `own-${level}` } } }); manager.capTurn(sessionId, level, head, undefined, true);
+      expect(() => send(`${head}\nTidy up.`), level).toThrow(expect.objectContaining({ code: 'STRICT_BUSY' })); manager.uncapTurn(sessionId);
+      expect(sent('turn/steer')).toEqual([]); expect(manager.midTurn(sessionId)).toBe(false); expect(allowed(`mine-${level}`)).toBe(true); ended(`own-${level}`);
+      const before = sent('turn/start').length; manager.capTurn(sessionId, level, head, undefined, true); send(`${head}\nTidy up.`);
+      expect(sent('turn/start')).toHaveLength(before + 1); expect(sent('turn/start').at(-1)!.params).toMatchObject(strict); began(`d-${level}`); expect(allowed(`theirs-${level}`)).toBe(false); ended(`d-${level}`);
+      send('Mine.'); expect(sent('turn/start')).toHaveLength(before + 2); expect(sent('turn/start').at(-1)!.params).toMatchObject(own); began(`m-${level}`); ended(`m-${level}`);
+    }
+    // Refused by Codex: the turn ends, saying why, and the chat is its own again.
+    manager.capTurn(sessionId, 'ask', head, undefined, true); send(`${head}\nTidy up.`); push({ id: sent('turn/start').at(-1)!.id, error: { code: -32600, message: 'approval policy is not allowed' } });
+    expect(chats.filter((chat) => chat.event.type === 'done').at(-1)!.event).toMatchObject({ isError: true, error: expect.stringContaining('approval policy is not allowed') }); send('Mine.'); expect(sent('turn/start').at(-1)!.params).toMatchObject(own);
+  });
   it.each(['taken in', 'refused'] as const)('keeps a Codex chat at a channel’s level through a turn Codex begins by itself after it, though the person writes into that turn (the steer %s), until their reply ends', async (steer) => {
     const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const thread = '01a24cce-b49a-7a41-8dd7-67d166eb3e4f'; const chats: ChatEnvelope[] = [];
     const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('codex'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), spawnChat: () => pty as unknown as IPty });
@@ -2056,6 +2079,15 @@ describe.each(['claude', 'codex'] as const)('the level a kept bot chat (%s) goes
       // The program itself was told, not only Trace.
       second.send('mine'); if (engine === 'claude') expect(chat.wrote.filter((line) => line.request?.subtype === 'set_permission_mode').at(-1)!.request.mode).toBe('bypassPermissions'); else expect(chat.wrote.at(-1)).toMatchObject({ method: 'turn/start', params: { approvalPolicy: 'never' } });
     }
+  });
+  it('is the person’s after a turn from Discord too, and the next one from Discord asks again', async () => {
+    const message = '[Discord · Kim]'; const chat = keptChat(); const first = await open(chat); const discord = (trace: typeof first) => { trace.manager.capTurn('bot-chat', 'edits', message, undefined, true); trace.send(`${message}\ntidy up`); };
+    /** The mode or policy the program was last given. */
+    const given = () => engine === 'claude' ? chat.wrote.filter((line) => line.request?.subtype === 'set_permission_mode').at(-1)!.request.mode : chat.wrote.filter((line) => line.method === 'turn/start').at(-1)!.params.approvalPolicy;
+    const [low, own] = engine === 'claude' ? ['acceptEdits', 'bypassPermissions'] : ['untrusted', 'never'];
+    discord(first); chat.begins(); expect(given()).toBe(low); await first.quit();
+    const second = await open(chat, { again: true }); expect(second.level()).toBe('edits'); chat.ends(); expect(second.level()).toBe('full');
+    second.send('mine'); chat.begins(); expect(given()).toBe(own); chat.ends(); discord(second); chat.begins(); expect(given()).toBe(low); chat.ends(); second.send('mine again'); expect(given()).toBe(own);
   });
   it('is the person’s at once when that turn ended while Trace was closed', async () => {
     const { chat, first } = await midRoutine(); await first.quit(); chat.ends(); expect((await open(chat, { again: true })).level()).toBe('full');

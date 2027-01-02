@@ -1767,14 +1767,15 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
   **Ask** it asks before editing files or running commands; read-only commands run without asking, as in Claude's default
   mode. At **Allow edits** it edits files, and Claude Code's own accept-edits file commands inside its folder (mkdir, touch,
   rm, rmdir, mv, cp, sed) run without asking, as file edits; it asks before any other command, and read-only commands run
-  without asking. The same words are in `DISCORD_LEVEL_WORDS` (shared/bot-discord.ts), which `help` and the bot's settings show.
+  without asking. **Codex** asks before edits and commands at both levels, which is stricter than the rule (below). The same
+  words, per agent, come from `discordLevelWords` (shared/bot-discord.ts), which `help` and the bot's settings show.
 - **Ask is Claude's default mode.** Outside a bot's channels Claude's Ask is the mode the person's own settings start it in
   (`ownMode`, claude-stream.ts), which may be acceptEdits or bypassPermissions (from 1.119.0 a bot at Ask asks everywhere: section 7). A Discord turn's cap is strict (`capTurn(…, strict)`):
   while it holds, Ask sends `set_permission_mode` `default` explicitly (`ClaudeStream.strictAsk`; nothing is sent when the
   own mode is default already), and the person's mode comes back when the cap ends. A fresh chat's init comes only after
   its first message, so before any init has been seen, a strict Ask sends `default` whatever the own mode; the side effect:
   the person's own mode is then not learned for that chat (a mode was set before its init), so its Ask stays Claude's
-  default until the chat restarts (stricter, never looser). A chat that cannot (not a Claude chat) refuses the message
+  default until the chat restarts (stricter, never looser). A chat that cannot (neither Claude's nor Codex's) refuses the message
   ("This chat cannot be made to ask …"). Claude refusing any lowering sent while the strict cap holds (Ask's default mode,
   or accept edits for an Allow edits turn) stops that turn (`interrupt`) with `STRICT_REFUSED`; the chat's `notice` events
   reach Discord's side (main.ts), so the owner is told why in the channel. The change is sent just before the message, so
@@ -1794,12 +1795,28 @@ and `stopAll`, `PtyManager.interruptTurn`, and main.ts (`talk`, and chat events 
   person's own allow rules in `~/.claude/settings.json` and the project's settings still apply: checked, `claudeOwnSettings`
   / `withClaudeOwn` (isolate.ts) turn off connectors, synced skills and plugins, plugins and skills, and drop no permission
   rule (isolate.test.ts). The bot's settings say so.
-- **Only Claude Code bots.** Checked in `codex-stream.ts`: Codex's Ask "keeps what Codex started with", the approval policy
-  and sandbox of the person's own Codex settings, which may be `never` and full access; and its Allow edits is
-  `on-request` with `workspace-write`, which runs commands in the sandbox without asking. A custom agent's levels are the
-  modes its definition names, or none. Neither keeps "ask before commands", so a Codex, custom agent or Gemini CLI bot's
-  message is refused with why (`refusal`); commands work for every bot. Forcing a stricter Codex policy (`untrusted`) for
-  Discord turns was not chosen: how Codex's `untrusted` treats file edits was not verified.
+- **Codex bots, always strict** (after 1.132.1; refused before). Codex's own Ask may be the person's Codex settings, which
+  may never ask, and its Allow edits runs commands in its sandbox unasked. So a turn from Discord is sent a read-only
+  sandbox and the `untrusted` approval policy with its `turn/start`, whatever the level (`CodexStream.strictAsk`): Codex
+  asks before every edit and every command it does not know to only read, at Allow edits too. The next turn is sent the
+  chat's own policy again.
+  - **Never in a turn under way:** Codex takes a policy only as a turn starts, and a message sent meanwhile joins the turn
+    as it is. So a message from Discord waits for the reply to end, and for a turn Codex began by itself (`STRICT_BUSY`
+    in `PtyManager.capSend`, before any cap changes; `BotChats.deliver` holds it and it is tried again in 30 seconds). A
+    bot chat still open as a channel in the workspace answers that it was not sent instead.
+  - **A policy Codex refuses** ends the turn before it runs anything, and its error is posted in the channel.
+  - **No "for this session":** Codex's would let that command run unasked in later turns too, so a Codex request has only
+    Yes and No in Discord (a routine's too), and its card in Trace during such a turn has no **Allow for this session**.
+    What the person allowed for the session in their own turns in Trace may still run unasked from Discord until the
+    chat stops, as what their own Codex rules allow may. The bot's settings say so.
+  - **A question Codex did not wait on** may be answered after its turn has ended. That answer is a message of its own, and
+    would start a turn at the person's level. So from Discord the question is closed, and the choice goes as the owner's
+    next message from Discord ("My answer: …"), capped as any.
+  - **After a restart** a chat the runner kept is as for Claude Code: its strict turn is not followed on, the person's
+    level comes back once that turn has ended, and the next message from Discord is strict again.
+- **Custom agents and Gemini CLI stay refused,** with why (`refusal`, `takesDiscord`); commands work for every bot. A
+  custom agent's levels are the modes its definition names, or none, so Trace cannot be sure that it asks before commands.
+  A Gemini CLI bot has no chat in Trace (section 2).
 - **Not a run:** it does not count toward `runsPerDay` and makes no run record. At most **60 a day per bot** (this
   computer's day, `discord.json` `today.turns`); past that, Trace says so and sends nothing.
 - **One at a time per bot:** up to 5 messages wait; the queue and the day's limit are checked before any picture is
@@ -1849,7 +1866,7 @@ says so; other late messages and commands are answered. Commands work while Talk
   (Claude's Bash requests often have none). One over 1,500 characters is not shown cut: the message says it is too long
   and to answer in Trace, with no buttons (nobody approves what they cannot read). Then "Answer within N minutes, or it
   counts as No.", and an action row: **Yes** (success), **No** (danger) and, when the request allows it and the bot's chat
-  may edit (not a bot at Ask), **Yes, and allow edits for this chat** (secondary). An AskUserQuestion with one
+  may edit (not a bot at Ask, nor a Codex bot: section 19.1), **Yes, and allow edits for this chat** (secondary). An AskUserQuestion with one
   single-choice question of up to 5 options, each with a label: one button per option (at most 80 characters); any other
   question: "Answer in Trace", no buttons and no timer.
 - **custom_id:** `ap:<32 hex: 128 random bits>:<y|n|e|0-4>`, mapped in memory to the bot, chat, run, request, channel
@@ -1894,7 +1911,7 @@ it seen at once. Talk on by default stays: the owner chose it, and approvals go 
 `bots-extra.json` `bots.<id>.discord` gains `talk: false` (Talk off), `level: 'edits'` and `minutes` (only what differs
 from on, Ask and 15 is kept; `level` cannot be `full`: the schema has only `ask` and `edits`). A bot's settings show
 **Talk to this bot from Discord**, **From Discord it may** (Allow edits disabled while its chat may only ask) and **An
-approval waits (minutes)**; a Codex or custom agent bot is told only Claude Code bots take messages. The card says "you can
+approval waits (minutes)**, for a Codex bot with its own words; a custom agent or Gemini CLI bot is told why it takes no messages. The card says "you can
 write to it there". Settings → Discord shows **Messages to bots today** and **Approvals from Discord today**, and setup's
 step 3 says to leave the app's **Interactions Endpoint URL** empty: with one set, Discord sends interactions there and not
 over the Gateway. An older Trace drops the new keys (a later Trace's keys are dropped, section 14.5).
@@ -1926,25 +1943,27 @@ over the Gateway. An older Trace drops the new keys (a later Trace's keys are dr
 Tests: `discord/talk.test.ts` (against the stand-in Discord: an owner's message to a turn with its marker at Ask, the
 reply masked, typing; a `done` before the message was taken; Allow edits only when chosen and allowed; strangers, bots and
 webhooks ignored; one at a time, busy said once and tried again; 60 a day; pictures by host, size, count and bytes, other
-files; a Codex bot refused, its commands working; every command; Yes, No, Allow edits, a used nonce, a non-owner's
+files; a Codex bot taking messages, with Yes and No only and its late answers as turns; a custom agent and a Gemini CLI bot refused, their commands working; every command; Yes, No, Allow edits, a used nonce, a non-owner's
 ephemeral refusal; answered in Trace; no answer counting as No; question buttons, and Answer in Trace past 5; a routine's
 approvals posted and the person's own not; catch-up after a restart, late, once), `service.test.ts` (the settings kept in
 `bots-extra.json` only when they differ, Full access refused; `discordTurn` never above Allow edits or the bot's level, not
-a run, busy during a routine or while Trace holds runs, Codex refused; `stopAll` naming who, `discordStatus`; `run` of a
+a run, busy during a routine or while Trace holds runs, Codex strict, custom agents and Gemini CLI refused; `stopAll` naming who, `discordStatus`; `run` of a
 Full access routine refused; Talk restarting the chat), `talk.test.ts`'s release-review block (the command shown with no
 description, masked, too long left to Trace; no Allow edits button at Ask; a digit on a Yes/No approval and a bad token
 refused; an empty option label; approvals only while Talk is on; message types; six digits to the bot, not pairing; stop
 at once with its notice; paused bots; the queue before pictures and one summary; catch-up paging, the newest 20, the skipped
 said, `seen` past all; old run and stop refused; stale approvals edited after a restart; Claude refusing to ask; the
-one-time notice), `claude-stream.test.ts` (strictAsk: default sent, restored, a refusal interrupting), `pty-manager.test.ts`
-(a strict cap's strictAsk on and off), `isolate.test.ts` (no permission rule dropped), `shared/safe-actions.test.ts`
+one-time notice), `claude-stream.test.ts` (strictAsk: default sent, restored, a refusal interrupting), `codex-stream.test.ts`
+(the policy in the message's own turn, no "for this session", a refusal), `chats.test.ts` (held while Codex works by itself), `pty-manager.test.ts`
+(a strict cap's strictAsk on and off; Codex's policy before, during and after, also after a restart), `isolate.test.ts` (no permission rule dropped), `shared/safe-actions.test.ts`
 (`claudeSafeRules`), `shared/bot-discord.test.ts` (commands,
 levels, markers, picture types and hosts, snowflakes), `rest.test.ts` (one route for every interaction callback, no token
 kept), `BotsPanel.test.tsx` (the new fields).
 
 Not tried against the real Discord: buttons drawn and pressed in a real client, the 3-second answer over a real
 connection, editing with `components: []`, a picture from a phone, catch-up after a real gap, and a real Claude Code
-turn's approvals. The owner's first live run is the first real check.
+turn's approvals. Nor any of it with a real Codex: which commands it runs unasked at `untrusted`, whether an approved edit
+or command then works from the read-only sandbox, and whether an earlier "for this session" still counts there. The owner's first live run is the first real check.
 
 ## 20. Bot teams, stage 1: the teams page
 

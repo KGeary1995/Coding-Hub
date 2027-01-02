@@ -42,7 +42,7 @@ import { inProject } from '../cli/task-tools';
 import { directory as realFolder, load, save } from '../workbench/local-store';
 import type { WatchedRoutine } from './github';
 import { DEFAULT_NOTIFY, inQuietHours, neutralised, notifyInstruction, notifyMessage, parseNotify, replyBody, type RunEnd } from '../../../shared/bot-notify';
-import { approvalMinutes, talksFromDiscord, type DiscordBotSettings, type DiscordState } from '../../../shared/bot-discord';
+import { approvalMinutes, takesDiscord, talksFromDiscord, type DiscordBotSettings, type DiscordState } from '../../../shared/bot-discord';
 import { BotExtra, discordSchema, handoffSchema, notifyPolicySchema, quietHoursSchema, webhookInputSchema, type WebhookOwner } from './extra';
 import { checkUrl, sendWebhook, WebhookSecrets } from './send';
 import type { SecretCipher } from '../remote/screen-sharing';
@@ -79,7 +79,7 @@ export interface BotHost {
    * `turn`: that message's turn runs at no more than `level` (the routine level), whatever the chat's own; `marker` is the
    * message's first line (docs/bots.md, section 7).
    */
-  deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string; /** A turn from Discord: Ask is Claude's default mode (pty-manager strictAsk). */ strict?: boolean; /** A channel's message: nobody is asked, and these are what it may do all the same (PtyManager.capTurn). */ alone?: readonly string[]; /** A turn from Discord, which is no run of a routine's (a quit's recovery of it is BotChats'). */ discord?: true }): Promise<'sent' | 'held' | 'full'>;
+  deliver(request: BotChatRequest, turn: { level: BotLevel; marker: string; /** A turn from Discord: Ask is Claude's default mode, and Codex is read-only and asks at every level (pty-manager strictAsk). */ strict?: boolean; /** A channel's message: nobody is asked, and these are what it may do all the same (PtyManager.capTurn). */ alone?: readonly string[]; /** A turn from Discord, which is no run of a routine's (a quit's recovery of it is BotChats'). */ discord?: true }): Promise<'sent' | 'held' | 'full'>;
   /** Whether a CLI's conversation is in an account's folder (null: the default login's), so a chat on it can resume it. */
   hasConversation?(engine: 'claude' | 'codex', conversation: string, profile: string | null): boolean;
   /** Stops a bot's chat when it runs (its switch or account changed: it starts again on the new ones). */
@@ -2502,10 +2502,10 @@ export class BotService {
    * An owner's message from Discord as a turn in the bot's chat, at no more than `level` (the caller's: Ask or Allow edits,
    * never above the bot's own level). 'busy' while one of its routines is being started or runs (one at a time per bot);
    * 'held' when the window holds it (the person writes there, it replies, or it waits on an approval). Not a run: it does
-   * not count toward runsPerDay. Only Claude Code bots (talk.ts says why).
+   * not count toward runsPerDay. Only Claude Code and Codex bots (talk.ts says why).
    */
   async discordTurn(botId: string, message: string, images: ChatImage[], level: BotLevel, marker: string): Promise<'sent' | 'held' | 'busy'> {
-    const bot = this.store.bot(botId); if (bot.engine.engine !== 'claude') throw new HubError('DISCORD_ENGINE', 'From Discord, only Claude Code bots take messages.');
+    const bot = this.store.bot(botId); if (!takesDiscord(bot.engine.engine)) throw new HubError('DISCORD_ENGINE', 'From Discord, only Claude Code and Codex bots take messages.');
     const capped: BotLevel = LEVEL_ORDER[level] > LEVEL_ORDER.edits ? 'edits' : LEVEL_ORDER[level] > LEVEL_ORDER[bot.permissions] ? bot.permissions : level;
     // Busy while one of its routines starts or runs, and while Trace holds every run (an update installing, a backup).
     if (this.active.has(botId) || this.starting.has(botId) || this.host.held()) return 'busy';

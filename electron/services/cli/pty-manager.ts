@@ -1014,13 +1014,16 @@ export class PtyManager {
   /** Before a message goes to a chat: at most the routine level while a routine's cap holds, or for a routine's message that comes after its cap ended (rememberCap); else the person's level. */
   private capSend(run: ManagedRun, text: string) {
     const id = run.session.sessionId; const cap = this.caps.get(id);
+    // Codex takes its policy only as a turn starts: a message from Discord never joins one under way (one it began by itself too), which runs at the person's level. Before any cap is changed, so that turn goes on as it was.
+    const strict = cap?.strict && text.includes(cap.marker) || [...this.lateCaps.get(id) ?? []].some(([marker, late]) => late.strict && text.includes(marker));
+    if (strict && run.session.engine === 'codex' && (run.turnOpen || run.chat?.atWork?.())) throw new HubError('STRICT_BUSY', 'Codex is working in this chat, so the message from Discord was not sent. Send it again once it has finished.');
     if (cap && !cap.sent && !cap.table && Date.now() > cap.until) { this.rememberCap(id, { ...cap, prior: undefined }); if (cap.prior) this.caps.set(id, cap.prior); else this.caps.delete(id); }
     if (!this.caps.has(id) || !text.includes(this.caps.get(id)!.marker)) { const late = [...this.lateCaps.get(id) ?? []].find(([marker]) => text.includes(marker)); if (late) this.capTurn(id, late[1].level, late[0], undefined, late[1].strict, late[1].alone); }
     // The first message after a turn nobody was asked in: that turn's hold ends, and the chat is at the person's level again before a cap of this message's own. In a turn Claude began itself, it ends with that turn.
     const working = run.turnOpen || run.chat?.atWork?.() === true; let above: TurnCap | undefined; let over = this.caps.get(id); while (over && !over.ended) { above = over; over = over.prior; }
     if (over && !above && (working || text.includes(over.marker))) over.ended = undefined; else if (over) { if (above) above.prior = undefined; else this.caps.delete(id); if (!working) { this.restoreLevel(run); this.unstrict(run); } }
     const live = this.caps.get(id); if (!live || !run.chat) { if (!run.turnOpen) { if (run.restoreLevel !== undefined) this.restoreLevel(run); this.unstrict(run); } else if (this.asksAlways(run)) this.holdAsk(run, true); return; }
-    // A turn from Discord asks as Claude's default mode, whatever the person's own; a chat that cannot is not sent to.
+    // A turn from Discord asks as Claude's default mode (Codex: read-only, asking for the rest), whatever the person's own; a chat that cannot is not sent to.
     if (live.strict) { if (!run.chat.strictAsk) throw new HubError('STRICT_ASK', 'This chat cannot be made to ask before every edit and command, so the message from Discord was not sent.'); run.chat.strictAsk(true); run.strict = true; }
     // A turn held at Ask really asks, in every chat that can (a table's Gemini seat only reads at Ask). Before the level is lowered, so the person's own mode is never sent.
     this.holdAsk(run, live.level === 'ask' || this.asksAlways(run));

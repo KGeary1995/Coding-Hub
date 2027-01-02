@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { askedQuestions, toolSummary, type ChatEvent, type ChatImage } from '../../../../shared/chat';
-import { approvalMinutes, APPROVAL_TEXT, BUTTON_STYLE, CATCH_UP_MAX, COMPONENT, discordCommand, discordLevel, DISCORD_LEVEL_WORDS, discordMarker, DISCORD_TURNS_PER_DAY, imageHostAllowed, imageType, INTERACTION, INTERACTION_TOKEN, LATE_COMMAND_MS, laterId, MAX_BUTTONS, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LABEL, MESSAGE_FLAGS, sentAt, talksFromDiscord, type DiscordBotSettings, type DiscordCommand, type DiscordLevel } from '../../../../shared/bot-discord';
+import { approvalMinutes, APPROVAL_TEXT, BUTTON_STYLE, CATCH_UP_MAX, COMPONENT, discordCommand, discordLevel, discordLevelWords, discordMarker, DISCORD_TURNS_PER_DAY, imageHostAllowed, imageType, INTERACTION, INTERACTION_TOKEN, LATE_COMMAND_MS, laterId, MAX_BUTTONS, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LABEL, MESSAGE_FLAGS, sentAt, takesDiscord, talksFromDiscord, type DiscordBotSettings, type DiscordCommand, type DiscordLevel } from '../../../../shared/bot-discord';
 import { pausedWorkWords } from '../../../../shared/bot-teams';
 import { AwakeTimer } from '../../../../shared/awake-time';
 import type { BotView } from '../../../../shared/bots';
@@ -160,15 +160,15 @@ export class DiscordTalk {
     await this.port.reply(bot.id, full ? `${plain(bot.name)} already has ${MAX_WAITING} messages waiting, so this one was not sent. Send it again once it has answered.` : `${plain(bot.name)} has had its ${DISCORD_TURNS_PER_DAY} messages from Discord today, so this one was not sent. Write to it in Trace, or here again tomorrow.`);
   }
   /**
-   * Why a bot cannot take a message from Discord, or null. Only Claude Code: its Ask and Allow edits ask before every command
-   * that changes anything. Codex's Ask keeps the person's own Codex settings (codex-stream.ts), which may never ask, and at
-   * Allow edits it runs commands in its sandbox without asking; a custom agent's levels are its own modes. Neither keeps the
-   * owner's rule (edit at most, ask before commands), so their messages are refused, saying so; commands still work.
+   * Why a bot cannot take a message from Discord, or null. Only Claude Code and Codex, which Trace can make ask before every
+   * command that changes anything (strictAsk: Claude's default or accept-edits mode; Codex read-only and `untrusted`, whatever
+   * its own settings). A custom agent's levels are its own modes, or none, so it may not keep the owner's rule (edit at most,
+   * ask before commands), and a Gemini CLI bot has no chat: their messages are refused, saying so; commands still work.
    */
   private refusal(bot: TalkBot): string | null {
     const name = plain(bot.name);
     if (bot.engine === 'gemini') return `${name} is a Gemini CLI bot, which has no chat (it runs only tasks), so messages can’t go to it. Commands work: send help.`;
-    if (bot.engine && bot.engine !== 'claude') return `${name} isn’t a Claude Code bot. From Discord, Trace sends messages only to Claude Code bots, because only Claude Code reliably asks before running commands at Ask and Allow edits. Talk to ${name} in Trace; commands work here: send help.`;
+    if (bot.engine && !takesDiscord(bot.engine)) return `${name} isn’t a Claude Code or Codex bot. An added agent’s permission levels are its own, so Trace cannot be sure that it asks before running commands, and sends it no messages from Discord. Talk to ${name} in Trace; commands work here: send help.`;
     if (!bot.engine || !bot.chatSessionId) return `${name} can’t take messages from Discord.`;
     return null;
   }
@@ -288,7 +288,8 @@ export class DiscordTalk {
     if (summary.length > APPROVAL_TEXT) { await this.post(channelId, `**${name}** wants to use **${plain(event.toolName)}**, with ${summary.length.toLocaleString('en')} characters that are too long to show here. Answer in Trace.`, []).catch(() => null); return; }
     const content = question ? `**${name}** asks:\n${block(summary)}` : `**${name}** wants to use **${plain(event.toolName)}**:\n${block(summary)}${described && described !== summary ? `\n${described.slice(0, 300)}` : ''}`;
     const nonce = randomBytes(16).toString('hex'); const id = (choice: string) => `ap:${nonce}:${choice}`;
-    const edits = event.canAllowEdits && bot.permissions !== undefined && bot.permissions !== 'ask';
+    // Claude's alone: Codex's would be "this command, for the session", so it would run unasked in later turns from here.
+    const edits = event.canAllowEdits && bot.engine !== 'codex' && bot.permissions !== undefined && bot.permissions !== 'ask';
     const buttons = question ? question.options.map((option, index) => ({ type: COMPONENT.BUTTON, style: BUTTON_STYLE.PRIMARY, label: option.label.slice(0, MAX_LABEL), custom_id: id(String(index)) }))
       : [{ type: COMPONENT.BUTTON, style: BUTTON_STYLE.SUCCESS, label: 'Yes', custom_id: id('y') }, { type: COMPONENT.BUTTON, style: BUTTON_STYLE.DANGER, label: 'No', custom_id: id('n') }, ...(edits ? [{ type: COMPONENT.BUTTON, style: BUTTON_STYLE.SECONDARY, label: 'Yes, and allow edits for this chat', custom_id: id('e') }] : [])];
     const minutes = approvalMinutes(bot.discord);
@@ -349,9 +350,13 @@ export class DiscordTalk {
     const option = approval.options ? approval.options[Number(choice)] : undefined;
     const allow = choice !== 'n'; const answers = option !== undefined && approval.question ? { [approval.question]: option } : undefined;
     let outcome: string; let answered = false;
-    try { this.host.answer({ sessionId: approval.sessionId, runId: approval.runId }, approval.requestId, allow, choice === 'e' || undefined, answers); outcome = `${option !== undefined ? `Answered “${plain(option)}”` : choice === 'e' ? 'Approved, and edits allowed for this chat,' : allow ? 'Approved' : 'Declined'} by ${plain(owner.name)}, ${clock(this.port.now())}.`; answered = true; this.port.count('approval'); }
+    // A question Codex did not wait on (codex-stream followUps): its answer is a message, which would start a turn at the
+    // person's level. So the question is closed, and the choice goes as a turn from Discord, capped as any.
+    const message = option !== undefined && approval.requestId.startsWith('codex-async-');
+    try { this.host.answer({ sessionId: approval.sessionId, runId: approval.runId }, approval.requestId, message ? false : allow, choice === 'e' || undefined, message ? undefined : answers); if (message) this.waiting.set(approval.botId, [...this.waiting.get(approval.botId) ?? [], { text: `My answer: ${option}`, images: [], author: owner.name, late: false, since: Date.now(), told: false }]); outcome = `${option !== undefined ? `Answered “${plain(option)}”` : choice === 'e' ? 'Approved, and edits allowed for this chat,' : allow ? 'Approved' : 'Declined'} by ${plain(owner.name)}, ${clock(this.port.now())}.`; answered = true; this.port.count('approval'); }
     catch (error) { outcome = error instanceof HubError && error.code === 'ANSWERED' ? 'Answered in Trace.' : `Not answered: ${why(error)}`; }
     await respond({ type: INTERACTION.UPDATE_MESSAGE, data: { content: `${approval.content}\n\n${outcome}`, components: [], allowed_mentions: { parse: [] } } });
+    if (answered && message) void this.pump(approval.botId).catch(() => {});
     if (answered) this.host.notify(`${allow ? option !== undefined ? 'Answered' : 'Approved' : 'Declined'} from Discord`, `${approval.bot}: ${approval.what}${option !== undefined ? ` → ${option}` : ''}`);
   }
 
@@ -372,7 +377,7 @@ export class DiscordTalk {
   }
   private help(bot: TalkBot) {
     const name = plain(bot.name); const talks = talksFromDiscord(bot.discord) && !this.refusal(bot);
-    return [talks ? `Write to ${name} here and it answers here. It works at ${DISCORD_LEVEL_WORDS[discordLevel(bot.discord, bot.permissions ?? 'ask')]}. Trace’s safe commands (npm test, build and the like) are not allowed unasked while you can talk to it here. An approval nobody answers counts as No after ${approvalMinutes(bot.discord)} minutes.` : `Messages here don’t go to ${name}${this.refusal(bot) ? '' : ' (Talk to this bot from Discord is off in its settings)'}.`,
+    return [talks ? `Write to ${name} here and it answers here. It works at ${discordLevelWords(bot.engine, discordLevel(bot.discord, bot.permissions ?? 'ask'))}.${bot.engine === 'claude' ? ' Trace’s safe commands (npm test, build and the like) are not allowed unasked while you can talk to it here.' : ''} An approval nobody answers counts as No after ${approvalMinutes(bot.discord)} minutes.` : `Messages here don’t go to ${name}${this.refusal(bot) ? '' : ' (Talk to this bot from Discord is off in its settings)'}.`,
       'Commands: **run** <routine> · **pause** · **resume** · **resume all** · **stop** (pauses every bot and stops what they are doing) · **status** · **help**',
       (bot.routines ?? []).length ? `Routines: ${bot.routines!.map(plain).join(', ')}.` : ''].filter(Boolean).join('\n');
   }

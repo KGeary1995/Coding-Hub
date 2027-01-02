@@ -439,7 +439,8 @@ export class BotChats {
     const now = this.host.state(chat.sessionId); if (!now || now.turnOpen || now.awaiting || this.writing(chat.sessionId)) return 'held';
     this.host.cap(chat.sessionId, turn.level, turn.marker, turn.strict, turn.alone);
     try { this.post(chat, now.runId, { text: request.message, images: request.images ?? [], shown: false, turn }); }
-    catch (error) { this.host.uncap(chat.sessionId); throw error; }
+    // Codex is in a turn it began by itself, which a message from Discord may not join (PtyManager.capSend): held, as while it replies.
+    catch (error) { this.host.uncap(chat.sessionId); if (error instanceof HubError && error.code === 'STRICT_BUSY') return 'held'; throw error; }
     return 'sent';
   }
   /**

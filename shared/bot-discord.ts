@@ -237,10 +237,26 @@ export const INTERACTION_TOKEN = /^[A-Za-z0-9._-]{1,500}$/;
  * touch, rm, rmdir, mv, cp, sed) without asking, as file edits; read-only commands run unasked at both levels, as in
  * Claude's default mode.
  */
-export const DISCORD_LEVEL_WORDS: Record<DiscordLevel, string> = {
+const DISCORD_LEVEL_WORDS: Record<DiscordLevel, string> = {
   ask: 'Ask: it asks before editing files or running commands (read-only commands run without asking, as in Claude’s default mode)',
   edits: 'Allow edits: it edits files, and runs Claude Code’s own file commands inside its folder (mkdir, touch, rm, rmdir, mv, cp, sed) without asking, as file edits; it asks before any other command (read-only commands run without asking, as in Claude’s default mode)',
 };
+/**
+ * The same for Codex, whose turns from Discord are always strict (CodexStream.strictAsk: read-only, `untrusted`): its own
+ * Allow edits runs commands in its sandbox unasked, so at Allow edits it asks before edits too, stricter than the rule.
+ */
+const CODEX_LEVEL_WORDS: Record<DiscordLevel, string> = {
+  ask: 'Ask: it asks before editing files or running commands (commands Codex knows only read run without asking)',
+  edits: 'Allow edits, but Codex cannot edit files unasked and still ask before every command, so from Discord it asks before both, as at Ask (commands Codex knows only read run without asking)',
+};
+type DiscordEngine = 'claude' | 'codex' | 'gemini' | 'custom';
+/** What a bot's agent does unasked at a Discord level, for its `help` and its settings. */
+export const discordLevelWords = (engine: DiscordEngine | undefined, level: DiscordLevel) => (engine === 'codex' ? CODEX_LEVEL_WORDS : DISCORD_LEVEL_WORDS)[level];
+/**
+ * Whether a bot of this agent takes messages from Discord: only one that Trace can make ask before commands. A custom
+ * agent's levels are its own modes, or none; a Gemini CLI bot has no chat.
+ */
+export const takesDiscord = (engine: DiscordEngine | undefined) => engine === 'claude' || engine === 'codex';
 /** Snowflakes compared as the numbers they are (their order is their time). */
 export const laterId = (a: string, b: string | null | undefined) => !b || BigInt(a) > BigInt(b);
 /**

@@ -32,6 +32,29 @@ it('forces read-only and untrusted approvals for strict turns, then restores the
   expect(sent.at(-1)).toMatchObject({ method: 'turn/start', params: { sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' } });
 });
 
+describe('a strict turn (a message from Discord: docs/bots.md, section 19)', () => {
+  const ask = (run: ReturnType<typeof codex>, id: number, method = 'item/commandExecution/requestApproval') => { run.stream.push(JSON.stringify({ id, method, params: { command: 'npm test' } }) + '\n'); return run.events.at(-1); };
+  const strict = { sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'untrusted' };
+  it('is in the turn that carries the message, also one written before the thread is open, whatever the level', () => {
+    for (const permissions of ['ask', 'edits', 'full'] as const) for (const early of [true, false]) {
+      const run = codex({ cwd: '/p', model: '', reasoningEffort: null, permissions }); const open = () => { run.reply(1, {}); run.reply(2, { thread: { id: 't' } }); }; run.stream.start(); if (!early) open();
+      run.stream.strictAsk(true); run.stream.send('from Discord', []); if (early) open();
+      const turns = run.sent.filter((line) => line.method === 'turn/start'); expect(turns).toHaveLength(1); expect(turns[0].params).toMatchObject(strict);
+    }
+  });
+  it('offers no “for this session”, which would outlast the turn, and does again after it', () => {
+    const run = codex(); run.stream.start(); run.reply(1, {}); run.reply(2, { thread: { id: 't' } }); run.stream.strictAsk(true);
+    for (const method of ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval']) expect(ask(run, 80, method)).toMatchObject({ type: 'permission', canAllowEdits: false });
+    run.stream.strictAsk(false); expect(ask(run, 81)).toMatchObject({ type: 'permission', canAllowEdits: true });
+  });
+  it('that Codex refuses ends with why, having run nothing, and the next one asks for it again', () => {
+    const run = codex({ cwd: '/p', model: '', reasoningEffort: null, permissions: 'full' }); run.stream.start(); run.reply(1, {}); run.reply(2, { thread: { id: 't' } }); run.stream.strictAsk(true); run.stream.setPermissions('edits'); run.stream.send('from Discord', []);
+    run.stream.push(JSON.stringify({ id: run.sent.at(-1)!.id, error: { code: -32600, message: 'approval policy is not allowed' } }) + '\n');
+    expect(run.events.at(-1)).toMatchObject({ type: 'done', isError: true, error: 'approval policy is not allowed' }); expect(run.sent.filter((line) => line.method === 'turn/start')).toHaveLength(1);
+    run.stream.send('again', []); expect(run.sent.at(-1)).toMatchObject({ method: 'turn/start', params: strict });
+  });
+});
+
 describe('a bot at Ask really asks (docs/bots.md, section 7)', () => {
   const asks = { sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'untrusted' };
   const turns = (options: import('./codex-stream').CodexThreadOptions, own: Record<string, unknown> = {}) => {

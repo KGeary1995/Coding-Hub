@@ -141,6 +141,12 @@ describe('BotChats: a bot’s chat the host runs (docs/bots.md, section 22)', ()
     await expect(chats.deliver(request(scout), turn)).rejects.toThrow(/stale/); expect(uncaps).toEqual([scout.chatSessionId]);
   });
 
+  it('holds a turn from Discord while Codex works in a turn it began by itself, which that message may not join', async () => {
+    const { bots: [scout], chats, host, sent, uncaps } = setup(); const send = host.send; host.send = () => { throw new HubError('STRICT_BUSY', 'Codex is working.'); };
+    const discord = { level: 'ask' as const, marker: '[Discord · Kim]', strict: true }; expect(await chats.deliver(request(scout, '[Discord · Kim]\nhi'), discord)).toBe('held'); expect(uncaps).toEqual([scout.chatSessionId]);
+    host.send = send; expect(await chats.deliver(request(scout, '[Discord · Kim]\nhi'), discord)).toBe('sent'); expect(sent).toHaveLength(1);
+  });
+
   it('delivers a hand-off from another bot and a turn from Discord the same way, with no window: each starts the chat if it must, capped, Discord’s at a strict Ask with its pictures', async () => {
     const { bots: [scout, vera], chats, sent, capped, pictures, started, lists, replied } = setup(2);
     // A hand-off (docs/bots.md, section 16): Vera's chat is not running, so the host starts it for the job.

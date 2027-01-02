@@ -4,7 +4,7 @@ import type { BotEngine, BotLevel } from '../../shared/bots';
 import { MAX_WEBHOOK_URL, SEND_POLICIES, SEND_WORDS, SHAPE_WORDS, WEBHOOK_RULE, webhookShape, type SendPolicy } from '../../shared/bot-webhook';
 import { MAX_CHAIN_STEPS, MAX_HANDOFF_INSTRUCTION, NO_HANDOFF, type HandoffSettings, type HandoffTarget } from '../../shared/bot-handoff';
 import { ForDevelopers } from './HowThisWorks';
-import { APPROVAL_MAX, APPROVAL_MIN, APPROVAL_MINUTES, DISCORD_LEVEL_WORDS, type DiscordBotSettings, type DiscordState } from '../../shared/bot-discord';
+import { APPROVAL_MAX, APPROVAL_MIN, APPROVAL_MINUTES, discordLevelWords, takesDiscord, type DiscordBotSettings, type DiscordState } from '../../shared/bot-discord';
 
 /**
  * The minutes an approval waits in Discord, within its range. The field keeps what is typed until the person leaves it
@@ -103,10 +103,10 @@ export function BotSendField({ legend, value, onChange, saved, fallback, busy, o
  */
 export function BotDiscordField({ value, onChange, state, channel, note, saved, busy, onTest, onConnect, engine = 'claude', level = 'ask', bare = false }: { bare?: boolean; value: DiscordBotSettings | null; onChange: (value: DiscordBotSettings | null) => void; state?: DiscordState;
   /** Its channel's name once made, and why Trace turned Post to Discord off. */ channel: string | null; note: string | null; /** Saved as shown (a test goes to its channel). */ saved: boolean; busy: boolean; onTest: () => Promise<{ ok: boolean; text: string } | null>; onConnect: () => void;
-  /** The bot's agent (only Claude Code takes messages from Discord) and its chat's own level (Allow edits needs at least that). */ engine?: BotEngine['engine']; level?: BotLevel }) {
+  /** The bot's agent (only Claude Code and Codex take messages from Discord) and its chat's own level (Allow edits needs at least that). */ engine?: BotEngine['engine']; level?: BotLevel }) {
   const [tested, setTested] = useState<{ ok: boolean; text: string } | null>(null); const connected = state && state !== 'off';
   const set = (change: Partial<DiscordBotSettings>) => { setTested(null); onChange({ ...(value ?? {}), ...change }); };
-  const talks = value?.talk !== false; const claude = engine === 'claude'; const editsAllowed = level !== 'ask';
+  const talks = value?.talk !== false; const takes = takesDiscord(engine); const editsAllowed = level !== 'ask';
   return <fieldset className="bot-list-field bot-discord"><legend className={bare ? 'tr-sr-only' : undefined}>Discord</legend>
     {!connected && <p className="ui-hint bot-discord-off">Connect Discord once, and each bot can post its news to a channel of its own in your server. <button type="button" className="button secondary small" onClick={onConnect}><MessagesSquare aria-hidden="true" />Connect Discord</button></p>}
     <label className="ui-check"><input type="checkbox" checked={Boolean(value)} onChange={(e) => { setTested(null); onChange(e.target.checked ? {} : null); }} />Post to Discord</label>
@@ -117,14 +117,14 @@ export function BotDiscordField({ value, onChange, state, channel, note, saved, 
       <label className="ui-check"><input type="checkbox" checked={value.handoffs === true} onChange={(e) => set({ handoffs: e.target.checked })} />Say when another bot hands it a job (↪ from …)</label>
       <small className="ui-hint">{saved && channel ? `It posts in #${channel}. ` : connected ? 'Its channel is made when you save, once an owner is paired. ' : ''}What its routines’ Tell me tells goes there too (Never: nothing). In quiet hours posts are silent rather than held. While Trace is closed, a short notice says when a routine failed, or finished with an answer to post; the rest comes when Trace opens. Mentions never ping anyone, and links show no preview.</small>
       <label className="ui-check"><input type="checkbox" checked={talks} onChange={(e) => set({ talk: e.target.checked })} />Talk to this bot from Discord</label>
-      {talks && !claude && <small className="ui-hint">Only Claude Code bots take messages from Discord, since only Claude Code reliably asks before running commands. Commands such as run, pause and status work for this bot.</small>}
-      {talks && claude && <>
+      {talks && !takes && <small className="ui-hint">{engine === 'gemini' ? 'A Gemini CLI bot has no chat in Trace, so it takes no messages from Discord.' : 'This agent’s permission levels are its own, so Trace cannot be sure that it asks before running commands, and sends it no messages from Discord.'} Commands such as run, pause and status work for this bot.</small>}
+      {talks && takes && <>
         <div className="task-form-pair">
           <label className="ui-field">From Discord it may<select aria-label="Discord level" value={editsAllowed && value.level === 'edits' ? 'edits' : 'ask'} onChange={(e) => set({ level: e.target.value === 'edits' ? 'edits' : 'ask' })}><option value="ask">Ask before edits and commands</option><option value="edits" disabled={!editsAllowed}>Edit files, ask before commands</option></select></label>
           <label className="ui-field">An approval waits (minutes)<input type="number" aria-label="Discord approval wait" min={APPROVAL_MIN} max={APPROVAL_MAX} value={value.minutes ?? APPROVAL_MINUTES} onChange={(e) => set({ minutes: Math.round(Number(e.target.value)) })} onBlur={() => set({ minutes: approvalWait(value.minutes) })} /></label>
         </div>
-        <small className="ui-hint">{DISCORD_LEVEL_WORDS[editsAllowed && value.level === 'edits' ? 'edits' : 'ask']}. Never Full access from Discord{editsAllowed ? '' : ', and Ask while its chat may only ask'}.</small>
-        <small className="ui-hint">While this is on, its whole chat (routines and your own messages in Trace too) runs without Trace’s safe commands, so npm test, builds and the like ask first. Your own allow rules in Claude Code’s settings still apply. Write in its channel and it answers there; its approvals come as Yes and No buttons, also for routines that run in its chat, and one nobody answers in time counts as No. Send help there for commands.</small>
+        <small className="ui-hint">{discordLevelWords(engine, editsAllowed && value.level === 'edits' ? 'edits' : 'ask')}. Never Full access from Discord{editsAllowed ? '' : ', and Ask while its chat may only ask'}.</small>
+        <small className="ui-hint">{engine === 'codex' ? 'Your own Codex rules still apply, and so does what you allowed for the session in its chat in Trace, until that chat stops.' : 'While this is on, its whole chat (routines and your own messages in Trace too) runs without Trace’s safe commands, so npm test, builds and the like ask first. Your own allow rules in Claude Code’s settings still apply.'} Write in its channel and it answers there; its approvals come as Yes and No buttons, also for routines that run in its chat, and one nobody answers in time counts as No. Send help there for commands.</small>
       </>}
     </>}
     {saved && value && channel && <div className="bot-pick-actions"><button type="button" className="button secondary small" disabled={busy} onClick={() => void onTest().then(setTested)}><Send aria-hidden="true" />Send a test</button>

@@ -133,7 +133,7 @@ export class CodexStream implements ChatStream {
    */
   private allowsAll() { return this.level === 'full' && !this.strict && !this.readOnly && !this.options.forkOf; }
   private strict = false;
-  /** A capped review must not inherit a permissive Codex profile, even if the level already says Ask. */
+  /** A capped review, or a turn from Discord, must not inherit a permissive Codex profile, even if the level already says Ask. Its requests offer no "for this session" (canAllowEdits): Codex would keep that past the turn. */
   strictAsk(on: boolean) { this.strict = on; this.policyChanged = true; }
   private asking = false;
   /** At Ask only: read-only, asking for the rest, instead of the person's own settings (or, for a thread started at another level, editing the project unasked). */
@@ -320,14 +320,14 @@ export class CodexStream implements ChatStream {
           (params.availableDecisions == null || (Array.isArray(params.availableDecisions) && params.availableDecisions.includes('accept'))) &&
           Object.entries(params).every(([key, value]) => value == null || COMMAND_KEYS.includes(key)) && panelRead(command);
         const beyond = Boolean(params.cwd && (climbs(text(params.cwd)) || !withinFolder(text(params.cwd), this.options.cwd))) || (params.kind != null && params.kind !== 'command') || (params.environmentId != null && params.environmentId !== 'local') || Object.entries(params).some(([key, value]) => value != null && !COMMAND_KEYS.includes(key));
-        if (!auto) this.emit({ type: 'permission', requestId, toolName: 'Shell', description: text(params.reason) || command, input: { command, ...(groupable ? { panelReadDirectory: this.options.cwd, panelGitRead: groupable } : {}) }, canAllowEdits: true, ...(beyond ? { beyond: true as const } : {}), ...(text(params.cwd) && params.cwd !== this.options.cwd ? { folders: [text(params.cwd)] } : {}) });
+        if (!auto) this.emit({ type: 'permission', requestId, toolName: 'Shell', description: text(params.reason) || command, input: { command, ...(groupable ? { panelReadDirectory: this.options.cwd, panelGitRead: groupable } : {}) }, canAllowEdits: !this.strict, ...(beyond ? { beyond: true as const } : {}), ...(text(params.cwd) && params.cwd !== this.options.cwd ? { folders: [text(params.cwd)] } : {}) });
       } else if (method === 'item/fileChange/requestApproval' || method === 'applyPatchApproval') {
         const exact = method === 'item/fileChange/requestApproval' && this.options.approvalScope && fileApproval.safeParse(params).success &&
           params.threadId === this.threadId && params.turnId === this.turnId;
         const item = exact ? text(params.itemId) : undefined;
         this.approvals.set(requestId, { id: message.id as number | string, method, item, file: item ? this.edits.get(item) : undefined });
         const files = Object.keys(record(params.fileChanges ?? params.changes));
-        if (!auto) this.emit({ type: 'permission', requestId, toolName: 'File changes', description: text(params.reason) || (files.length ? files.map((file) => file.split(/[\\/]/).pop()).join(', ') : 'Edit files in this project'), input: { files }, canAllowEdits: true });
+        if (!auto) this.emit({ type: 'permission', requestId, toolName: 'File changes', description: text(params.reason) || (files.length ? files.map((file) => file.split(/[\\/]/).pop()).join(', ') : 'Edit files in this project'), input: { files }, canAllowEdits: !this.strict });
       } else if (method === 'mcpServer/elicitation/request' && record(params._meta).codex_approval_kind === 'mcp_tool_call') {
         // An MCP tool call to approve (Codex 0.172): answered as an elicitation. Declining it with an error read as "user rejected".
         const meta = record(params._meta); this.approvals.set(requestId, { id: message.id as number | string, method });

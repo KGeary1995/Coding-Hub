@@ -200,9 +200,18 @@ describe('Discord: owners’ messages become turns in the bot’s chat', () => {
     const said = posts(ops).map((message) => message.content).join('\n'); expect(said).toMatch(/Send files from Trace for now/); expect(said).toMatch(/first 4 pictures/); expect(said).toMatch(/3 pictures could not be used/);
   });
 
-  it('a Codex bot is refused, saying why; commands still work for it', async () => {
-    await paired(); const coder = channelOf('coder');
-    fake.say(PERSON, 'fix the bug', coder, GUILD); await until(() => /only Claude Code reliably asks/.test(last(coder)?.content ?? '')); expect(turns).toEqual([]);
+  it('a Codex bot takes messages as a Claude Code bot does, and help says it asks before edits too, also at Allow edits', async () => {
+    await paired(); const coder = channelOf('coder'); const asks = /Codex cannot edit files unasked and still ask before every command, so from Discord it asks before both/;
+    fake.say(PERSON, 'fix the bug', coder, GUILD); await until(() => turns.length === 1); expect(turns[0]).toMatchObject({ botId: CODEX, level: 'ask', text: '[Discord · Kim]\nfix the bug' });
+    fake.say(PERSON, 'help', coder, GUILD); await until(() => /Commands:/.test(last(coder)?.content ?? '')); expect(last(coder)!.content).toMatch(/Ask: it asks before editing files or running commands/); expect(last(coder)!.content).not.toMatch(/Claude|safe commands/); expect(last(coder)!.content).not.toMatch(asks);
+    bots = bots.map((bot) => bot.id === CODEX ? { ...bot, discord: { level: 'edits' } } : bot);
+    fake.say(PERSON, '/help', coder, GUILD); await until(() => asks.test(last(coder)?.content ?? '')); expect(last(coder)!.content).not.toMatch(/Claude/);
+    fake.say(PERSON, 'pause', coder, GUILD); await until(() => did.includes(`pause ${CODEX}`));
+  });
+
+  it.each([['custom', /levels are its own, so Trace cannot be sure that it asks before running commands/], ['gemini', /has no chat \(it runs only tasks\)/]] as const)('a %s agent’s bot is refused, saying why; commands still work for it', async (engine, why) => {
+    await paired(); const coder = channelOf('coder'); bots = bots.map((bot) => bot.id === CODEX ? { ...bot, engine } : bot);
+    fake.say(PERSON, 'fix the bug', coder, GUILD); await until(() => why.test(last(coder)?.content ?? '')); expect(turns).toEqual([]);
     fake.say(PERSON, 'pause', coder, GUILD); await until(() => did.includes(`pause ${CODEX}`));
   });
 });
@@ -269,6 +278,28 @@ describe('Discord: approvals as buttons', () => {
     chat(permission('r2')); await until(() => customIds(last(ops)).length > 0 && last(ops)!.id !== message.id);
     fake.press(PERSON, customIds(last(ops))[1].custom_id, ops, GUILD); await until(() => answers.length === 2); expect(answers[1]).toEqual({ requestId: 'r2', allow: false });
     await until(() => notes.some((note) => note.title === 'Declined from Discord'));
+  });
+
+  /** A turn from Discord in the Codex bot's chat, which the chat has taken. */
+  const CODER_CHAT = '55555555-5555-4555-8555-555555555555';
+  async function coderAsked(event: ChatEvent) {
+    await paired(); const coder = channelOf('coder'); fake.say(PERSON, 'run the tests', coder, GUILD); await until(() => turns.length === 1); chat({ type: 'user', text: turns[0].text, images: 0 }, CODER_CHAT);
+    chat(event, CODER_CHAT); await until(() => customIds(last(coder)).length > 0); return { coder, message: last(coder)! };
+  }
+  it('offers a Codex bot’s request Yes and No only: its “for this session” would let that command run unasked later', async () => {
+    const { coder, message } = await coderAsked(permission('c1', { toolName: 'Shell' })); const buttons = customIds(message); expect(buttons.map((button) => button.label)).toEqual(['Yes', 'No']);
+    fake.press(PERSON, buttons[0].custom_id.replace(/y$/, 'e'), coder, GUILD); await until(() => fake.callbacks.length === 1); expect(answers).toEqual([]);
+    // A routine's in that chat, which was offered it before messages could go there, too.
+    chat({ type: 'done', isError: false, error: null }, CODER_CHAT); await until(() => /ended without/.test(last(coder)?.content ?? '')); routineIn = true;
+    chat(permission('c2', { toolName: 'Shell' }), CODER_CHAT); await until(() => customIds(last(coder)).length > 0); expect(customIds(last(coder)).map((button) => button.label)).toEqual(['Yes', 'No']);
+  });
+  it('sends the answer to a question Codex did not wait on as a turn from Discord, never into the chat at the person’s level', async () => {
+    const question = { type: 'permission', requestId: 'codex-async-run-1', toolName: 'AskUserQuestion', description: 'Which theme?', canAllowEdits: false, input: { questions: [{ question: 'Which theme?', header: '', multiSelect: false, options: [{ label: 'Light', description: '' }, { label: 'Dark', description: '' }] }] } } as ChatEvent;
+    const { coder, message } = await coderAsked(question); chat({ type: 'done', isError: false, error: null, open: ['codex-async-run-1'] }, CODER_CHAT);
+    fake.press(PERSON, customIds(message)[1].custom_id, coder, GUILD); await until(() => turns.length === 2);
+    // The question is closed in Trace without an answer of its own, and the choice goes with the turn's first line, so it is capped.
+    expect(answers).toEqual([{ requestId: 'codex-async-run-1', allow: false }]); expect(turns[1]).toMatchObject({ botId: CODEX, level: 'ask', marker: '[Discord · Kim]', text: '[Discord · Kim]\nMy answer: Dark' });
+    await until(() => fake.callbacks.length === 1); expect(String(fake.callbacks[0].body.data!.content)).toMatch(/Answered “Dark” by Kim/);
   });
 
   it('answered in Trace: the message says so and loses its buttons; nobody answering counts as No', async () => {

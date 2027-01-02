@@ -4,6 +4,7 @@ import { routineTargets, type BotData, type BotEngine, type BotRun, type BotSkil
 import { lessonLines, type BotLearningView, type LearnedItem } from '../../../shared/bot-learning';
 import { botDoing, botDoingKind, botProblem, botWaiting, countWords, OWN_TEAM, type BotDoing, type BotTeam } from '../../../shared/bot-teams';
 import { botRole, roleWords } from '../../../shared/bot-roles';
+import { takesDiscord } from '../../../shared/bot-discord';
 import { BOT_TABS, type BotStore, type BotTab } from '../../state/bot-store';
 import { BotAvatar, firedWords, LEVELS, PAUSED_ALL_RUN, pausedNote, RESULT, RESULT_TONE, runName, triggerWords, WHERE_SHORT, when } from '../BotsPanel';
 import { focusSoon } from '../focus-return';
@@ -151,7 +152,7 @@ function AboutPanel({ bot, team, data, busy, jobDraft, agentName, actions }: Bot
         <dt>Permissions</dt><dd>Its chat: {LEVELS[bot.permissions]}<small>Its routines: {LEVELS[bot.routineLevel]}</small></dd>
         <dt>Limits</dt><dd>{bot.budgets.runsPerDay} {bot.budgets.runsPerDay === 1 ? 'run' : 'runs'} a day, {bot.budgets.minutesPerRun} {bot.budgets.minutesPerRun === 1 ? 'minute' : 'minutes'} each<small>Limits stop a bot that has gone wrong from running all day.</small></dd>
       </dl>
-      {bot.discord?.on && <p className="ui-hint">Posts to Discord{bot.discord.channel ? ` in #${bot.discord.channel}` : ', once its channel is made'}{bot.discord.talk && bot.engine.engine === 'claude' && bot.discord.channel ? '; you can write to it there' : ''}.</p>}
+      {bot.discord?.on && <p className="ui-hint">Posts to Discord{bot.discord.channel ? ` in #${bot.discord.channel}` : ', once its channel is made'}{bot.discord.talk && takesDiscord(bot.engine.engine) && bot.discord.channel ? '; you can write to it there' : ''}.</p>}
       {bot.discord?.note && <p className="error-message" role="status">{bot.discord.note}</p>}
       {givers.length > 0 && <p className="ui-hint">Takes jobs from {givers.join(', ')}{bot.handoff?.paused ? ' (paused)' : ''}.</p>}
     </Sec>

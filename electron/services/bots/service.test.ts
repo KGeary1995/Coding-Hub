@@ -1347,7 +1347,12 @@ describe('Discord (section 18)', () => {
     await env.service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id });
     expect(await env.service.discordTurn(bot.id, 'hi', [], 'ask', '[Discord · Kim]')).toBe('busy'); expect(env.service.routineIn(bot.chatSessionId)).toBe(true);
     const codex = (await env.service.execute({ action: 'bot-save', bot: botInput({ name: 'Coder', engine: { engine: 'codex', model: '' } }) }) as BotData).bots.find((item) => item.name === 'Coder')!;
-    await expect(env.service.discordTurn(codex.id, 'hi', [], 'ask', '[Discord · Kim]')).rejects.toMatchObject({ code: 'DISCORD_ENGINE' });
+    // A Codex bot's the same, always strict: at Allow edits too.
+    for (const level of ['ask', 'edits'] as const) { expect(await env.service.discordTurn(codex.id, 'hi', [], level, '[Discord · Kim]')).toBe('sent'); expect(env.delivered.at(-1)!.sessionId).toBe(codex.chatSessionId); expect(env.turns.at(-1)).toEqual({ level: codex.permissions === 'ask' ? 'ask' : level, marker: '[Discord · Kim]', strict: true, discord: true }); }
+    for (const engine of [{ engine: 'gemini', model: '' }, { engine: 'custom', agent: 'hermes', model: '' }] as const) {
+      const other = (await env.service.execute({ action: 'bot-save', bot: botInput({ name: engine.engine, engine }) }) as BotData).bots.find((item) => item.name === engine.engine)!; const before = env.turns.length;
+      await expect(env.service.discordTurn(other.id, 'hi', [], 'ask', '[Discord · Kim]')).rejects.toMatchObject({ code: 'DISCORD_ENGINE' }); expect(env.turns).toHaveLength(before);
+    }
   });
 
   it('run from Discord keeps the routine’s level but never Full access; a turn is busy while Trace holds runs', async () => {
