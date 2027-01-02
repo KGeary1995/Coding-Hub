@@ -9,6 +9,7 @@ import { npmCLI } from '../repository/project-checks';
 import { execFileTree, type TreeError } from '../repository/process-tree';
 import { repositoryState } from './repository-state';
 import { failureText } from './failure-text';
+import type { DueCheck } from './due-checks';
 export { failureText } from './failure-text';
 
 /** One command a project's own setup names: the label shown, the program and its arguments. */
@@ -81,8 +82,19 @@ interface Deps {
   /** Whether that channel's turns that ended at `since` or later changed the folder's files (TurnSnapshots.turnChanged); null when that cannot be told. */
   turnChanged?(sessionId: string, folder: string, since: number): Promise<boolean | null>;
   /** Overridable for tests. */
-  run?(check: AutoCheck, folder: string): Promise<{ passed: boolean; output: string }>;
+  run?(check: AutoCheck, folder: string, signal: AbortSignal): Promise<{ passed: boolean; output: string }>;
+  /** Trace is closing (pause): the checks the next start runs. Called again when they change, and with none when Trace stays open after all. */
+  save?(due: DueCheck[]): void;
 }
+/** A run pause stopped: no result, so nothing is shown or sent. */
+class Stopped extends Error {}
+/** The run going on in a folder, which pause can stop; `ended` resolves once its processes have ended. */
+interface Job { stop: AbortController; ended: Promise<void>; end(): void }
+function newJob(): Job { let end = () => {}; const ended = new Promise<void>((resolve) => { end = resolve; }); return { stop: new AbortController(), ended, end }; }
+/** How long pause waits for a run to end: it is part of a quit, which waits as long for other work (main.ts before-quit). */
+const PAUSE_MS = 10_000;
+/** After a restart, channels start again first, so a failure finds its channel running. */
+const RESTORE_MS = 30_000;
 /** How long a task's pull request waits for a run that is due or running (settled). */
 const SETTLED_WAIT_MS = 30 * 60_000;
 /**
@@ -90,8 +102,12 @@ const SETTLED_WAIT_MS = 30 * 60_000;
  * holds. `unsettled`: the files changed during both passes (runAll), so no version was seen to pass: not passed.
  */
 export interface CheckResult { passed: boolean; summary: string; tested: string | null; unsettled?: true }
-/** `ended`: the channels whose turns ended here since the last run began (`since`), the last one last. */
-interface FolderState { setup?: string; baseline: string | null | undefined; timer: ReturnType<typeof setTimeout> | null; running: boolean; again: string | null; fixes: number; last: CheckResult | null; ended: string[]; since: number }
+/**
+ * `ended`: the channels whose turns ended here since the last run began (`since`), the last one last. `turn`: what a
+ * turn's run under way took from them, until its result is known, and the channel it shows on. `restored`: some ended
+ * before Trace restarted. `settling`: the task pull requests waiting for the checks here.
+ */
+interface FolderState { setup?: string; baseline: string | null | undefined; timer: ReturnType<typeof setTimeout> | null; running: boolean; again: string | null; fixes: number; last: CheckResult | null; ended: string[]; since: number; restored: boolean; turn: { ended: string[]; since: number; restored: boolean; shown: string } | null; job: Job | null; settling: number }
 
 /**
  * Automatic project checks (1.38.0): after an agent's turn ends with files changed since the last check, Trace runs the
@@ -101,30 +117,74 @@ interface FolderState { setup?: string; baseline: string | null | undefined; tim
  */
 export class AutoChecks {
   private folders = new Map<string, FolderState>();
+  /** Trace is closing or installing an update: no run starts, and what is due is saved. */
+  private paused = false;
   constructor(private deps: Deps) {}
   get running() { return [...this.folders.values()].some((state) => state.running); }
-  private state(folder: string) { let state = this.folders.get(folder); if (!state) { state = { baseline: undefined, timer: null, running: false, again: null, fixes: 0, last: null, ended: [], since: 0 }; this.folders.set(folder, state); } return state; }
+  /** A task's pull request waits for the checks: that holds an update. A run after a turn does not (pause). */
+  get holding() { return [...this.folders.values()].some((state) => state.settling > 0); }
+  private state(folder: string) { let state = this.folders.get(folder); if (!state) { state = { baseline: undefined, timer: null, running: false, again: null, fixes: 0, last: null, ended: [], since: 0, restored: false, turn: null, job: null, settling: 0 }; this.folders.set(folder, state); } return state; }
+  /**
+   * Trace is about to quit or to install an update: every run is stopped with its process tree and waited for (PAUSE_MS
+   * at most), none shown as failed or sent to an agent. What was due is saved before the wait, so a Trace ended by force
+   * meanwhile loses nothing. A pull request's run is not saved: its task waits, and ends with Trace, as before.
+   */
+  async pause(): Promise<void> {
+    this.paused = true; const jobs: Job[] = [];
+    for (const state of this.folders.values()) { if (state.timer) { clearTimeout(state.timer); state.timer = null; } if (state.job) jobs.push(state.job); }
+    this.keep(); if (!jobs.length) return;
+    for (const job of jobs) job.stop.abort();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([Promise.all(jobs.map((job) => job.ended)), new Promise((resolve) => { timer = setTimeout(resolve, PAUSE_MS); })]); clearTimeout(timer);
+  }
+  /** Trace stays open after all: what pause stopped runs again here, and nothing is left for the next start. */
+  resume() {
+    if (!this.paused) return; this.paused = false; this.deps.save?.([]);
+    // One still ending (past PAUSE_MS) starts again by itself (check).
+    for (const [folder, state] of this.folders) if (!state.running && state.ended.length) this.turnEnded(state.ended[state.ended.length - 1], folder);
+  }
+  /** What the last Trace saved as it closed runs once, a little after this start (RESTORE_MS), or with the next turn that ends there. */
+  restore(saved: DueCheck[]) {
+    for (const { folder, sessions, baseline, fixes } of saved) {
+      if (!this.deps.enabled() || !detectChecks(folder).length) continue;
+      Object.assign(this.state(folder), { baseline, fixes, ended: [...sessions], restored: true }); this.turnEnded(sessions[sessions.length - 1], folder, RESTORE_MS);
+    }
+  }
+  private keep() {
+    this.deps.save?.(!this.deps.enabled() ? [] : [...this.folders].flatMap(([folder, state]) => { const sessions = this.pending(state); return sessions.length ? [{ folder, sessions, baseline: state.baseline ?? null, fixes: state.fixes }] : []; }));
+  }
+  /** The channels whose turns still need a check: a stopped run's, the one it was shown on last, then those ended since. */
+  private pending(state: FolderState) {
+    const all = [...(state.turn ? [...state.turn.ended.filter((id) => id !== state.turn!.shown), state.turn.shown] : []), ...state.ended];
+    return all.filter((id, index) => all.lastIndexOf(id) === index);
+  }
   /** An agent channel started in this folder: what its files are now is what a turn's changes are measured from. */
   async started(folder: string) { const state = this.state(folder); state.setup ??= setupStamp(folder)?.stamp; if (state.baseline === undefined && !state.running) state.baseline = await repositoryState(folder).catch(() => null); }
   /** An agent's turn ended: checks run once turns have settled, if the files changed. */
-  turnEnded(sessionId: string, folder: string) {
+  turnEnded(sessionId: string, folder: string, wait = SETTLE_MS) {
     if (!this.deps.enabled() || !detectChecks(folder).length) return;
-    const state = this.state(folder); if (state.timer) clearTimeout(state.timer);
+    const state = this.state(folder); if (state.timer) clearTimeout(state.timer); state.timer = null;
     state.ended = [...state.ended.filter((id) => id !== sessionId), sessionId];
-    state.timer = setTimeout(() => { state.timer = null; void this.check(sessionId, folder).catch(() => {}); }, SETTLE_MS);
+    if (this.paused) { this.keep(); return; }
+    state.timer = setTimeout(() => { state.timer = null; void this.check(sessionId, folder).catch(() => {}); }, wait);
   }
   private async check(sessionId: string, folder: string) {
     const state = this.state(folder);
     if (state.running) { state.again = sessionId; return; }
     // Busy before the first await, so a second run here (another turn, a task's pull request) waits instead of overlapping.
-    state.running = true; const ended = state.ended.splice(0); const since = state.since; state.since = Date.now();
+    state.running = true; const ended = state.ended.splice(0); const since = state.since; state.since = Date.now(); const job = state.job = newJob(); const { signal } = job.stop;
+    const turn = state.turn = { ended: ended.length ? ended : [sessionId], since, restored: state.restored, shown: sessionId }; state.restored = false;
     try {
-      const now = await repositoryState(folder).catch(() => null);
+      const now = await repositoryState(folder).catch(() => null); if (signal.aborted) throw new Stopped();
       // A Git folder whose files are as they were at the last check: nothing to check (the agent only answered).
       if (now !== null && now === state.baseline) return;
-      // Shown on the channel a failure goes to; with none, on the one whose turn ended last.
-      const to = await this.changedBy(ended.length ? ended : [sessionId], folder, since); const shown = to ?? sessionId;
-      const failed = await this.runAll(state, detectChecks(folder), folder, shown, now);
+      const checks = detectChecks(folder); if (!checks.length) return;
+      // Shown on the channel a failure goes to; with none, on the one whose turn ended last. Turns from before a restart
+      // are not in this Trace's snapshots, which would say that none of them changed the files.
+      const to = turn.restored ? sessionId : await this.changedBy(turn.ended, folder, since); const shown = turn.shown = to ?? sessionId; if (signal.aborted) throw new Stopped();
+      const failed = await this.runAll(state, checks, folder, shown, now, signal);
+      // Its result is known: pause has nothing more to stop, wait for or save here.
+      state.turn = null; state.job = null; job.end();
       if (failed) {
         const advice = failed.check.program === 'npm' ? setupAdvice(folder, state.setup) : '';
         const output = (advice ? advice + '\n\n' : '') + failureText(failed.output);
@@ -138,8 +198,12 @@ export class AutoChecks {
       state.setup = setupStamp(folder)?.stamp;
       state.fixes = 0;
       this.deps.publish({ folder, sessionId: shown, state: 'passed', command: null, summary: state.last!.summary, at: new Date().toISOString() });
+    } catch (error) {
+      if (!(error instanceof Stopped)) throw error;
+      // Its turns are due again, as if it had not begun; one that outlasted pause while Trace stayed open starts again now.
+      state.ended = this.pending(state); state.since = turn.since; state.restored = turn.restored; if (!this.paused) state.again ??= state.ended[state.ended.length - 1];
     } finally {
-      state.running = false;
+      state.running = false; state.turn = null; state.job = null; job.end();
       if (state.again) { const next = state.again; state.again = null; this.turnEnded(next, folder); }
     }
   }
@@ -162,16 +226,16 @@ export class AutoChecks {
    * that write the same each time settle on that second pass. Files that changed during that pass too were never seen to
    * pass as they are: the result is unsettled, not passed, so no pull request sends a version the checks replaced.
    */
-  private async runAll(state: FolderState, checks: AutoCheck[], folder: string, sessionId: string, tested: string | null) {
+  private async runAll(state: FolderState, checks: AutoCheck[], folder: string, sessionId: string, tested: string | null, signal: AbortSignal) {
     let failed: { check: AutoCheck; output: string } | null = null; let after = tested;
     for (let pass = 0; pass < 2; pass++) {
       failed = null;
       for (const check of checks) {
         this.deps.publish({ folder, sessionId, state: 'running', command: check.label, summary: `Checking: ${check.label}`, at: new Date().toISOString() });
-        const result = await (this.deps.run ?? runCheck)(check, folder);
+        const result = await (this.deps.run ?? runCheck)(check, folder, signal); if (signal.aborted) throw new Stopped();
         if (!result.passed) { failed = { check, output: result.output }; break; }
       }
-      after = tested === null ? null : await repositoryState(folder).catch(() => null);
+      after = tested === null ? null : await repositoryState(folder).catch(() => null); if (signal.aborted) throw new Stopped();
       if (after === null || after === tested || pass === 1) break;
       tested = after;
     }
@@ -182,36 +246,42 @@ export class AutoChecks {
   /**
    * For a task's pull request (task-pr.ts, 1.39.0): waits out a run that is due or running here, then whether the project's
    * checks pass on its files as they are now. Checks that have not run on these files run now; a failure is shown on the
-   * channel but not sent to the agent. Null when the project defines no checks or automatic checks are off.
+   * channel but not sent to the agent. Null when the project defines no checks or automatic checks are off. A run Trace
+   * stops as it closes (pause) gives no answer; it runs again if Trace stays open.
    */
   async settled(folder: string, sessionId: string): Promise<CheckResult | null> {
     const checks = detectChecks(folder); if (!this.deps.enabled() || !checks.length) return null;
-    const state = this.state(folder);
-    for (const started = Date.now(); (state.timer || state.running) && Date.now() - started < SETTLED_WAIT_MS;) await new Promise((resolve) => setTimeout(resolve, 1000));
-    if (state.timer || state.running) return { passed: false, summary: `The checks were still running after ${SETTLED_WAIT_MS / 60_000} minutes.`, tested: null };
-    state.running = true;
+    const state = this.state(folder); state.settling++;
+    try { for (;;) { try { return await this.settle(state, checks, folder, sessionId); } catch (error) { if (!(error instanceof Stopped)) throw error; } } }
+    finally { state.settling--; }
+  }
+  private async settle(state: FolderState, checks: AutoCheck[], folder: string, sessionId: string): Promise<CheckResult> {
+    const busy = () => this.paused || state.timer || state.running;
+    for (const started = Date.now(); busy() && Date.now() - started < SETTLED_WAIT_MS;) await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (busy()) return { passed: false, summary: `The checks were still running after ${SETTLED_WAIT_MS / 60_000} minutes.`, tested: null };
+    state.running = true; const job = state.job = newJob(); const { signal } = job.stop;
     try {
-      const now = await repositoryState(folder).catch(() => null);
+      const now = await repositoryState(folder).catch(() => null); if (signal.aborted) throw new Stopped();
       if (state.last && now !== null && state.last.tested === now) return state.last;
-      const failed = await this.runAll(state, checks, folder, sessionId, now);
+      const failed = await this.runAll(state, checks, folder, sessionId, now, signal);
       this.deps.publish({ folder, sessionId, state: state.last!.passed ? 'passed' : 'failed', command: failed?.check.label ?? null, summary: failed ? `${failed.check.label} failed: over to you.` : state.last!.summary, ...(failed ? { output: failureText(failed.output) } : {}), at: new Date().toISOString() });
       return state.last!;
     } finally {
-      state.running = false;
+      state.running = false; state.job = null; job.end();
       if (state.again) { const next = state.again; state.again = null; this.turnEnded(next, folder); }
     }
   }
 }
 
-/** Runs one check in the folder, its whole process tree stopped at the time limit. CI=true keeps test runners from watching. */
-async function runCheck(check: AutoCheck, folder: string): Promise<{ passed: boolean; output: string }> {
+/** Runs one check in the folder, its whole process tree stopped at the time limit or by `signal`. CI=true keeps test runners from watching. */
+async function runCheck(check: AutoCheck, folder: string, signal: AbortSignal): Promise<{ passed: boolean; output: string }> {
   const env = { ...hostEnvironment(), CI: 'true' };
   let file: string; let args: string[];
   try {
     if (check.program === 'npm') { const program = nodeScriptCommand(npmCLI(), env); file = program.file; args = [...program.args, ...check.args]; Object.assign(env, program.env); }
     else { file = check.program + (process.platform === 'win32' ? '.exe' : ''); args = check.args; }
   } catch (error) { return { passed: false, output: (error as Error).message }; }
-  try { const output = await execFileTree(file, args, { cwd: folder, env, timeout: CHECK_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, windowsHide: true }); return { passed: true, output: output.stdout.toString() + output.stderr.toString() }; }
+  try { const output = await execFileTree(file, args, { cwd: folder, env, signal,timeout: CHECK_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, windowsHide: true }); return { passed: true, output: output.stdout.toString() + output.stderr.toString() }; }
   catch (error) {
     const failure = error as TreeError; const output = `${failure.stdout?.toString() ?? ''}${failure.stderr?.toString() ?? ''}`;
     return { passed: false, output: failure.code === 'ENOENT' ? `${check.program} was not found on this computer.` : failure.killed ? `${output}\n${check.label} took longer than ${CHECK_TIMEOUT_MS / 60_000} minutes and was stopped.` : output };
