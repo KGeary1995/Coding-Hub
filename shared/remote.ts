@@ -327,6 +327,8 @@ export interface ScheduledRunRequest { requestId: string; taskId: string; sessio
   /** A Claude Code bot's account profile: the channel's `accountProfileId`. */ profile?: string }
 /** The URL fragment a pairing link carries; it never reaches a server log. */
 export const PAIRING_PREFIX = '#pair=';
+/** A phone's pairing code or a computer's link code as its card shows it, in two halves. */
+export const shownPairingCode = (code: string) => code.replace(/^(.{5})/, '$1 ');
 export const REMOTE_PORT = 47821;
 
 /** Another of the person's computers as this one sees it: found through the Drive sync folder, and linked or not. */

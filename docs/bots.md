@@ -1488,7 +1488,8 @@ stands). **Connect Discord** shows the steps, each ticked off as it is done:
    their answers if chosen, are sent to Discord and stored by Discord, on its servers (as does **Also post each finished
    run's whole answer** in a bot's settings: the owner's decision of 2026-12-09, from the release review).
 5. **Open the invite link** Trace makes, choose the server, Authorize.
-6. Type the 6-digit code Trace shows in any channel of that server.
+6. Type the 6-digit code Trace shows in any channel of that server. A private channel needs the Trace bot added to it
+   first: until then Discord sends Trace nothing from it, so a code typed there is not read.
 
 ### 18.2 The token
 
@@ -1574,7 +1575,10 @@ six-digit number (on its own), and that number the code (compared in constant ti
 name; at most 3; each removable in Settings), deletes that message (Manage Messages; skipped if refused) and answers once in
 that channel. Any other message with six-digit numbers, one or many, is one wrong try, so packing guesses into a message
 gains nothing; the fifth cancels the code ("Make a new code"). **Make a pairing code** is refused while Discord is stopped
-(no message could be read). Messages from bots and webhooks (`webhook_id`) and from other servers are never acted on. Other
+(no message could be read). The card shows the code in two halves ("953 032", `shownCode`), and `codesIn` takes it with or
+without one space (also a no-break one) or hyphen in the middle, but not three and three digits of a longer number (a phone
+number); up to 1.132.1 the space made it no code at all. A message with no code costs no try; while a code waits, the
+card then says that Trace read a message with no code in it (`pairing.heard`), never whose or what it said. Messages from bots and webhooks (`webhook_id`) and from other servers are never acted on. Other
 messages in the server get no answer in this release: an owner's are counted (`ownerMessages`), anyone else's as ignored
 (`ignored`); the counts are kept in memory and written within 30 seconds, not at each message. Settings shows both.
 
@@ -1691,11 +1695,11 @@ long lines and surrogate pairs, a space at exactly index 2,000, a seeded fuzz of
 `resume_gateway_url`, op 7, op 9 true and false, op 1, 4004 and 4014 stop, backoff, the day's limit, never two connections),
 `discord/service.test.ts` (the token refused without encryption, by shape, by Discord and while Public Bot is on; never in
 any file but encrypted, the view or backups; lost on this computer; the day's limit across restarts; the server lock and
-leaving another; the earliest-joined server; pairing, its expiry, five wrong tries, non-owners and direct messages counted;
+leaving another; the earliest-joined server; pairing, its expiry, five wrong tries, non-owners and direct messages counted; the code typed as shown, and a message with no code said;
 channels made, taken up, renamed and deleted; private channels and owners' access kept in step; an owner who left or was removed, names followed, the last owner gone; several codes in one message, webhook messages; a post cut short and a 403 told once; counts written on a timer; Try again not stacking; the day's count kept through Disconnect; an unreadable discord.json; a Gateway address off discord.gg; posts with no mentions and no previews, silent, split, as a file; the hourly
 cap; hand-off notices; Send a test; a revoked token), `service.test.ts` (Post to Discord kept in `bots-extra.json` and not
 in `bots.json`, the phone's `{ linked, channel }`, alerts, whole answers, quiet hours, Never, outside text, hand-offs),
-`notify.test.ts` (the silent sink), `threats.test.ts` (a token masked), `BotsPanel.test.tsx`.
+`notify.test.ts` (the silent sink), `threats.test.ts` (a token masked), `BotsPanel.test.tsx`, `DiscordSetup.test.tsx` (the card's code is one Trace takes).
 
 Not tried against the real Discord: every test and screenshot used the stand-in. The owner's first live setup is the
 first real check of the token, the invite, the Gateway (heartbeat, resume, 4014), pairing, channels and posts.

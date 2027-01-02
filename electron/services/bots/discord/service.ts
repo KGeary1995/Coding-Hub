@@ -79,7 +79,7 @@ export class DiscordService {
   private generation = 0; private retryTimer: ReturnType<typeof setTimeout> | null = null;
   /** discord.json could not be read: nothing is written over it, and Settings says so. */
   private unreadable = false;
-  private pairing: { code: string; expiresAt: number; tries: number } | null = null;
+  private pairing: { code: string; expiresAt: number; tries: number; heard: boolean } | null = null;
   /**
    * While no server is locked: the servers READY listed (until each has come in) and the ones the bot is in. One alone is
    * locked; with several, none is chosen by itself: the server the owner types the pairing code in is.
@@ -246,10 +246,10 @@ export class DiscordService {
 
   // ---- Pairing and owners ----
   private livePairing() { if (this.pairing && this.pairing.expiresAt <= this.now().getTime()) this.pairing = null; return this.pairing; }
-  private newPairing() { this.pairing = { code: String(randomInt(0, 1_000_000)).padStart(6, '0'), expiresAt: this.now().getTime() + PAIRING_MS, tries: PAIRING_TRIES }; }
+  private newPairing() { this.pairing = { code: String(randomInt(0, 1_000_000)).padStart(6, '0'), expiresAt: this.now().getTime() + PAIRING_MS, tries: PAIRING_TRIES, heard: false }; }
   /**
    * A message in the locked server (or, while none is chosen, in one the bot is in). While a code waits, a message holding
-   * exactly one six-digit number that is the code makes its author an owner (the code is used up, the message deleted
+   * exactly one six-digit number (codesIn: typed together or as shown) that is the code makes its author an owner (the code is used up, the message deleted
    * where Trace may, and that server chosen); any other message with six-digit numbers, one or several, is one wrong try,
    * so packing many guesses into one message gains nothing; the fifth cancels the code. Webhooks' and bots' messages are
    * never acted on. An owner's message in a bot's channel goes to that bot (talk.ts) before any code is looked for; an
@@ -270,6 +270,8 @@ export class DiscordService {
       pairing.tries--; if (pairing.tries <= 0) { this.pairing = null; this.warning = `Pairing was cancelled after ${PAIRING_TRIES} wrong codes. Make a new code in Settings → Discord.`; }
       this.host.changed(); return;
     }
+    // No code in it: no try is lost, and Settings says that Trace read one, so the person knows that it reads the channel.
+    if (pairing && !pairing.heard) { pairing.heard = true; this.host.changed(); }
     if (!locked) return;
     this.count(state.owners.some((item) => item.id === author.id) ? 'owner' : 'ignored');
   }
@@ -535,7 +537,7 @@ export class DiscordService {
     const bots = this.host.bots();
     return { state: shown, problem: this.phase === 'stopped' || this.phase === 'away' ? this.problem : null, warning, retry: hasToken && this.phase === 'ready' && this.rest.refusing, encryption: this.store.canEncrypt,
       bot: hasToken ? state.bot : null, invite: hasToken && state.appId ? inviteUrl(state.appId) : null, server: hasToken ? state.guild : null, servers: hasToken && several ? this.candidates.map((item) => ({ id: item.id, name: item.name })) : [], owners: hasToken ? state.owners : [],
-      pairing: pairing ? { code: pairing.code, expiresAt: new Date(pairing.expiresAt).toISOString(), triesLeft: pairing.tries } : null,
+      pairing: pairing ? { code: pairing.code, expiresAt: new Date(pairing.expiresAt).toISOString(), triesLeft: pairing.tries, heard: pairing.heard } : null,
       channels: bots.filter((bot) => bot.discord || state.notes[bot.id]).map((bot) => ({ botId: bot.id, bot: bot.name, channel: bot.discord ? state.channels[bot.id]?.name ?? null : null, note: state.notes[bot.id] ?? null })),
       ignored: state.ignored + this.counted.ignored, ownerMessages: state.ownerMessages + this.counted.owner,
       turnsToday: Object.values(this.today().turns).reduce((sum, value) => sum + value, 0), approvalsToday: this.today().approvals, talkNotice: hasToken && state.talkNotice === 'due' };
