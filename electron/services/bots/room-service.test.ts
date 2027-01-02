@@ -43,7 +43,7 @@ function setup(start = '2026-12-15T12:00:00Z') {
     prepare: async (_bot, args, stdin) => ({ file: 'claude', args: args(info), cwd: '/bots/home', env: {}, stdin }),
     run: () => ({ done: new Promise(() => {}), stop: () => {} }),
     runner: () => null, memoryTitles: () => [], writeMemory: () => randomUUID(),
-    notify: (title, body) => { alerts.push(`${title}: ${body}`); }, botAlert: (_botId, title, body) => { alerts.push(`phone ${title}: ${body}`); return true; }, notice: () => {}, changed: () => { changes.count += 1; },
+    notify: (title, body) => { alerts.push(`${title}: ${body}`); }, botAlert: (_botId, title, body) => { alerts.push(`phone ${title}: ${body}`); return true; }, notice: () => {}, changed: () => { changes.count += 1; }, usage: () => null,
     interruptChat: (sessionId) => { interrupted.push(sessionId); return stop.answer; }, atTable: (sessionId) => tables.has(sessionId), stopChat: () => {}, knownProject: (directory) => projects.has(directory),
     tasks: { channelsFull: () => false, channelRunning: () => false, task: () => undefined, list: () => [], add: async (fields) => ({ id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: clock.now.toISOString() }) as Task, note: () => {}, open: async () => {}, changed: () => {} },
   };

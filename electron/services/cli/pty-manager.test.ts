@@ -816,6 +816,28 @@ describe('Chat channels', () => {
       send('Mine.'); expect(turns()).toHaveLength(n + 2); expect(turns().at(-1)!.params!.sandboxPolicy, level).toEqual({ type: 'dangerFullAccess' }); end(`b-${level}`);
     }
   });
+  it.each(['taken in', 'refused'] as const)('keeps a Codex chat at a channel’s level through a turn Codex begins by itself after it, though the person writes into that turn (the steer %s), until their reply ends', async (steer) => {
+    const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const thread = '01a24cce-b49a-7a41-8dd7-67d166eb3e4f'; const chats: ChatEnvelope[] = [];
+    const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('codex'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), spawnChat: () => pty as unknown as IPty });
+    managers.push(manager); const { sessionId, runId } = await manager.start(1, { ...chatRequest('chat-alone-codex-own'), config: { engine: 'codex' as const, chat: true, model: '', reasoningEffort: null, permissions: 'full' as const } }); const head = '[Message from CH1 (Fix) · 0011aabb]';
+    const push = (line: object) => pty.data(JSON.stringify(line) + '\n'); push({ id: 1, result: {} }); push({ id: 2, result: { thread: { id: thread }, model: 'm' } });
+    const lines = () => pty.write.mock.calls.flatMap(([data]) => String(data).split('\n')).filter(Boolean).map((line) => JSON.parse(line) as { id?: number | string; method?: string; params?: { sandboxPolicy?: { type?: string }; expectedTurnId?: string; clientUserMessageId?: string }; result?: { decision?: string } });
+    const sent = (method: string) => lines().filter((line) => line.method === method); const send = (text: string) => manager.chat(1, { action: 'send', sessionId, runId, text, images: [] });
+    const began = (turn: string) => push({ id: sent('turn/start').at(-1)!.id, result: { turn: { id: turn } } }); const ended = (turn: string) => push({ method: 'turn/completed', params: { threadId: thread, turn: { id: turn, status: 'completed' } } });
+    /** What Codex hears when it asks: declined (nobody is asked), allowed (Full access), or nothing yet, as the person is asked. */
+    const ask = (id: string) => { push({ id, method: 'item/fileChange/requestApproval', params: { fileChanges: { 'a.txt': {} } } }); return lines().find((line) => line.id === id && line.result)?.result?.decision ?? (chats.some((chat) => chat.event.type === 'permission') ? 'asked' : 'lost'); };
+    manager.capTurn(sessionId, 'ask', head, undefined, false, []); send(`${head}\n\nCheck it.`); expect(sent('turn/start')[0].params!.sandboxPolicy).not.toEqual({ type: 'dangerFullAccess' }); began('theirs'); ended('theirs');
+    push({ method: 'turn/started', params: { threadId: thread, turn: { id: 'own' } } }); expect(ask('own-1')).toBe('decline');
+    // It joins that turn, which stays as low as it was: the person is asked now, and nothing is allowed by Full access.
+    send('And this.'); expect(sent('turn/start')).toHaveLength(1); const [steered] = sent('turn/steer'); expect(steered.params!.expectedTurnId).toBe('own'); expect(ask('own-2')).toBe('asked');
+    if (steer === 'taken in') { push({ id: steered.id, result: { turnId: 'own' } }); push({ method: 'item/completed', params: { threadId: thread, turnId: 'own', item: { type: 'userMessage', id: 'u1', clientId: steered.params!.clientUserMessageId } } }); ended('own'); }
+    else {
+      // Not taken in: it is the next turn's, which is no higher either.
+      push({ id: steered.id, error: { code: -32600, message: 'no active turn to steer' } }); ended('own'); expect(sent('turn/start')).toHaveLength(2); expect(sent('turn/start')[1].params!.sandboxPolicy).not.toEqual({ type: 'dangerFullAccess' });
+      began('next'); chats.length = 0; expect(ask('next-1')).toBe('asked'); ended('next');
+    }
+    const turns = sent('turn/start').length; send('Mine.'); expect(sent('turn/start')).toHaveLength(turns + 1); expect(sent('turn/start').at(-1)!.params!.sandboxPolicy).toEqual({ type: 'dangerFullAccess' }); began('mine'); expect(ask('mine-1')).toBe('accept');
+  });
   it('after Stop on a channel’s message that Claude never says ended, stays at its level for one more reply', async () => {
     const pty = Object.assign(new FakePty(), { onStderr: () => {} }); const chats: ChatEnvelope[] = [];
     const manager = new PtyManager(() => {}, { discover: async () => { const found = engines('claude'); found.info.supportsPermissions = true; return found; }, environment: () => ({ PATH: '/bin' }), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), spawnChat: () => pty as unknown as IPty });
@@ -920,7 +942,7 @@ describe('Chat channels', () => {
   it('Ask really asks in a routine’s turn, and always in a bot’s own chat or task', async () => {
     const run = async (id: string, permissions: 'ask' | 'full', bot: boolean) => {
       const chats: ChatEnvelope[] = [];
-      const manager = new PtyManager(() => {}, { discover: async () => { const engine = chatEngine(); engine.info.supportsPermissions = true; return engine; }, environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), asks: (sessionId) => bot && sessionId === id });
+      const manager = new PtyManager(() => {}, { discover: async () => { const engine = chatEngine(); engine.info.supportsPermissions = true; return engine; }, environment: () => ({ ...process.env } as Record<string, string>), stopDependencies: { platform: 'linux', signalGroup: () => {} }, onChat: (_owner, envelope) => chats.push(envelope), asks: (sessionId) => bot && sessionId === id, botLevel: () => null });
       managers.push(manager); const base = chatRequest(id); const session = await manager.start(1, { ...base, config: { ...base.config, permissions } });
       const chat = (manager as unknown as { runs: Map<string, { chat: { realAsk?: (on: boolean) => void } }> }).runs.get(id)!.chat; const asks: boolean[] = []; const real = chat.realAsk!.bind(chat); chat.realAsk = (on) => { asks.push(on); real(on); };
       const turn = async (text: string) => { chats.length = 0; manager.chat(1, { action: 'send', sessionId: id, runId: session.runId, text, images: [] }); for (let i = 0; i < 300 && !chats.some((item) => item.event.type === 'done'); i++) await new Promise((resolve) => setTimeout(resolve, 10)); expect(chats.some((item) => item.event.type === 'done')).toBe(true); return [...asks]; };
@@ -2203,7 +2225,7 @@ describe('what a chat is about, for its channel’s name', () => {
 });
 
 describe('stopping Hermes Agent, whose turns run in its gateway (docs/hermes.md)', () => {
-  function hermes(turnEndMilliseconds = 5000, extra: Partial<ConstructorParameters<typeof PtyManager>[1]> = {}) {
+  function hermes(turnEndMilliseconds = 5000, extra: ConstructorParameters<typeof PtyManager>[1] = {}) {
     const processes: FakePty[] = []; const terminals: FakePty[] = []; const turns: [string, boolean][] = []; const cancelled: string[][] = [];
     const agent = { name: 'Hermes Agent', prefix: 'acp', modes: { ask: 'default' }, mcpServers: [] };
     const customLaunch = vi.fn(async (_agent: unknown, config: { chat?: boolean }) => ({ file: '/bin/hermes', args: config.chat ? ['acp'] : ['chat', '--cli'], env: { PATH: '/bin' }, status: { osc: true }, name: 'Hermes Agent', ...(config.chat ? { chat: agent } : {}), level: 'ask' as const }));

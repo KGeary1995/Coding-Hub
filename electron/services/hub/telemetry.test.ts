@@ -397,6 +397,14 @@ describe('what a chat used in a stretch of time (a bot’s runs)', () => {
       expect(telemetry.dayCosts(['s'], '2026-12-20').map(({ day, cost }) => [day, Math.round(cost! * 1e6)])).toEqual([['2026-12-20', 1000], ['2026-12-21', 2000]]); expect(telemetry.dayCosts(['s'], '2026-12-21').map(({ day }) => day)).toEqual(['2026-12-21']);
     } finally { telemetry.close(); }
   });
+  it('has the last line of a run a restart ended just before midnight, written just after it, in the new day', async () => {
+    const midnight = new Date(2026, 11, 21).getTime(); vi.useFakeTimers({ now: midnight - 3_600_000 }); const { root, home, dir } = setup(); const telemetry = open(root, home); const old = claudeRun(); const next = claudeRun();
+    try {
+      telemetry.start(old, claude); vi.setSystemTime(midnight - 30_000); telemetry.start(next, claude);
+      fs.writeFileSync(path.join(dir, `${old.runId}.jsonl`), reply('last', 0, 100, new Date(midnight + 5_000).toISOString())); vi.setSystemTime(midnight + 6_000); await telemetry.end(old.runId);
+      expect(telemetry.dayCosts(['s'], '2026-12-21')).toEqual([{ day: '2026-12-21', cost: expect.closeTo(0.001, 9) }]);
+    } finally { telemetry.close(); }
+  });
   it('removes a Codex run’s steps with the run, after 366 days', () => {
     vi.useFakeTimers({ now: base }); const { root, home } = setup(); const run = { runId: randomUUID(), sessionId: 's', engine: 'codex' as const, cwd: '/project', pid: 1 }; const file = path.join(root, 'rollout.jsonl'); fs.writeFileSync(file, '');
     const first = open(root, home); try { first.setResumeSource(run.runId, file, 'codex', ''); first.start(run, { engine: 'codex', model: '', reasoningEffort: null } as never); fs.appendFileSync(file, model('m') + total(5, 10, 0, 1)); vi.advanceTimersByTime(750); expect(steps(first)).toBe(1); } finally { first.close(); }
@@ -407,11 +415,10 @@ describe('what a chat used in a stretch of time (a bot’s runs)', () => {
     vi.useFakeTimers({ now: base }); const { root, home, dir } = setup(); const telemetry = open(root, home); const run = claudeRun();
     try {
       telemetry.start(run, claude); fs.writeFileSync(path.join(dir, `${run.runId}.jsonl`), Array.from({ length: 20_000 }, (_, index) => reply(`r${index}`, 10, 1, at(index))).join('')); vi.advanceTimersByTime(30_000); expect(telemetry.runUsage(run.runId)!.eventCount).toBe(20_000);
-      const prepare = vi.spyOn((telemetry as unknown as { database: { prepare: (sql: string) => unknown } }).database, 'prepare'); vi.useRealTimers(); const began = performance.now();
-      const spent = between(telemetry, ...Array.from({ length: 200 }, (_, index) => [index * 100, index * 100 + 99] as [number, number])); const took = performance.now() - began;
+      const prepare = vi.spyOn((telemetry as unknown as { database: { prepare: (sql: string) => unknown } }).database, 'prepare');
+      const spent = between(telemetry, ...Array.from({ length: 200 }, (_, index) => [index * 100, index * 100 + 99] as [number, number]));
+      // Three queries however many runs there are; no time limit, which a busy computer would fail.
       expect(spent).toHaveLength(200); expect(spent.every((used) => used?.input === 1000 && used.output === 100)).toBe(true); expect(prepare).toHaveBeenCalledTimes(3);
-      // 28 ms on a Mac (2027-01-01); the limit is wide, for a slow test computer. That it is three queries however many runs there are is checked above.
-      expect(took).toBeLessThan(1000);
     } finally { telemetry.close(); }
   });
 });

@@ -54,7 +54,7 @@ function setup(start = '2026-12-15T12:00:00Z') {
     runner: () => useRunner ? { setRoutines: async (table: RunnerRoutine[]) => { runner.table = table; return true; }, firedRoutines: async () => ({ runs: [...fired], forget: (ids: string[]) => { forgotten.push(...ids); for (const id of ids) { const at = fired.findIndex((run) => run.id === id); if (at >= 0) fired.splice(at, 1); } } }) } : null,
     memoryTitles: (key) => liveTitles(notes.filter((note) => note.key === key)),
     writeMemory: (key, title, content, supersedes) => { const id = randomUUID(); notes.push({ id, key, title, content, createdAt: clock.now.toISOString(), ...(supersedes ? { supersedes } : {}) }); return id; },
-    notify: (title, body) => { alerts.push(`${title}: ${body}`); }, notice: (sessionId, text) => { notices.push({ sessionId, text }); }, changed: () => {},
+    notify: (title, body) => { alerts.push(`${title}: ${body}`); }, notice: (sessionId, text) => { notices.push({ sessionId, text }); }, changed: () => {}, usage: () => null,
     interruptChat: (sessionId, by) => { interrupted.push(sessionId); stoppedBy.push(by ?? 'discord'); }, stopChat: (sessionId) => { stopped.push(sessionId); },
     knownProject: (directory) => projects.has(directory),
     // The Tasks board and the window, for task routines: a channel opened runs until the test stops it; `saving` and `opening` run while a task is saved or its channel opens.
@@ -840,6 +840,14 @@ describe('manual Docker routines', () => {
     const standup = await bot(app, { name: 'Standup' }, { name, instruction, target: 'fresh' }); const start = (docker?: true) => ask({ action: 'bot-run-now', botId: standup.id, routineId: standup.routines[0].id, ...(docker ? { docker } : {}) });
     await start(true); expect(run.mock.calls.at(-1)?.[0].stdin).not.toContain('Check the sync fix'); fresh.end(JSON.stringify({ type: 'result', result: 'Done', is_error: false })); await flush();
     await start(); await flush(); expect(prepare.mock.calls.at(-1)?.[2]).toContain('Check the sync fix');
+  });
+  it('saves what it used with the run: Claude Code’s own cost, and Codex’s at Trace’s price, its cached input apart', async () => {
+    const { host, ask, app, bot, fresh, runs, clock } = setup(); const price = vi.fn(() => 0.5); host.usage = () => ({ usageBetween: () => [], usageOf: () => new Map(), dayCosts: () => [], price });
+    host.sandbox = async () => ({ file: 'docker', args: ['exec'], cwd: app, env: {}, dispose: async () => {} });
+    const used = async (engine: 'claude' | 'codex', output: object[]) => { const view = await bot(app, { name: engine, engine: { engine, model: 'm' } }, { target: 'fresh' }); await ask({ action: 'bot-run-now', botId: view.id, routineId: view.routines[0].id, docker: true }); fresh.end(output.map((line) => JSON.stringify(line)).join('\n')); await flush(); return runs(view.id)[0]; };
+    expect(await used('claude', [{ type: 'result', result: 'Done', is_error: false, usage: { input_tokens: 10, cache_read_input_tokens: 200, output_tokens: 5 }, total_cost_usd: 0.01 }])).toMatchObject({ result: 'done', usage: { input: 210, output: 5, costUsd: 0.01 } }); expect(price).not.toHaveBeenCalled();
+    expect(await used('codex', [{ type: 'item.completed', item: { type: 'agent_message', text: 'Done' } }, { type: 'turn.completed', usage: { input_tokens: 1000, cached_input_tokens: 400, output_tokens: 100 } }])).toMatchObject({ result: 'done', usage: { input: 1000, output: 100, costUsd: 0.5 } });
+    expect(price.mock.calls).toEqual([['codex', 'm', { input: 1000, output: 100, cached: 400 }, clock.now]]);
   });
   it('never falls back to a host run after a refusal and rejects chat routines', async () => {
     const { host, ask, app, bot, runs } = setup();

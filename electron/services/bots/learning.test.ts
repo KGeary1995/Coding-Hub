@@ -31,7 +31,7 @@ function setup() {
     runner: () => ({ setRoutines: async (value: RunnerRoutine[]) => { table = value; return true; }, firedRoutines: async () => ({ runs: [], forget: () => {} }) }),
     memoryTitles: (key) => liveTitles(notes.filter((note) => note.key === key)),
     writeMemory: (key, title, content, supersedes) => { const id = randomUUID(); notes.push({ id, key, title, content, createdAt: clock.now.toISOString(), ...(supersedes ? { supersedes } : {}) }); clock.now = new Date(clock.now.getTime() + 1000); return id; },
-    notify: () => {}, notice: () => {}, changed: () => { changes++; },
+    notify: () => {}, notice: () => {}, changed: () => { changes++; }, usage: () => null,
     tasks: { channelsFull: () => false, channelRunning: () => true, task: (id) => tasks.find((task) => task.id === id), list: () => tasks, add: async (fields) => { const task: Task = { id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: clock.now.toISOString() }; tasks.push(task); return task; }, note: () => {}, open: async (request) => { opened.push(request.sessionId); }, changed: () => {} },
   };
   const service = new BotService(root, host, () => clock.now);

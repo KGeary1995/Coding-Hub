@@ -268,6 +268,10 @@ export const LEVEL_RANK: Record<PermissionLevel, number> = { ask: 0, edits: 1, a
 const LEVEL_WORDS: Record<PermissionLevel, string> = { ask: 'Ask', edits: 'Allow edits', auto: 'Auto', full: 'Full access' };
 /** How long a routine's cap waits for its message (a chat that must start first: sendWhenReady waits up to 2 minutes). */
 export const TURN_CAP_MS = 5 * 60_000;
+/** What a bot's chat needs of the host: both or neither, so that a host left with one of them does not compile. */
+type BotHooks = { asks?: undefined; botLevel?: undefined } | {
+  /** Whether this channel is a bot's chat or its routine's task: at Ask it really asks (realAsk). */ asks: (sessionId: string) => boolean;
+  /** The level of the bot whose chat this is, as it is set now; null when it is none's. */ botLevel: (sessionId: string) => PermissionLevel | null };
 /** A routine's cap on a chat (PtyManager.caps). `prior`: the cap a later routine's capTurn replaced, put back if that routine's message is not sent. */
 interface TurnCap { level: PermissionLevel; marker: string; until: number; sent: boolean; runId?: string; table?: string; prior?: TurnCap;
   /** A turn from Discord: Ask is Claude's default mode, whatever the person's own (strictAsk); a chat that cannot is refused. */ strict?: boolean;
@@ -327,7 +331,7 @@ export class PtyManager {
 
   constructor(
     private emit: (owner: number, event: SessionEvent) => void,
-    private dependencies: { onEventError?: () => void; /** Whether this channel is a bot's chat or its routine's task: at Ask it really asks (realAsk). */ asks?: (sessionId: string) => boolean; /** The level of the bot whose chat this is, as it is set now; null when it is none's. */ botLevel?: (sessionId: string) => PermissionLevel | null; /** A channel's program is about to be stopped: noted before anything is ended, so a Trace that ends mid-stop leaves where (host-health.json). */ onStopping?: (engine: string) => void; /** The person's safe commands setting (on unless false), for Gemini chats. */ safeActions?: () => boolean; onContextWindow?: (runId: string, size: number, used?: number) => void;stopDependencies?: StopDependencies; spawn?: Spawn; discover?: typeof discoverEngine; environment?: () => Record<string, string> | Promise<Record<string, string>>; profileEnvironment?: (base: Record<string, string>, id?: string, provider?: import('../../../shared/accounts').ProfileProvider) => Record<string, string>; onStarted?: (session: AgentRunningSession, config: AgentConfig, owner: number) => void; prepareLaunch?: (session: BuiltInRunningSession, config: CLIEngineConfig, info: EngineInfo, launch: { args: string[]; env: Record<string, string> }) => void;
+    private dependencies: BotHooks & { onEventError?: () => void; /** A channel's program is about to be stopped: noted before anything is ended, so a Trace that ends mid-stop leaves where (host-health.json). */ onStopping?: (engine: string) => void; /** The person's safe commands setting (on unless false), for Gemini chats. */ safeActions?: () => boolean; onContextWindow?: (runId: string, size: number, used?: number) => void;stopDependencies?: StopDependencies; spawn?: Spawn; discover?: typeof discoverEngine; environment?: () => Record<string, string> | Promise<Record<string, string>>; profileEnvironment?: (base: Record<string, string>, id?: string, provider?: import('../../../shared/accounts').ProfileProvider) => Record<string, string>; onStarted?: (session: AgentRunningSession, config: AgentConfig, owner: number) => void; prepareLaunch?: (session: BuiltInRunningSession, config: CLIEngineConfig, info: EngineInfo, launch: { args: string[]; env: Record<string, string> }) => void;
       /**
        * Work an agent launch waits for before prepareLaunch (a project's shared memory brought up to date), started with
        * discovery. Its errors are ignored, and a launch waits at most `beforeLaunchMilliseconds` (default 3 s) for it.

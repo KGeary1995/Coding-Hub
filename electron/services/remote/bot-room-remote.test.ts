@@ -27,7 +27,7 @@ async function served() {
   const host: BotHost = {
     ready: () => true, held: () => null, deliver: async (request) => { delivered.push(request); return 'sent'; },
     prepare: async (_bot, args, stdin) => ({ file: 'claude', args: args(info), cwd: '/bots/home', env: {}, stdin }), run: () => ({ done: new Promise(() => {}), stop: () => {} }),
-    runner: () => null, memoryTitles: () => [], writeMemory: () => randomUUID(), notify: () => {}, notice: () => {}, changed: () => {},
+    runner: () => null, memoryTitles: () => [], writeMemory: () => randomUUID(), notify: () => {}, notice: () => {}, changed: () => {}, usage: () => null,
     interruptChat: (sessionId) => { interrupted.push(sessionId); return true; }, stopChat: () => {}, knownProject: (directory) => directory === app,
     tasks: { channelsFull: () => false, channelRunning: () => false, task: () => undefined, list: () => [], add: async (fields) => ({ id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: now.toISOString() }) as Task, note: () => {}, open: async () => {}, changed: () => {} },
   };

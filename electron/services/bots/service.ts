@@ -140,8 +140,8 @@ export interface BotHost {
   tailnet?(): Promise<readonly string[] | null>;
   /** Discord (discord/service.ts; docs/bots.md, section 18), when Trace has it. */
   discord?: DiscordLink;
-  /** Trace's usage records (hub/telemetry.ts), for what runs and bots used and cost; null while they cannot be kept. */
-  usage?(): Pick<TelemetryService, 'usageBetween' | 'usageOf' | 'dayCosts' | 'price'> | null;
+  /** Trace's usage records (hub/telemetry.ts), for what runs and bots used and cost; null while they cannot be kept. Required, so that Trace left without it does not compile. */
+  usage(): Pick<TelemetryService, 'usageBetween' | 'usageOf' | 'dayCosts' | 'price'> | null;
 }
 /** What the bots need of Discord: posting to a bot's channel (each checks the bot's own choices), and its channel and state to show. */
 export interface DiscordLink {
@@ -886,7 +886,7 @@ export class BotService {
    * task run has its whole channel's. Runs whose usage cannot be read are listed without it.
    */
   private withUsage(bot: Bot, runs: BotRun[]): BotRun[] {
-    const telemetry = this.host.usage?.(); if (!telemetry) return runs; const spent = new Map<string, BotRun['usage']>();
+    const telemetry = this.host.usage(); if (!telemetry) return runs; const spent = new Map<string, BotRun['usage']>();
     try {
       const chats = runs.filter((run) => run.where === 'chat' && run.startedAt && run.note !== ROOM_ASKED_NOTE);
       telemetry.usageBetween(bot.chatSessionId, chats.map((run) => ({ from: Date.parse(run.startedAt!), to: run.endedAt ? Date.parse(run.endedAt) + LAST_LINES_MS : Infinity }))).forEach((usage, index) => spent.set(chats[index].id, usage));
@@ -903,7 +903,7 @@ export class BotService {
    * usage record has, from their own. Team objectives and a lead's file reviews are not in it.
    */
   private cost(bot: Bot): BotCost {
-    const telemetry = this.host.usage?.(); if (!telemetry) throw new HubError('USAGE_UNAVAILABLE', 'Trace’s usage records cannot be read.');
+    const telemetry = this.host.usage(); if (!telemetry) throw new HubError('USAGE_UNAVAILABLE', 'Trace’s usage records cannot be read.');
     const now = this.now(); const today = localDay(now); const first = localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)); const runs = this.store.runs(bot.id);
     const costs = telemetry.dayCosts([...new Set([bot.chatSessionId, ...runs.flatMap((run) => run.where === 'task' && run.sessionId ? [run.sessionId] : [])])], first);
     for (const run of runs) if (run.usage && run.endedAt && run.usage.input + run.usage.output > 0) costs.push({ day: localDay(new Date(run.endedAt)), cost: run.usage.costUsd || null });
@@ -914,7 +914,7 @@ export class BotService {
   /** What a fresh run used, for its record: Claude Code says its cost itself, Codex's is priced at Trace's rates for the bot's model (none chosen: not known). */
   private spent(bot: Bot, result: FreshResult, at = this.now()): Pick<BotRun, 'usage'> {
     if (!result.usage) return {}; const { input, output } = result.usage; let cost = result.usage.costUsd;
-    if (cost === undefined && bot.engine.engine === 'codex' && bot.engine.model) try { cost = this.host.usage?.()?.price('codex', bot.engine.model, { input, output, cached: result.cached ?? 0 }, at) ?? undefined; } catch { /* Its tokens are kept. */ }
+    if (cost === undefined && bot.engine.engine === 'codex' && bot.engine.model) try { cost = this.host.usage()?.price('codex', bot.engine.model, { input, output, cached: result.cached ?? 0 }, at) ?? undefined; } catch { /* Its tokens are kept. */ }
     return { usage: { input, output, ...(cost ? { costUsd: cost } : {}) } };
   }
   promptFor(bot: Bot): string { const key = botMemoryKey(bot.id); let titles: string[] = []; try { titles = this.host.memoryTitles(key).slice(0, 20); } catch { /* Unreadable notes: the prompt goes without them. */ } return [this.host.skill?.(), botPrompt(bot, { key, titles })].filter(Boolean).join('\n\n'); }

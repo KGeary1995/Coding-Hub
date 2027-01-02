@@ -48,7 +48,7 @@ function setup(start = '2026-12-07T12:00:00Z') {
     run: () => ({ done: Promise.resolve(output), stop: () => {} }),
     runner: () => useRunner ? runner : null,
     memoryTitles: () => ['Shipped 1.61.0'], writeMemory: (key, title) => { notes.push({ key, title }); },
-    notify: (title, body) => { alerts.push(`${title}: ${body}`); }, botAlert: (botId, title, body) => { phone.push({ botId, title, body }); return true; }, notice: (_session, text) => { notices.push(text); }, changed: () => {},
+    notify: (title, body) => { alerts.push(`${title}: ${body}`); }, botAlert: (botId, title, body) => { phone.push({ botId, title, body }); return true; }, notice: (_session, text) => { notices.push(text); }, changed: () => {}, usage: () => null,
     tasks: {
       list: () => board.tasks, channelsFull: (replace) => board.full && !replace, channelRunning: (id) => board.running.has(id), task: (id) => board.tasks.find((task) => task.id === id),
       add: async (fields) => { const task: Task = { id: randomUUID(), ...fields, scope: ['**'], status: 'queued', verificationId: null, createdAt: clock.now.toISOString() }; board.tasks.push(task); return task; },
@@ -349,6 +349,14 @@ describe('BotService', () => {
       await env.go(0, bot.id, routine.id); await flush(); expect(env.service.store.runs(bot.id)[0].usage).toEqual({ input: 1000, output: 100, costUsd: expect.closeTo(0.00164, 9) });
       await env.service.execute({ action: 'bot-save', bot: botInput({ id: bot.id, engine: { engine: 'codex', model: '' } }) }); await env.go(60, bot.id, routine.id); await flush();
       expect(env.service.store.runs(bot.id)[1].usage).toEqual({ input: 1000, output: 100 }); expect(await env.cost(bot.id)).toEqual({ today: expect.closeTo(0.00164, 9), week: expect.closeTo(0.00164, 9), unpriced: true });
+    });
+    it('of a Codex run the background runner ended yesterday and Trace collects today is at yesterday’s price, in the week and not in today', async () => {
+      // gpt-5.6-sol cost less until 2026-12-01 (shared/model-prices.ts).
+      const env = counted(); env.clock.now = new Date(2026, 11, 1, 9); const { bot, routine } = await env.made({ engine: { engine: 'codex', model: 'gpt-5.6-sol' } }, { target: 'fresh' }); const yesterday = (minute: number) => new Date(2026, 10, 30, 23, minute).toISOString();
+      const used = { input: 1000, output: 100, cached: 400 }; const was = env.telemetry.price('codex', 'gpt-5.6-sol', used, new Date(yesterday(5)))!; expect(was).toBeGreaterThan(0); expect(env.telemetry.price('codex', 'gpt-5.6-sol', used, env.clock.now)).not.toBe(was);
+      env.runnerOn(); env.runner.fired.push({ id: randomUUID(), botId: bot.id, routineId: routine.id, at: yesterday(0), startedAt: yesterday(0), endedAt: yesterday(5), checkedAt: yesterday(0), exitCode: 0, output: ['{"type":"item.completed","item":{"type":"agent_message","text":"Checked."}}', '{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":400,"output_tokens":100}}'].join('\n') } as FiredRun);
+      await env.service.tick(); expect(await env.runs(bot.id)).toEqual([expect.objectContaining({ where: 'runner', result: 'done', endedAt: yesterday(5), usage: { input: 1000, output: 100, costUsd: was } })]);
+      expect(await env.cost(bot.id)).toEqual({ today: 0, week: was, unpriced: false });
     });
   });
 

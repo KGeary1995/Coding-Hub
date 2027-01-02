@@ -51,7 +51,7 @@ function setup() {
     deliver: (request, turn) => chats.deliver(request, turn),
     prepare: async (_bot, args, stdin) => ({ file: 'claude', args: args(info), cwd: '/bots/home', env: {}, stdin }),
     run: () => ({ done: new Promise(() => {}), stop: () => {} }),
-    runner: () => null, memoryTitles: () => [], writeMemory: () => randomUUID(), notify: () => {}, botAlert: () => true, notice: () => {}, changed: () => {},
+    runner: () => null, memoryTitles: () => [], writeMemory: () => randomUUID(), notify: () => {}, botAlert: () => true, notice: () => {}, changed: () => {}, usage: () => null,
     // PtyManager.interruptTurn: only an open turn is stopped, and its reply then ends as stopped.
     interruptChat: (sessionId, by) => { interrupted.push({ sessionId, by }); const run = runs.get(sessionId); if (!run?.turnOpen) return false; run.turnOpen = false; chats.chatEvent({ sessionId, runId: run.runId, event: { type: 'done', isError: true, error: 'STOPPED', ...(by ? { stopped: by } : {}) } }); service.chatEvent(sessionId, 'done', true); return true; },
     atTable: (sessionId) => tables.has(sessionId), stopChat: () => {}, knownProject: (directory) => directory === app,

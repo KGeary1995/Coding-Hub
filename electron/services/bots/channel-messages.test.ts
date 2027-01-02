@@ -20,7 +20,7 @@ async function setup(change: Partial<BotInput> = {}, channels: boolean | null = 
     ready: () => true, held: () => null, atTable: (id) => tables.has(id),
     deliver: async (request, turn) => { delivered.push(request); turns.push(turn); return 'sent'; },
     prepare: async (_bot, args, stdin) => ({ file: 'claude', args: args({ engine: 'claude', available: true } as EngineInfo), cwd: root, env: {}, stdin }),
-    run: () => ({ done: new Promise(() => {}), stop: () => {} }), runner: () => null, memoryTitles: () => [], writeMemory: () => {}, notify: () => {}, notice: () => {}, changed: () => {},
+    run: () => ({ done: new Promise(() => {}), stop: () => {} }), runner: () => null, memoryTitles: () => [], writeMemory: () => {}, notify: () => {}, notice: () => {}, changed: () => {}, usage: () => null,
     tasks: { channelsFull: () => false, channelRunning: () => false, task: () => undefined, list: () => [], add: async () => { throw new Error('no task'); }, note: () => {}, open: async () => {}, changed: () => {} },
   };
   const start = () => new BotService(root, host, () => clock.now); const service = start();

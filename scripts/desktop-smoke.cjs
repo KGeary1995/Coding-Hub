@@ -191,6 +191,9 @@ const WATCHDOG_MS = 8 * 60000;
     assert.equal(await mainWindow('visible'), false, 'closing the window hides it'); assert.equal(await page.evaluate(() => document.querySelectorAll('.session-tile[data-status="running"]').length), 2, 'its channels keep running');
     await mainWindow('show'); await first.locator('.xterm-helper-textarea').focus(); await page.keyboard.type('after-hiding'); await page.keyboard.press('Enter');
     await page.waitForFunction(() => window.testEvents.filter((event) => event.type === 'data').map((event) => event.data).join('').includes('ECHO:after-hiding'));
+    // The window is told whether it can be seen (electron/window-shown.ts). By a locked computer, not by hiding it, as a check's hidden window counts as seen; this fails without the power monitor's events and without the window.
+    await page.evaluate(() => { window.testShown = []; window.codingHub.onWindowShown((shown) => window.testShown.push(shown)); });
+    for (const [event, shown] of [['lock-screen', false], ['unlock-screen', true]]) { await app.evaluate(({ powerMonitor }, name) => { powerMonitor.emit(name); }, event); await page.waitForFunction((want) => window.testShown.at(-1) === want, shown); }
     // App preview (1.39.0): an address a channel prints is offered on its tile and opens beside the channels by itself, in a
     // page of its own that stays on that address; a port no channel printed is refused; a stopped app says so.
     const appServer = require('node:http').createServer((_request, response) => { response.writeHead(200, { 'Content-Type': 'text/html' }); response.end('<title>Fixture app</title><h1>Fixture app</h1>'); });
