@@ -8,7 +8,7 @@ describe('what waits out a backup', () => {
       'plugin-link', 'plugin-enable', 'plugin-remove', 'plugin-install', 'plugin-run', 'plugin-fetch', 'verification-run', 'verification-save', 'verification-delete', 'hook-save', 'hook-delete',
       'experiment-save', 'experiment-delete', 'trial-add', 'trial-delete']) expect(workbenchWrite(action), action).toBe(true);
     for (const action of ['task-list', 'task-watch', 'task-detail', 'agent-list', 'agent-browse', 'agent-fetch', 'agent-test', 'agent-models', 'agent-conversations', 'agent-draft',
-      'bot-list', 'bot-runs', 'plugin-list', 'plugin-log', 'plugin-browse', 'plugin-check', 'verification-list', 'verification-fresh', 'verification-cancel', 'hook-list', 'hook-test', 'experiment-list',
+      'bot-list', 'bot-runs', 'bot-cost', 'plugin-list', 'plugin-log', 'plugin-browse', 'plugin-check', 'verification-list', 'verification-fresh', 'verification-cancel', 'hook-list', 'hook-test', 'experiment-list',
       'backup-status', 'native-list', 'usage-today', 'remote-status']) expect(workbenchWrite(action), action).toBe(false);
   });
   it('lets the Drive folder status through: drive-status only reads it', () => {

@@ -331,6 +331,91 @@ describe('custom agents’ runs', () => {
   });
 });
 
+describe('what a chat used in a stretch of time (a bot’s runs)', () => {
+  const base = new Date(2026, 11, 20, 12).getTime(); const at = (seconds: number) => new Date(base + seconds * 1000).toISOString();
+  const open = (root: string, home: string, rates: { model: string; input: number; output: number; cacheRead: number; cacheWrite: number }[] = [{ model: 'm', input: 1, output: 10, cacheRead: 0.1, cacheWrite: 2 }]) => new TelemetryService(path.join(root, 'telemetry'), () => rates, () => {}, () => {}, home, path.join(root, 'codex'));
+  const claudeRun = (sessionId = 's') => ({ runId: randomUUID(), sessionId, engine: 'claude' as const, cwd: '/project', pid: 1 });
+  const total = (seconds: number, input: number, cached: number, output: number) => JSON.stringify({ timestamp: at(seconds), type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } } } }) + '\n';
+  const model = (name: string) => JSON.stringify({ timestamp: at(0), type: 'turn_context', payload: { model: name } }) + '\n';
+  const between = (telemetry: TelemetryService, ...stretches: [number, number][]) => telemetry.usageBetween('s', stretches.map(([from, to]) => ({ from: base + from * 1000, to: base + to * 1000 })));
+  const steps = (telemetry: TelemetryService) => Number((telemetry as unknown as { database: { prepare: (sql: string) => { get: () => { n: number } } } }).database.prepare('SELECT count(*) n FROM codex_steps').get().n);
+
+  it('is Claude Code’s replies logged then, cache included, over a restart of the chat, and nobody else’s', async () => {
+    vi.useFakeTimers({ now: base }); const { root, home, dir } = setup(); const telemetry = open(root, home); const first = claudeRun(); const second = claudeRun(); const other = claudeRun('other');
+    const line = (id: string, seconds: number) => JSON.stringify({ type: 'assistant', timestamp: at(seconds), message: { id, model: 'm', usage: { input_tokens: 100, output_tokens: 10, cache_read_input_tokens: 1000, cache_creation_input_tokens: 50 } } }) + '\n';
+    try {
+      telemetry.start(first, claude); telemetry.start(other, claude); fs.writeFileSync(path.join(dir, `${other.runId}.jsonl`), line('elsewhere', 20));
+      fs.writeFileSync(path.join(dir, `${first.runId}.jsonl`), line('before', 5) + line('one', 20)); telemetry.addSuggestion(first.runId, 'hint', { model: 'm', input: 999, output: 999, cached: 0, reasoning: null });
+      vi.advanceTimersByTime(25_000); await telemetry.end(first.runId);
+      telemetry.start(second, claude); fs.writeFileSync(path.join(dir, `${second.runId}.jsonl`), line('two', 30) + line('after', 50)); vi.advanceTimersByTime(750);
+      const [spent, none] = between(telemetry, [10, 40], [60, 70]);
+      expect(spent).toMatchObject({ input: 2300, output: 20 }); expect(spent!.costUsd).toBeCloseTo(2 * (100 + 100 + 100 + 100) / 1e6, 12); expect(none).toBeUndefined();
+      // The suggestion was asked at the chat's start, and is no part of a turn.
+      expect(between(telemetry, [-1, 4])).toEqual([undefined]);
+      // The stretches meet: each reply is in one of them, in whatever order they are asked for.
+      expect(between(telemetry, [30, 50], [5, 29.999]).map((used) => used?.output)).toEqual([20, 20]);
+      // Lines that come late count by when they were logged.
+      fs.appendFileSync(path.join(dir, `${second.runId}.jsonl`), line('late', 39)); vi.advanceTimersByTime(750); expect(between(telemetry, [10, 40])[0]).toMatchObject({ output: 30 });
+      expect(telemetry.usageOf(['s', 'other', 'nobody'])).toEqual(new Map([['s', { input: 2300 + 2300 + 1150 + 999, output: 50 + 999, costUsd: expect.any(Number) }], ['other', { input: 1150, output: 10, costUsd: expect.any(Number) }]]));
+    } finally { telemetry.close(); }
+  });
+  it('is what a Codex run’s total gained then: a report repeated counts once, and one that starts again lower never counts below nothing', async () => {
+    vi.useFakeTimers({ now: base }); const { root, home } = setup(); const telemetry = open(root, home); const run = { runId: randomUUID(), sessionId: 's', engine: 'codex' as const, cwd: '/project', pid: 1 };
+    const file = path.join(root, 'rollout.jsonl'); fs.writeFileSync(file, model('m') + total(-100, 5000, 4000, 500));
+    try {
+      // Resumed: what the thread had used before is not this run's.
+      telemetry.setResumeSource(run.runId, file, 'codex', ''); telemetry.start(run, { engine: 'codex', model: '', reasoningEffort: null } as never);
+      fs.appendFileSync(file, total(10, 6000, 4500, 600) + total(11, 6000, 4500, 600) + total(20, 7000, 5000, 650) + total(21, 7000, 5000, 650));
+      // Compacted: the total starts again lower, then passes where it was.
+      fs.appendFileSync(file, total(30, 200, 0, 10) + total(40, 7300, 5100, 700)); vi.advanceTimersByTime(750);
+      const [one, two, lower, past] = between(telemetry, [10, 19], [20, 29], [30, 39], [40, 49]);
+      // Codex's input has its cache in it: 1,000 of which 500 cached.
+      expect(one).toMatchObject({ input: 1000, output: 100 }); expect(one!.costUsd).toBeCloseTo((500 + 50 + 1000) / 1e6, 12); expect(two).toMatchObject({ input: 1000, output: 50 }); expect(lower).toBeUndefined(); expect(past).toMatchObject({ input: 300, output: 50 });
+      expect(telemetry.runUsage(run.runId)).toMatchObject({ input: 2300, output: 200, cached: 1100 }); expect(steps(telemetry)).toBe(3); await telemetry.end(run.runId);
+    } finally { telemetry.close(); }
+  });
+  it('has a day’s own price, and none where a model has no known one or the agent says only its session’s', () => {
+    vi.useFakeTimers({ now: base }); const { root, home, dir } = setup(); const telemetry = open(root, home); const run = claudeRun(); const custom = { runId: randomUUID(), sessionId: 'custom', cwd: '/project' };
+    try {
+      telemetry.start(run, claude); fs.writeFileSync(path.join(dir, `${run.runId}.jsonl`), reply('known', 100, 10, at(10)) + JSON.stringify({ type: 'assistant', timestamp: at(20), message: { id: 'unknown', model: 'nobody-lists-it', usage: { input_tokens: 5, output_tokens: 5 } } }) + '\n'); vi.advanceTimersByTime(750);
+      expect(between(telemetry, [0, 15], [16, 30])).toEqual([{ input: 100, output: 10, costUsd: expect.any(Number) }, { input: 5, output: 5 }]); expect(between(telemetry, [0, 30])).toEqual([{ input: 105, output: 15 }]);
+      expect(telemetry.dayCosts(['s'], '2026-12-20')).toEqual([{ day: '2026-12-20', cost: expect.any(Number) }, { day: '2026-12-20', cost: null }]); expect(telemetry.dayCosts(['s'], '2026-12-21')).toEqual([]);
+      telemetry.startCustom(custom, 'm', 'ACP'); telemetry.addAgentUsage(custom.runId, { tokens: { input: 7, output: 3, cached: 0, cacheWrite: 0, reasoning: null } }); telemetry.addAgentUsage(custom.runId, { cost: 0.5 });
+      expect(telemetry.usageBetween('custom', [{ from: base, to: Infinity }])).toEqual([{ input: 7, output: 3 }]); expect(telemetry.usageOf(['custom']).get('custom')).toEqual({ input: 7, output: 3, costUsd: 0.5 });
+      // Hermes Agent is priced by the model its session reports; Gemini CLI's replies are in a chat's stretch like any other's.
+      const hermes = { runId: randomUUID(), sessionId: 'hermes', cwd: '/project' }; telemetry.startCustom(hermes, 'Agent default', 'Hermes Agent', 'hermes'); telemetry.addAgentUsage(hermes.runId, { tokens: { input: 1000, output: 100, cached: 0, cacheWrite: 0, reasoning: null }, model: 'm' });
+      expect(telemetry.usageBetween('hermes', [{ from: base, to: Infinity }])[0]).toMatchObject({ input: 1000, costUsd: expect.closeTo(0.002, 9) });
+      // Rates can change with the day (rateFor, `until`): a fresh run's own count is priced by its day too.
+      expect(telemetry.price('codex', 'm', { input: 1000, output: 100, cached: 400 }, new Date(base))).toBeCloseTo((600 + 40 + 1000) / 1e6, 12); expect(telemetry.price('codex', 'nobody-lists-it', { input: 1, output: 1, cached: 0 }, new Date(base))).toBeNull();
+    } finally { telemetry.close(); }
+  });
+  it('splits a turn over midnight between the two days', () => {
+    const midnight = new Date(2026, 11, 21).getTime(); vi.useFakeTimers({ now: midnight - 60_000 }); const { root, home, dir } = setup(); const telemetry = open(root, home); const run = claudeRun();
+    try {
+      telemetry.start(run, claude); fs.writeFileSync(path.join(dir, `${run.runId}.jsonl`), reply('before', 0, 100, new Date(midnight - 1).toISOString()) + reply('after', 0, 200, new Date(midnight).toISOString())); vi.advanceTimersByTime(750);
+      expect(telemetry.usageBetween('s', [{ from: midnight - 60_000, to: midnight + 60_000 }])[0]).toMatchObject({ output: 300 });
+      expect(telemetry.dayCosts(['s'], '2026-12-20').map(({ day, cost }) => [day, Math.round(cost! * 1e6)])).toEqual([['2026-12-20', 1000], ['2026-12-21', 2000]]); expect(telemetry.dayCosts(['s'], '2026-12-21').map(({ day }) => day)).toEqual(['2026-12-21']);
+    } finally { telemetry.close(); }
+  });
+  it('removes a Codex run’s steps with the run, after 366 days', () => {
+    vi.useFakeTimers({ now: base }); const { root, home } = setup(); const run = { runId: randomUUID(), sessionId: 's', engine: 'codex' as const, cwd: '/project', pid: 1 }; const file = path.join(root, 'rollout.jsonl'); fs.writeFileSync(file, '');
+    const first = open(root, home); try { first.setResumeSource(run.runId, file, 'codex', ''); first.start(run, { engine: 'codex', model: '', reasoningEffort: null } as never); fs.appendFileSync(file, model('m') + total(5, 10, 0, 1)); vi.advanceTimersByTime(750); expect(steps(first)).toBe(1); } finally { first.close(); }
+    vi.setSystemTime(base + 365 * 86400000); const kept = open(root, home); expect(steps(kept)).toBe(1); kept.close();
+    vi.setSystemTime(base + 367 * 86400000); const gone = open(root, home); expect(steps(gone)).toBe(0); gone.close();
+  });
+  it('reads 200 runs of 20,000 replies in one go', () => {
+    vi.useFakeTimers({ now: base }); const { root, home, dir } = setup(); const telemetry = open(root, home); const run = claudeRun();
+    try {
+      telemetry.start(run, claude); fs.writeFileSync(path.join(dir, `${run.runId}.jsonl`), Array.from({ length: 20_000 }, (_, index) => reply(`r${index}`, 10, 1, at(index))).join('')); vi.advanceTimersByTime(30_000); expect(telemetry.runUsage(run.runId)!.eventCount).toBe(20_000);
+      const prepare = vi.spyOn((telemetry as unknown as { database: { prepare: (sql: string) => unknown } }).database, 'prepare'); vi.useRealTimers(); const began = performance.now();
+      const spent = between(telemetry, ...Array.from({ length: 200 }, (_, index) => [index * 100, index * 100 + 99] as [number, number])); const took = performance.now() - began;
+      expect(spent).toHaveLength(200); expect(spent.every((used) => used?.input === 1000 && used.output === 100)).toBe(true); expect(prepare).toHaveBeenCalledTimes(3);
+      // 28 ms on a Mac (2027-01-01); the limit is wide, for a slow test computer. That it is three queries however many runs there are is checked above.
+      expect(took).toBeLessThan(1000);
+    } finally { telemetry.close(); }
+  });
+});
+
 describe('run totals', () => {
   it('follow new usage and changed rates without reading every row again', () => {
     vi.useFakeTimers(); const { root, home, dir } = setup(); const run = { runId: randomUUID(), sessionId: 's', engine: 'claude' as const, cwd: '/project', pid: 1 };

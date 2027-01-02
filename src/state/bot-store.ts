@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { BotData, BotRun, BotSaved, BotTeamCopies, BotView } from '../../shared/bots';
+import type { BotCost, BotData, BotRun, BotSaved, BotTeamCopies, BotView } from '../../shared/bots';
 import type { BotLearningRequest, BotLearningView } from '../../shared/bot-learning';
 import { botTeamKey, botTeams, type BotTeam } from '../../shared/bot-teams';
 import { workbench, workbenchAsk } from '../runtime/workbench';
@@ -84,6 +84,8 @@ export async function loadBotRuns(botId: string) {
   try { const runs = await workbench<BotRun[]>({ action: 'bot-runs', botId }); useBotStore.setState((state) => ({ runs: { ...state.runs, [botId]: runs } })); return runs; }
   catch (error) { useBotStore.setState({ error: (error as Error).message }); return null; }
 }
+/** What a bot's work cost, for its Runs sheet; undefined when Trace cannot say: the sheet then has no such line, and its runs are listed all the same. */
+export async function botCost(botId: string): Promise<BotCost | undefined> { try { return await workbench<BotCost>({ action: 'bot-cost', botId }); } catch { return undefined; } }
 /**
  * A choice about what a bot learned (approve, dismiss, undo, a skill saved or set aside): its answer is the bot's list, and
  * the bots are read again. Gives the bots that read answered with (the store's own may be older: a list answered out of

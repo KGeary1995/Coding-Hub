@@ -158,7 +158,7 @@ Each run's hook URL carries a 32-byte secret, checked with `timingSafeEqual`.
 
 ### Usage and context
 
-`electron/services/hub/telemetry.ts` turns transcript events into `UsageRecord`s, deduplicated by message ID and stored in `telemetry/usage.db` for 366 days. The database runs in WAL mode with `PRAGMA synchronous=NORMAL`: after a power cut the last few records may be lost, and the next start reads them again from the CLI's logs.
+`electron/services/hub/telemetry.ts` turns transcript events into `UsageRecord`s, deduplicated by message ID and stored in `telemetry/usage.db` for 366 days. Codex logs one running total per run, so what each of its reports added is kept beside it (`codex_steps`), for what one turn used ([bots.md](bots.md), section 2). The database runs in WAL mode with `PRAGMA synchronous=NORMAL`: after a power cut the last few records may be lost, and the next start reads them again from the CLI's logs.
 
 **Context (`UsageRecord.context`):**
 - **Codex** reports its window: `{ used, limit }` drives the percentage, the limit state (80% or more) and budgets.

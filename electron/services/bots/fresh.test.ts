@@ -61,7 +61,7 @@ describe('a routine’s fresh run', () => {
   it('reads Claude Code’s result and Codex’s answer, usage and failures', () => {
     expect(readFresh('claude', '{"type":"result","subtype":"success","is_error":false,"result":"Fine.","usage":{"input_tokens":3,"cache_read_input_tokens":7,"output_tokens":2},"total_cost_usd":0.002}\n', '', 0)).toEqual({ text: 'Fine.', error: null, limited: false, usage: { input: 10, output: 2, costUsd: 0.002 } });
     const codex = ['{"type":"thread.started","thread_id":"t"}', '{"type":"item.completed","item":{"type":"agent_message","text":"Checked."}}', '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":50,"output_tokens":9}}'].join('\n');
-    expect(readFresh('codex', codex, '', 0)).toEqual({ text: 'Checked.', error: null, limited: false, usage: { input: 100, output: 9 } });
+    expect(readFresh('codex', codex, '', 0)).toEqual({ text: 'Checked.', error: null, limited: false, usage: { input: 100, output: 9 }, cached: 50 });
     expect(readFresh('codex', '{"type":"turn.failed","error":{"message":"stream error: 429 Too Many Requests"}}', '', 1)).toMatchObject({ text: null, limited: true });
     expect(readFresh('claude', '', 'Error: not logged in\n', 1)).toMatchObject({ text: null, error: 'Error: not logged in', limited: false });
   });

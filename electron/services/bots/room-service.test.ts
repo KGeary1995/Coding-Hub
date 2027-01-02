@@ -107,6 +107,13 @@ describe('scheduled read-only panels', () => {
     }
   });
 
+  it('keeps what each review’s turn used and cost, one that failed too', async () => {
+    const env = await scheduled(); commit(env); let calls = 0;
+    env.host.run = () => ({ done: Promise.resolve({ output: JSON.stringify({ type: 'result', result: 'REPORT: study.md:1 | verified the first line', is_error: ++calls === 2, usage: { input_tokens: 3, output_tokens: 2 }, total_cost_usd: 0.002 }), exitCode: 0, timedOut: false, stderr: '' }), stop: vi.fn() });
+    await env.send(command); await env.service.tick(); const turns = () => env.service.store.bots().flatMap((bot) => env.service.store.runs(bot.id)).filter((run) => run.where === 'fresh' && run.result !== 'running');
+    await vi.waitFor(() => expect(turns().length).toBeGreaterThanOrEqual(2), { timeout: 4000 }); expect(new Set(turns().map((run) => run.result))).toEqual(new Set(['done', 'failed'])); for (const run of turns()) expect(run.usage).toEqual({ input: 3, output: 2, costUsd: 0.002 });
+  });
+
   it('starts a review whose minute passed in a brief wake once the computer stays awake, that day only and once', async () => {
     for (const [back, runs] of [[new Date(2026, 11, 15, 9, 1, 20), 1], [new Date(2026, 11, 15, 16, 30), 1], [new Date(2026, 11, 16, 8, 0), 0]] as const) {
       const env = await scheduled(); commit(env); let awake = false; env.host.settled = () => awake; let starts = 0; env.host.panelRevision = async () => { starts++; return null; };

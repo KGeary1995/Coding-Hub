@@ -4,7 +4,7 @@ import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { ChatImage, StopBy } from '../../../shared/chat';
-import { botMemoryKey, botPrompt, LEVEL_ORDER, MAX_BOTS, MAX_RUN_EXTRA, REMOVE_UNDO_MS, routineHead, routineMessage, type Bot, type BotInput, type BotLevel, type BotChatRequest, type BotData, type BotRun, type BotSaved, type BotTeamCopies, type DailyPanel, type BotTeamRecord, type BotView, type Routine } from '../../../shared/bots';
+import { botMemoryKey, botPrompt, LEVEL_ORDER, MAX_BOTS, MAX_RUN_EXTRA, REMOVE_UNDO_MS, routineHead, routineMessage, type Bot, type BotInput, type BotLevel, type BotChatRequest, type BotCost, type BotData, type BotRun, type BotSaved, type BotTeamCopies, type DailyPanel, type BotTeamRecord, type BotView, type Routine } from '../../../shared/bots';
 import { BOT_ROLE_IDS, botRole, DEFAULT_ROLE, freeColor, LEAD_ROLE, nameKey, roleBot, type BotRoleId, type RoleEngine } from '../../../shared/bot-roles';
 import { botLabels, teamKey, teamLabel, teamNames } from '../../../shared/bot-teams';
 import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
@@ -19,6 +19,8 @@ import type { ScheduledRunRequest } from '../../../shared/remote';
 import type { ChannelConfig } from '../../../shared/types';
 import { MAX_CHANNELS } from '../../../shared/schemas';
 import type { Task } from '../../../shared/workbench';
+import { localDay } from '../../../shared/hub';
+import type { TelemetryService } from '../hub/telemetry';
 import { HubError } from '../cli/engine-adapter';
 import type { SpawnRequest } from '../runner/protocol';
 import type { NoticeResult, RunnerNotice } from '../runner/notice';
@@ -138,6 +140,8 @@ export interface BotHost {
   tailnet?(): Promise<readonly string[] | null>;
   /** Discord (discord/service.ts; docs/bots.md, section 18), when Trace has it. */
   discord?: DiscordLink;
+  /** Trace's usage records (hub/telemetry.ts), for what runs and bots used and cost; null while they cannot be kept. */
+  usage?(): Pick<TelemetryService, 'usageBetween' | 'usageOf' | 'dayCosts' | 'price'> | null;
 }
 /** What the bots need of Discord: posting to a bot's channel (each checks the bot's own choices), and its channel and state to show. */
 export interface DiscordLink {
@@ -208,6 +212,7 @@ export const botRequestSchema = z.discriminatedUnion('action', [
   // `extra`: a line the window adds after the instruction for this run only (the New bot wizard's first run); the person's own words, so not fenced.
   z.object({ action: z.literal('bot-run-now'), botId: z.uuid(), routineId: z.uuid(), docker: z.literal(true).optional(), extra: z.string().trim().min(1).max(MAX_RUN_EXTRA).optional() }).strict(),
   z.object({ action: z.literal('bot-runs'), botId: z.uuid() }).strict(),
+  z.object({ action: z.literal('bot-cost'), botId: z.uuid() }).strict(),
   // Teams (docs/bots.md, section 21). A team is named by its project folder; only bot-team-add takes one that has no team yet, and checks it is a project Trace knows.
   z.object({ action: z.literal('bot-team-add'), directory: folderText, start: z.union([z.enum(['lead', 'empty']), z.object({ like: folderText }).strict()]), engine: roleEngine.optional() }).strict(),
   z.object({ action: z.literal('bot-team-copies'), directories: z.array(folderText).max(MAX_ASKED_FOLDERS) }).strict(),
@@ -241,6 +246,10 @@ const learningRequest = (request: z.infer<typeof botRequestSchema>): request is 
 export const webhookPath = (routineId: string) => `/api/bot-hook/${routineId}`;
 /** A run the runner was making when it went away (a reboot, a crash): it keeps its records only in memory, so nothing else ends it. */
 export const RUNNER_LOST_NOTE = 'Interrupted: the background runner stopped while it ran.';
+/** A lead's routine put in its Team room (leadRoutine): a record of asking, with no turn of its own in the chat. */
+const ROOM_ASKED_NOTE = 'Asked of the team in its Team room, where the work and its result are.';
+/** How long after a chat's reply ended its agent may still log what that reply used (not seen to take longer than a moment; the next run of the chat cuts it short). */
+const LAST_LINES_MS = 2_000;
 const ROOM_PAUSED_NOTE = 'Skipped: the team that asked for this was paused.';
 export const LOST_SECRET_NOTE = 'Refused a web request: this routine’s secret can’t be read on this computer. Make a new secret.';
 export const TEST_GAP_MS = 5_000; export const TESTS_PER_HOUR = 20; const TEST_HOUR_MS = 3_600_000;
@@ -870,9 +879,47 @@ export class BotService {
       void this.pump().catch(() => {});
     } catch { /* Not handed off: the run itself is recorded. */ }
   }
+  /**
+   * The bot's runs with what those in its chat, and in a task's channel, used and cost (docs/bots.md, section 2), worked out
+   * from Trace's usage records each time: nothing waits for an agent's last lines, and nothing more is saved. A chat run has
+   * what the chat used from its start to its end, never past the chat's next run; one still going, what it used so far. A
+   * task run has its whole channel's. Runs whose usage cannot be read are listed without it.
+   */
+  private withUsage(bot: Bot, runs: BotRun[]): BotRun[] {
+    const telemetry = this.host.usage?.(); if (!telemetry) return runs; const spent = new Map<string, BotRun['usage']>();
+    try {
+      const chats = runs.filter((run) => run.where === 'chat' && run.startedAt && run.note !== ROOM_ASKED_NOTE);
+      telemetry.usageBetween(bot.chatSessionId, chats.map((run) => ({ from: Date.parse(run.startedAt!), to: run.endedAt ? Date.parse(run.endedAt) + LAST_LINES_MS : Infinity }))).forEach((usage, index) => spent.set(chats[index].id, usage));
+    } catch { /* Listed without it. */ }
+    try {
+      const channels = telemetry.usageOf(runs.flatMap((run) => run.where === 'task' && run.sessionId ? [run.sessionId] : []));
+      for (const run of runs) if (run.where === 'task' && run.sessionId) spent.set(run.id, channels.get(run.sessionId));
+    } catch { /* Listed without it. */ }
+    return runs.map((run) => { const usage = run.usage ?? spent.get(run.id); return usage ? { ...run, usage } : run; });
+  }
+  /**
+   * What the bot's work cost today and in the last 7 local days, as an estimate: its chat and its task runs' channels from
+   * Trace's usage records, whoever wrote there, so a run in the chat counts once; its fresh and background runs, which no
+   * usage record has, from their own. Team objectives and a lead's file reviews are not in it.
+   */
+  private cost(bot: Bot): BotCost {
+    const telemetry = this.host.usage?.(); if (!telemetry) throw new HubError('USAGE_UNAVAILABLE', 'Trace’s usage records cannot be read.');
+    const now = this.now(); const today = localDay(now); const first = localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)); const runs = this.store.runs(bot.id);
+    const costs = telemetry.dayCosts([...new Set([bot.chatSessionId, ...runs.flatMap((run) => run.where === 'task' && run.sessionId ? [run.sessionId] : [])])], first);
+    for (const run of runs) if (run.usage && run.endedAt && run.usage.input + run.usage.output > 0) costs.push({ day: localDay(new Date(run.endedAt)), cost: run.usage.costUsd || null });
+    const total: BotCost = { today: 0, week: 0, unpriced: false };
+    for (const { day, cost } of costs) { if (day < first) continue; if (cost === null) total.unpriced = true; else { total.week += cost; if (day === today) total.today += cost; } }
+    return total;
+  }
+  /** What a fresh run used, for its record: Claude Code says its cost itself, Codex's is priced at Trace's rates for the bot's model (none chosen: not known). */
+  private spent(bot: Bot, result: FreshResult, at = this.now()): Pick<BotRun, 'usage'> {
+    if (!result.usage) return {}; const { input, output } = result.usage; let cost = result.usage.costUsd;
+    if (cost === undefined && bot.engine.engine === 'codex' && bot.engine.model) try { cost = this.host.usage?.()?.price('codex', bot.engine.model, { input, output, cached: result.cached ?? 0 }, at) ?? undefined; } catch { /* Its tokens are kept. */ }
+    return { usage: { input, output, ...(cost ? { costUsd: cost } : {}) } };
+  }
   promptFor(bot: Bot): string { const key = botMemoryKey(bot.id); let titles: string[] = []; try { titles = this.host.memoryTitles(key).slice(0, 20); } catch { /* Unreadable notes: the prompt goes without them. */ } return [this.host.skill?.(), botPrompt(bot, { key, titles })].filter(Boolean).join('\n\n'); }
 
-  async execute(input: unknown): Promise<BotData | BotSaved | BotRun[] | BotLearningView | BotRoomView | BotTeamCopies> {
+  async execute(input: unknown): Promise<BotData | BotSaved | BotRun[] | BotCost | BotLearningView | BotRoomView | BotTeamCopies> {
     // Said as a sentence the room can show, not as the schema's "text: Too big".
     const sent = input as { action?: unknown; text?: unknown } | null;
     if (sent?.action === 'bot-room-send' && typeof sent.text === 'string' && sent.text.trim().length > MAX_ROOM_TEXT) throw new HubError('ROOM_TOO_LONG', `This message is ${(sent.text.trim().length - MAX_ROOM_TEXT).toLocaleString('en')} characters over the ${MAX_ROOM_TEXT.toLocaleString('en')} a team room message can hold (a bot’s name before it counts too). Shorten it and send it again.`);
@@ -887,7 +934,8 @@ export class BotService {
     if (request.action === 'bot-room-send') return this.roomSend(request.directory, request.text);
     if (request.action === 'bot-room-stop') return this.roomStop(request.directory, request.botId, request.work);
     if (learningRequest(request)) return this.learn(request);
-    if (request.action === 'bot-runs') { this.store.bot(request.botId); return this.store.runs(request.botId).slice().reverse(); }
+    if (request.action === 'bot-runs') return this.withUsage(this.store.bot(request.botId), this.store.runs(request.botId)).reverse();
+    if (request.action === 'bot-cost') return this.cost(this.store.bot(request.botId));
     if (request.action === 'bot-save') {
       // A profile that is not one of this computer's is refused before anything is saved.
       if (request.profile) { try { const engine = request.bot.engine; if (engine.engine === 'custom' && engine.agent !== 'hermes') throw new Error(); this.host.claudeHome?.(request.profile, engine.engine === 'custom' ? 'hermes' : engine.engine); } catch { throw new HubError('PROFILE_NOT_FOUND', 'That account is not on this computer any more. Choose another in Account, or add it in Settings → Accounts.'); } }
@@ -1619,7 +1667,7 @@ export class BotService {
     this.dispatchPanel(teamId, panel, members, state.targets, evidence);
   }
 
-  private async validatePanelReply(botId: string, active: Active, run: BotRun, reply: string) {
+  private async validatePanelReply(botId: string, active: Active, run: BotRun, reply: string, spent: Pick<BotRun, 'usage'> = {}) {
     const room = active.room!;
     let error = '';
     try {
@@ -1637,7 +1685,7 @@ export class BotService {
     } catch (e) { error = e instanceof HubError ? e.message : 'Panel verification failed.'; }
     if (this.active.get(botId) !== active) return;
     this.finish({ id: run.id, botId, routineId: run.routineId, at: new Date(run.at), fired: run.trigger, details: null, manual: false, room },
-      { result: error ? 'failed' : 'done', note: error || 'Panel reply received.', summary: reply }, false);
+      { result: error ? 'failed' : 'done', note: error || 'Panel reply received.', summary: reply, ...spent }, false);
     this.host.changed();
   }
 
@@ -1731,7 +1779,7 @@ export class BotService {
       // Both lines in one write: the room never has the note without the request.
       const [, request] = this.rooms.post(record.id, { kind: 'note', botId: bot.id, text: clip(`${bot.name}’s routine “${routine.name}” asks the team (${item.fired}):`, 2000) }, { kind: 'person', text: ask, ask, to: [] });
       const at = this.queue.indexOf(item); if (at >= 0) this.queue.splice(at, 1);
-      this.finish(item, { result: 'done', startedAt: this.now().toISOString(), where: 'chat', note: 'Asked of the team in its Team room, where the work and its result are.' }, false);
+      this.finish(item, { result: 'done', startedAt: this.now().toISOString(), where: 'chat', note: ROOM_ASKED_NOTE }, false);
       this.roomAsk(record.id, bot, request, ask, { routing: true, ...(item.manual ? {} : { scheduled: true as const }) }, true);
       return true;
     } catch { return false; }
@@ -2278,7 +2326,7 @@ export class BotService {
         const failed = timedOut || exitCode !== 0 || result.error || !result.text;
         this.finish(item, { result: failed ? 'failed' : 'done', note: timedOut ? 'Docker run timed out.' : failed ?
           'Docker run failed. Check the sandbox sign-in and image.' : 'Finished in Docker. The project copy was discarded.',
-          ...(result.text ? { summary: result.text } : {}), ...(result.usage ? { usage: result.usage } : {}) }, false);
+          ...(result.text ? { summary: result.text } : {}), ...this.spent(bot, result) }, false);
       }).catch(() => { if (mine()) this.finish(item, { result: 'failed', note: 'Could not read the Docker run.' }, false); }).finally(sandbox.dispose);
     } catch (error) { await sandbox.dispose(); throw error; }
   }
@@ -2316,10 +2364,10 @@ export class BotService {
     void child.done.then(async ({ output, stderr, exitCode, timedOut }) => {
       if (this.active.get(bot.id) !== active) return;
       const result = readFresh(engine, output, stderr, exitCode);
-      const run = this.store.runs(bot.id).find((entry) => entry.id === item.id);
+      const run = this.store.runs(bot.id).find((entry) => entry.id === item.id); const spent = this.spent(current, result);
       if (!run || timedOut || exitCode !== 0 || result.error || result.denied || !result.text || result.text.length >= MAX_ROOM_TEXT) {
-        this.finish(item, { result: 'failed', note: timedOut ? 'Daily review timed out.' : 'Daily review failed or returned incomplete evidence.' }, false);
-      } else await this.validatePanelReply(bot.id, active, run, result.text);
+        this.finish(item, { result: 'failed', note: timedOut ? 'Daily review timed out.' : 'Daily review failed or returned incomplete evidence.', ...spent }, false);
+      } else await this.validatePanelReply(bot.id, active, run, result.text, spent);
     }).catch(() => {
       if (this.active.get(bot.id) === active) this.finish(item, { result: 'failed', note: 'Daily review could not be verified.' }, false);
     }).finally(cleanup);
@@ -2384,7 +2432,8 @@ export class BotService {
     if (item.room?.dailyId) return this.dailyTurn(item, bot, message);
     if (where === 'chat') {
       this.delivering++;
-      let answer: 'sent' | 'held' | 'full';
+      // Its start, should it go: no later than its message, so nothing of its reply is from before it (withUsage).
+      let answer: 'sent' | 'held' | 'full'; const startedAt = this.now().toISOString();
       // The chat opens at its own level; the routine's turn runs at the routine level at most (an event must not drive a turn at Full access).
       // A room request the person sent this bot is theirs, as if typed in the chat: at the bot's own level, and never above it (the cap holds it there whatever the chat was set to).
       // One a lead handed on runs lower (roomLevel): a bot chose it and wrote its note.
@@ -2409,7 +2458,7 @@ export class BotService {
         if (item.room?.panel) this.stopRoomTurn(bot, item.id);
       });
       this.active.set(bot.id, { runId: item.id, where, sessionId: bot.chatSessionId, timer, untrusted, chain, ...(reviewTeam?.projectChecks ? { projectCheck: 'available' as const } : {}), ...(item.room ? { room: item.room } : {}) });
-      this.record(item, { result: 'running', where, startedAt: this.now().toISOString(), note: 'Sent to the bot’s chat.' }); this.host.changed(); return;
+      this.record(item, { result: 'running', where, startedAt, note: 'Sent to the bot’s chat.' }); this.host.changed(); return;
     }
     this.queue.splice(this.queue.indexOf(item), 1);
     const engine = bot.engine.engine as 'claude' | 'codex';
@@ -2637,7 +2686,7 @@ export class BotService {
     if (result.limited) { this.store.changeRoutine(bot.id, routine.id, (current) => ({ ...current, pausedUntil: new Date(this.now().getTime() + RATE_LIMIT_PAUSE_MS).toISOString() })); }
     const failed = timedOut || Boolean(result.error) || !result.text;
     const note = timedOut ? `Stopped after ${bot.budgets.minutesPerRun} minutes.` : result.limited ? `Rate limited: ${result.error}. The routine waits an hour.` : result.error ? `Failed: ${result.error}` : result.text ? 'Done.' : 'It ended without an answer.';
-    this.finish(queued, { result: result.limited ? 'limited' : failed ? 'failed' : 'done', note, ...(result.text ? { summary: result.text } : {}), ...(result.usage ? { usage: result.usage } : {}) }, { reply: result.ending ?? result.text, denied: Boolean(result.denied), untrusted, ...(closedAt ? { closedAt } : {}) });
+    this.finish(queued, { result: result.limited ? 'limited' : failed ? 'failed' : 'done', note, ...(result.text ? { summary: result.text } : {}), ...this.spent(bot, result, closedAt ? new Date(closedAt) : undefined) }, { reply: result.ending ?? result.text, denied: Boolean(result.denied), untrusted, ...(closedAt ? { closedAt } : {}) });
     // Its lessons (docs/bots.md, section 12): from the answer's end, which `text` may have cut; clean when done with no declined approval.
     if (!failed && !result.limited) { this.learned(bot, routine, { id: item.id, at: item.at.toISOString() }, result.ending ?? result.text, !result.denied, untrusted); this.handOff(bot.id, routine.id, item.id, result.ending ?? result.text, chainOfItem(queued), untrusted); }
     if (result.text) {

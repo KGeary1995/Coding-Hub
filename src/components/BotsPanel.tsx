@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
 import { FolderOpen, MessageSquare, Play, Plug, Plus, Sparkles, Trash2, X } from 'lucide-react';
-import { BOT_COLORS, BOT_HOOK_PORT, botColorName, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotView, type GitHubEvent, type Routine, type RoutineInput, type BotSkill } from '../../shared/bots';
+import { BOT_COLORS, BOT_HOOK_PORT, botColorName, botHasChat, botTone, GITHUB_EVENT_NAMES, GITHUB_EVENTS, routineTargets, type BotCost, type BotData, type BotEngine, type RoutineTarget, type BotInput, type BotLevel, type BotRun, type BotView, type GitHubEvent, type Routine, type RoutineInput, type BotSkill } from '../../shared/bots';
 import { learnedParts, type BotLearningView, type LearnedItem } from '../../shared/bot-learning';
 import { cronOf, describeCron, localZone, nextCron, parseCron, pickOf, validZone, zoneChoices, zoneCity, zoneLabel, type CronPick } from '../../shared/cron';
 import { ConfirmStep } from './ConfirmStep';
@@ -191,6 +191,15 @@ export function newBotKey(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKe
 }
 /** Tokens as people read them: 21,400, not 21400. */
 export const tokenWords = (count: number) => `${count.toLocaleString('en')} tokens`;
+/** What a run used: its tokens, its cost where there is a known price (never as $0.000), and, for a task run or one still going, what that counts. */
+export const usageWords = (run: Pick<BotRun, 'usage' | 'where' | 'result'>) => { const usage = run.usage; if (!usage) return '';
+  return `${tokenWords(usage.input + usage.output)}${usage.costUsd ? `, ${usage.costUsd < 0.001 ? 'under $0.001' : `$${usage.costUsd.toFixed(3)}`}` : ''}${run.where === 'task' ? ' (its whole channel)' : run.result === 'running' ? ' so far' : ''}`; };
+/** The Runs sheet's line: what the bot's work cost (docs/bots.md, section 2), said to be an estimate; an amount of nothing is a word, and work with no price is never $0.00. */
+export function costWords({ today, week, unpriced }: BotCost): string {
+  if (!week) return unpriced ? 'Estimated cost: not known, as its work has no known price.' : 'No use in the last 7 days.';
+  const money = (amount: number) => !amount ? 'nothing' : amount < 0.01 ? 'less than $0.01' : `$${amount.toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `Estimated cost: ${money(today)} today, ${money(week)} in the last 7 days, its chat included.${unpriced ? ' Work with no known price is left out.' : ''}`;
+}
 
 /**
  * What fired a run, as the person reads it. The host records a late scheduled run's time in UTC ("schedule, catching up
@@ -205,16 +214,17 @@ export const runName = (bot: Pick<BotView, 'routines' | 'handoff' | 'roomRoutine
  * A bot's runs, newest first, in its sheet: each with its result as a badge, when and why it ran, Trace's note, its answer,
  * and, for one that failed, was rate limited or was missed, Run again and Open chat. Several routines: a filter by routine.
  */
-export function RunsList({ bot, runs, busy, pausedAll, held, error, onClose, onRunAgain, onOpenChat }: { bot: BotView; runs: BotRun[]; busy: boolean; pausedAll: boolean; /** Why Run again is off for this bot (it or its team is paused); none when it may run. */ held?: string; error?: string; onClose: () => void; onRunAgain: (routineId: string) => void; onOpenChat: () => void }) {
+export function RunsList({ bot, runs, cost, busy, pausedAll, held, error, onClose, onRunAgain, onOpenChat }: { bot: BotView; runs: BotRun[]; /** What its work cost (`bot-cost`); none while it is not known: no line. */ cost?: BotCost; busy: boolean; pausedAll: boolean; /** Why Run again is off for this bot (it or its team is paused); none when it may run. */ held?: string; error?: string; onClose: () => void; onRunAgain: (routineId: string) => void; onOpenChat: () => void }) {
   const [only, setOnly] = useState(''); const shown = only ? runs.filter((run) => run.routineId === only) : runs;
   const name = (run: BotRun) => runName(bot, run);
   return <section className="bot-editor bot-sheet-form" aria-label={`Runs of ${bot.name}`}>
     <SheetHead title={`Runs · ${bot.name}`} bot={bot} onClose={onClose} />
     <div className="bot-sheet-body">
+      {cost && <p className="ui-hint">{costWords(cost)}</p>}
       {bot.routines.length > 1 && <label className="ui-field bot-runs-filter">Show<select aria-label="Runs of routine" value={only} onChange={(e) => setOnly(e.target.value)}><option value="">Every routine</option>{bot.routines.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
       {!shown.length ? <p className="ui-hint">No runs yet.</p> : <ul className="ui-list bot-runs">{shown.map((run) => { const again = ['failed', 'limited', 'missed'].includes(run.result); const routine = bot.routines.some((item) => item.id === run.routineId); return <li key={run.id} className="ui-row"><span className="ui-row-main">
         <strong className="bot-run-title">{name(run)} <span className={`ui-badge ${RESULT_TONE[run.result]}`}>{RESULT[run.result]}</span></strong>
-        <small>{when(run.startedAt ?? run.at)} · {firedWords(run.trigger)}{run.where ? ` · ${run.where === 'runner' ? 'in the background runner' : WHERE_SHORT[run.where]}` : ''}{run.usage ? ` · ${tokenWords(run.usage.input + run.usage.output)}${run.usage.costUsd !== undefined ? `, $${run.usage.costUsd.toFixed(3)}` : ''}` : ''}</small>
+        <small>{when(run.startedAt ?? run.at)} · {firedWords(run.trigger)}{run.where ? ` · ${run.where === 'runner' ? 'in the background runner' : WHERE_SHORT[run.where]}` : ''}{run.usage ? ` · ${usageWords(run)}` : ''}</small>
         {run.note && <small className={run.result === 'failed' || run.result === 'limited' ? 'error-message' : 'ui-hint'}>{run.note}</small>}
         {run.summary && <details><summary>Answer</summary><p className="bot-run-summary">{run.summary}</p></details>}
         {again && (routine || botHasChat(bot.engine.engine)) && <span className="bot-pick-actions">

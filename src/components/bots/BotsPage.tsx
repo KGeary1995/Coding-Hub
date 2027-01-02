@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { popOutBots, useBotWindow, botsWindow } from '../../state/bot-window';
 import { ExternalLink, PanelTopClose, Bot as BotIcon, MessagesSquare, Pause, Play, Plus, Users } from 'lucide-react';
 import { BOT_CHAT_LIMIT } from '../../../shared/bot-chat';
-import { BOT_HOOK_PORT, routineTargets, type BotData, type BotEngine, type BotSaved, type BotSkill, type BotView, type Routine } from '../../../shared/bots';
+import { BOT_HOOK_PORT, routineTargets, type BotCost, type BotData, type BotEngine, type BotRun, type BotSaved, type BotSkill, type BotView, type Routine } from '../../../shared/bots';
 import type { BotLearningRequest, LearnedItem } from '../../../shared/bot-learning';
 import type { DiscordView } from '../../../shared/bot-discord';
 import { workbench } from '../../runtime/workbench';
@@ -11,7 +11,7 @@ import { jumpToChannel } from '../shell/StatusBar';
 import { useAgentStore } from '../../state/agent-store';
 import { botTeamKey, botTeams, OWN_TEAM, teamKey, type BotTeam } from '../../../shared/bot-teams';
 import { sameFolder } from '../../../shared/channel-name';
-import { botAct, botAsk, botLearn, botRunNow, loadBotLearned, loadBotRuns, refreshBots, selectBot, selectTeam, setBotData, shownBots, teamCopies, useBotStore, watchBots } from '../../state/bot-store';
+import { botAct, botAsk, botCost, botLearn, botRunNow, loadBotLearned, loadBotRuns, refreshBots, selectBot, selectTeam, setBotData, shownBots, teamCopies, useBotStore, watchBots } from '../../state/bot-store';
 import { useEngineUse } from '../../state/engine-use';
 import { showNotice } from '../../state/page-notice';
 import { openSettings } from '../../state/settings-section';
@@ -56,6 +56,18 @@ export function teamlessProjects(cards: readonly { directory: string | null; nam
 /** The team a saved bot is in now, when its save moved it (its folder was changed in All settings): the page follows it there. None when it stayed. */
 export const movedTeam = (before: Pick<BotView, 'folder' | 'teamDirectory'> | undefined, after: Pick<BotView, 'folder' | 'teamDirectory'> | undefined) => before && after && botTeamKey(before) !== botTeamKey(after) ? botTeamKey(after) : null;
 
+/** After a run ends, its agent's last lines are still being read, for 2 seconds (LAST_LINES_MS, bots/service.ts): its runs are read once more when they are in. */
+const LINES_IN_MS = 3_000;
+/** What the bot whose Runs sheet is open cost, read each time its runs are; kept with whose it is, so another bot's is never shown. Undefined while not known. */
+export function useBotCost(botId: string | null, runs: BotRun[] | undefined): BotCost | undefined {
+  const [read, setRead] = useState<{ bot: string; cost?: BotCost } | null>(null);
+  useEffect(() => {
+    if (!botId || !runs) return; let live = true; void botCost(botId).then((cost) => { if (live) setRead({ bot: botId, cost }); });
+    const now = Date.now(); const fresh = runs.some((run) => run.endedAt && Math.abs(now - Date.parse(run.endedAt)) < LINES_IN_MS); const timer = fresh ? setTimeout(() => void loadBotRuns(botId), LINES_IN_MS) : undefined;
+    return () => { live = false; clearTimeout(timer); };
+  }, [botId, runs]);
+  return read && read.bot === botId ? read.cost : undefined;
+}
 /**
  * Bots (docs/bots.md, sections 6 and 20): a team for each project, drawn from the bots themselves (BotTeams.tsx), with
  * the bots in the window's store (state/bot-store.ts). The host keeps the bots, the clock and the runs
@@ -81,6 +93,7 @@ export function BotsPage() {
   const [secret, setSecret] = useState<BotSaved['secret'] | null>(null); const [sendSecret, setSendSecret] = useState<BotSaved['sendSecret'] | null>(null);
   /** The bot whose runs are open in the sheet, and Delete bot's question in the settings sheet. */
   const [runsOf, setRunsOf] = useState<string | null>(null); const [removing, setRemoving] = useState(false);
+  const cost = useBotCost(runsOf, runsOf ? allRuns[runsOf] : undefined);
   /** The dialogs of section 21: Add a bot (to the team with that key), Add a team, Copy to a team (the bot with that id). */
   const [dialog, setDialog] = useState<{ kind: 'bot' | 'remove' | 'inbox'; team: string } | { kind: 'team'; copies: string[] } | { kind: 'copy'; bot: string } | null>(null);
   /** Which unreadable record file the person is being asked about, before it is started again. */
@@ -204,7 +217,7 @@ export function BotsPage() {
     {routine && <BotSheet busy={busy} onClose={() => setRoutine(null)}><RoutineEditor form={routine.form} engine={routine.engine} hook={data.webhook} setForm={(form) => setRoutine({ ...routine, form })} busy={busy} error={error} onSave={(run) => void saveRoutine(run)} onCancel={() => setRoutine(null)}
       bot={routineBot} canRun={!data.pausedAll && routineBot?.state !== 'paused'} held={routineBot ? pausedNote(routineBot, data.pausedAll) || undefined : undefined}
       fallback={data.bots.find((item) => item.id === routine.botId)?.webhook?.shown} onTest={() => routine.form.id ? hookTest(routine.botId, routine.form.id) : Promise.resolve(null)} onSecret={() => { if (routine.form.id) hookSecret(routine.botId, routine.form.id); }} /></BotSheet>}
-    {runsBot && <BotSheet onClose={() => setRunsOf(null)}><RunsList bot={runsBot} runs={allRuns[runsBot.id] ?? []} busy={busy} pausedAll={data.pausedAll} held={pausedNote(runsBot, data.pausedAll) || undefined} error={error} onClose={() => setRunsOf(null)}
+    {runsBot && <BotSheet onClose={() => setRunsOf(null)}><RunsList bot={runsBot} runs={allRuns[runsBot.id] ?? []} cost={cost} busy={busy} pausedAll={data.pausedAll} held={pausedNote(runsBot, data.pausedAll) || undefined} error={error} onClose={() => setRunsOf(null)}
       onRunAgain={(routineId) => void botRunNow(runsBot.id, routineId)} onOpenChat={() => sheets.openChat(runsBot)} /></BotSheet>}
     {shows === 'wait' ? <p className="control-note bot-page-wait">Reading the bots…</p> : shows !== 'teams' ? <div className="bot-page-none"><div className="ui-card bot-empty"><div className="ui-empty"><BotIcon aria-hidden="true" /><strong>{shows === 'unread' ? 'The bots could not be read' : 'No bots yet'}</strong>
       {shows === 'unread' ? <p>Trace could not read the bots it keeps; why is said above. You can read them again, or make a new bot.</p>

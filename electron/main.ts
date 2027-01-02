@@ -2128,7 +2128,7 @@ else app.whenReady().then(() => {
     notice: (sessionId, text) => { const run = manager.running().find((item) => item.sessionId === sessionId); if (!run) return; const envelope = { sessionId, runId: run.runId, event: { type: 'notice' as const, text: text.slice(0, 4500) } }; sendToRenderer(IPC_CHANNELS.chatEvent, envelope); try { remote?.onChat(envelope); } catch { hostHealth?.record('remote-event-failed'); } },
     // A bot's level, agent, model or folder changed in its settings: its running chat takes them (BotChats.refresh).
     changed: () => { sendToRenderer(IPC_CHANNELS.botsChanged, null); updateTray(); try { botChats?.refresh(); } catch { hostHealth?.record('bot-chats-event-failed'); } },
-    discord,
+    discord, usage: () => hub?.telemetry ?? null,
     hooks: { want: (on) => { void localHooks.want(on).then(() => sendToRenderer(IPC_CHANNELS.botsChanged, null), () => hostHealth?.record('bot-hooks-unavailable')); }, address: () => ({ url: localHooks.url, error: localHooks.error }) },
     // Task routines (scheduled jobs until they became routines): the clock is here, so runs happen while the window is
     // hidden; the window opens each run's channel.

@@ -181,7 +181,22 @@ interface Watcher { requiresThread: boolean; baseline: Snapshot | null; claudeHo
   /** A resumed Codex rollout that was compressed: the `.jsonl` it would be written back to, looked for first. */
   resumed?: string }
 /** Totals of a run's recorded usage, kept between reads: `list()` runs every 30 s and grows with a year of history. */
-interface RunTotals { meta: Json; groups: Map<string, { model: string; day: string; input: number; output: number; cached: number; cacheWrite: number; cacheWrite5m: number; /** Only suggested replies' tokens (addSuggestion). */ extra?: boolean }>; model: string | null; reasoning: number | null; context: UsageRecord['context']; lastReply?: string; events: number }
+interface UsageGroup { model: string; day: string; input: number; output: number; cached: number; cacheWrite: number; cacheWrite5m: number; /** Only suggested replies' tokens (addSuggestion). */ extra?: boolean }
+/**
+ * What one model's tokens of a day cost. A suggested reply on a model its provider gives free (`:free`; Hermes' is on one,
+ * HERMES_SUGGEST_MODEL) costs nothing: one such unpriced group made the whole run's cost unknown. A turn's own `:free`
+ * model stays unpriced (docs/hermes.md).
+ */
+const groupCost = (engine: UsageRecord['engine'], group: UsageGroup, rates: PriceRate[]) => group.extra && /:free$/i.test(group.model) ? 0 : usageCost({ ...group, engine } as unknown as UsageRecord, rates, group.day);
+/** Tokens as a bot's run record has them (`BotRun.usage`): `input` holds the cache too; `costUsd` only where there is a known price. */
+export interface SpentUsage { input: number; output: number; costUsd?: number }
+/** All of a prompt, cached or not: Codex's input has its cached input in it already, the others' has not. */
+const wholeInput = (engine: UsageRecord['engine'], usage: Pick<UsageRecord, 'input' | 'cached' | 'cacheWrite'>) => engine === 'codex' ? usage.input : usage.input + usage.cached + usage.cacheWrite;
+/** What one day's work on one model cost; null: no known price. */
+export interface DayCost { day: string; cost: number | null }
+/** How long after a session's next run began its last one may still have written a line. */
+const RUN_OVERLAP_MS = 60_000;
+interface RunTotals { meta: Json; groups: Map<string, UsageGroup>; model: string | null; reasoning: number | null; context: UsageRecord['context']; lastReply?: string; events: number }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * A Gemini CLI run. It writes no log of its own: its requests are rows of its conversation's file (gemini-usage.ts), so
@@ -380,7 +395,7 @@ export class TelemetryService {
   }
   /** Each run's totals as last read from the database; a run's entry goes when its rows or metadata change. */
   private totals = new Map<string, RunTotals | null>();
-  private select!: StatementSync; private upsert!: StatementSync; private reached!: StatementSync; private writing = false;
+  private select!: StatementSync; private upsert!: StatementSync; private reached!: StatementSync; private step!: StatementSync; private writing = false;
   /** Context window sizes Claude reported for running runs (a chat's reply, a terminal's status line), by run. */
   private windows = new Map<string, number>();
   /** The tokens in context a run reported with its window (a Gemini chat's `usage_update`): its conversation file has none. */
@@ -411,8 +426,12 @@ export class TelemetryService {
     fs.mkdirSync(root, { recursive: true, mode: 0o700 }); this.database = new DatabaseSync(path.join(root, 'usage.db'));
     // With WAL, NORMAL keeps the database whole after a crash and skips a disk flush per commit on the main process; a power cut can lose the last few reads, which the next start reads again from the logs.
     this.database.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS usage(run TEXT NOT NULL, event TEXT NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(run,event)); CREATE TABLE IF NOT EXISTS metadata(run TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE INDEX IF NOT EXISTS usage_event ON usage(event); CREATE TABLE IF NOT EXISTS progress(run TEXT NOT NULL, file TEXT NOT NULL, offset INTEGER NOT NULL, PRIMARY KEY(run,file));');
-    const cutoff = new Date(Date.now() - 366 * 86400000).toISOString(); this.database.prepare('DELETE FROM metadata WHERE json_extract(value,\'$.timestamp\') < ?').run(cutoff); this.database.exec('DELETE FROM usage WHERE run NOT IN(SELECT run FROM metadata); DELETE FROM progress WHERE run NOT IN(SELECT run FROM metadata);');
+    // What a Codex run's running total gained with each report, and when: the total alone (`usage`) cannot say what one turn used (usageBetween).
+    // A table of its own, which an older Trace does not read: among the usage rows it would count the run twice.
+    this.database.exec('CREATE TABLE IF NOT EXISTS codex_steps(run TEXT NOT NULL, step TEXT NOT NULL); CREATE INDEX IF NOT EXISTS codex_steps_run ON codex_steps(run);');
+    const cutoff = new Date(Date.now() - 366 * 86400000).toISOString(); this.database.prepare('DELETE FROM metadata WHERE json_extract(value,\'$.timestamp\') < ?').run(cutoff); this.database.exec('DELETE FROM usage WHERE run NOT IN(SELECT run FROM metadata); DELETE FROM progress WHERE run NOT IN(SELECT run FROM metadata); DELETE FROM codex_steps WHERE run NOT IN(SELECT run FROM metadata);');
     this.select = this.database.prepare('SELECT snapshot FROM usage WHERE run=? AND event=?'); this.upsert = this.database.prepare('INSERT INTO usage(run,event,snapshot) VALUES(?,?,?) ON CONFLICT(run,event) DO UPDATE SET snapshot=excluded.snapshot');
+    this.step = this.database.prepare('INSERT INTO codex_steps(run,step) VALUES(?,?)');
     // How far each of a Claude run's transcripts was read, so a run the background runner kept is taken up where it was (adopt).
     this.reached = this.database.prepare('INSERT INTO progress(run,file,offset) VALUES(?,?,?) ON CONFLICT(run,file) DO UPDATE SET offset=excluded.offset');
     // Codex log folders a run could not remove when it ended (a locked Windows TUI log) go now: no run has started yet.
@@ -583,6 +602,7 @@ export class TelemetryService {
           if (parsed && !w.baseline && w.config.engine === 'codex' && w.config.forkOf) w.baseline = inherited(raw, parsed);
           if (parsed) { if (w.baseline && w.run.engine === 'codex') { for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(0, parsed[key] - w.baseline[key]); if (parsed.reasoning !== null) parsed.reasoning = Math.max(0, parsed.reasoning - (w.baseline.reasoning ?? 0)); } const old = this.select.get(w.run.runId, parsed.key); if (old) { const prev = JSON.parse(String(old.snapshot)) as Snapshot; for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) parsed[key] = Math.max(parsed[key], prev[key]); if (prev.cacheWrite5m) parsed.cacheWrite5m = Math.max(parsed.cacheWrite5m ?? 0, prev.cacheWrite5m); if (prev.reasoning !== null) parsed.reasoning = Math.max(parsed.reasoning ?? 0, prev.reasoning);
             if (parsed.key === 'cumulative') { const earlier = [...(prev.earlier ?? []), ...(prev.day && parsed.day && prev.day !== parsed.day ? [{ day: prev.day, model: prev.model, input: prev.input, output: prev.output, cached: prev.cached, cacheWrite: prev.cacheWrite }] : [])]; if (earlier.length) parsed.earlier = earlier; } }
+            if (parsed.key === 'cumulative') this.addStep(w.run.runId, old ? JSON.parse(String(old.snapshot)) as Snapshot : null, parsed);
             this.upsert.run(w.run.runId, parsed.key, JSON.stringify(parsed)); changed = true;
           }
         } catch { /* Non-usage events and malformed partial records are ignored. */ }
@@ -598,6 +618,15 @@ export class TelemetryService {
     if (changed) this.totals.delete(w.run.runId);
     return changed;
   }
+  /**
+   * What a Codex run's total grew by with this report. `total` is never below `before` (ingest), so a report repeated, or a
+   * total that starts again lower (a resumed or compacted thread), adds nothing, and the steps sum to the run's total.
+   */
+  private addStep(runId: string, before: Snapshot | null, total: Snapshot) {
+    if (!total.at) return; const gained = (key: 'input' | 'output' | 'cached' | 'cacheWrite') => total[key] - (before?.[key] ?? 0);
+    const step = { at: total.at, day: total.day, model: total.model, input: gained('input'), output: gained('output'), cached: gained('cached'), cacheWrite: gained('cacheWrite') };
+    if (step.input || step.output || step.cached || step.cacheWrite) this.step.run(runId, JSON.stringify(step));
+  }
   /** Unreadable preferences leave usage unpriced; they must not stop usage recording or token limits. */
   private safeRates(): PriceRate[] { try { return this.rates(); } catch { return []; } }
   /** A run's recorded usage summed by model and day, read from the database once and again only after it changes. */
@@ -607,7 +636,9 @@ export class TelemetryService {
     // A Claude reply (by message id) counts once, for the run that recorded it first: before 1.15, a resumed run read its
     // conversation's old subagent transcripts again. Codex keeps one running total per run, so it is never shared.
     const rows = this.database.prepare("SELECT snapshot FROM usage u WHERE run=? AND (event='cumulative' OR NOT EXISTS (SELECT 1 FROM usage o WHERE o.event=u.event AND o.run<>u.run AND o.rowid<u.rowid)) ORDER BY rowid").all(runId);
-    const value = JSON.parse(String(meta.value)) as Json;
+    return this.sum(runId, JSON.parse(String(meta.value)) as Json, rows);
+  }
+  private sum(runId: string, value: Json, rows: readonly Record<string, unknown>[]): RunTotals | null {
     // A custom agent's run is listed with no usage rows too: it may report none. So is a run whose log could not be read
     // (finish), so its usage shows as unknown rather than the run missing from Usage.
     const totals: RunTotals | null = rows.length || value.incomplete || value.engine === 'custom' || value.engine === 'hermes' ? { meta: value, groups: new Map(), model: null, reasoning: null, context: null, events: rows.length } : null;
@@ -636,9 +667,7 @@ export class TelemetryService {
     const usage: UsageRecord = { ...totals.meta, input: 0, output: 0, cached: 0, cacheWrite: 0, reasoning: totals.reasoning, context: totals.context && { ...totals.context }, cost: null } as UsageRecord; if (totals.model !== null) usage.model = totals.model; if (totals.lastReply) usage.lastReply = totals.lastReply;
     let cost = 0; let priced = true; const days: NonNullable<UsageRecord['days']> = {}; const models = new Map<string, NonNullable<UsageRecord['models']>[number]>();
     for (const group of totals.groups.values()) {
-      // A suggested reply on a model its provider gives free (`:free`; Hermes' is on one, HERMES_SUGGEST_MODEL) costs nothing:
-      // one such unpriced group made the whole run's cost unknown. A turn's own `:free` model stays unpriced (docs/hermes.md).
-      const event = { ...usage, ...group }; const eventCost = group.extra && /:free$/i.test(group.model) ? 0 : usageCost(event, rates, group.day); if (eventCost === null) priced = false; else cost += eventCost;
+      const event = { ...usage, ...group }; const eventCost = groupCost(usage.engine, group, rates); if (eventCost === null) priced = false; else cost += eventCost;
       const day = days[group.day] ??= { tokens: 0, cost: 0 }; day.tokens += newTokens(event); day.cost = eventCost === null || day.cost === null ? null : day.cost + eventCost;
       const model = models.get(group.model) ?? { model: group.model, input: 0, output: 0, cached: 0, cacheWrite: 0 }; models.set(group.model, model);
       for (const key of ['input', 'output', 'cached', 'cacheWrite'] as const) { usage[key] += group[key]; model[key] += group[key]; }
@@ -661,6 +690,72 @@ export class TelemetryService {
     // An incomplete run with nothing read has no cost to tell: unknown, not $0.00.
     const known = priced && (totals.events > 0 || !totals.meta.incomplete);
     usage.cost = known ? cost : null; usage.source = usage.engine === 'claude' ? 'claude-session-jsonl' : usage.engine === 'gemini' ? 'cli-logs' : 'codex-rollout-jsonl'; usage.confidence = 'reported'; usage.costBasis = known ? 'configured-model-rates' : 'unpriced'; usage.eventCount = totals.events; usage.days = days; return usage;
+  }
+  /** The runs of these sessions (a chat that stopped and started again has several), oldest first, by session; `since` leaves out those that were over by then. */
+  private runsOf(sessionIds: readonly string[], since = -Infinity): { run: string; session: string; meta: Json; start: number }[] {
+    const sessions = new Map<string, { run: string; session: string; meta: Json; start: number }[]>();
+    for (const row of this.database.prepare("SELECT run, value FROM metadata WHERE json_extract(value,'$.sessionId') IN (SELECT value FROM json_each(?)) ORDER BY rowid").all(JSON.stringify(sessionIds))) {
+      const meta = JSON.parse(String(row.value)) as Json; const session = String(meta.sessionId); const list = sessions.get(session) ?? []; sessions.set(session, list); list.push({ run: String(row.run), session, meta, start: Date.parse(meta.timestamp) });
+    }
+    return [...sessions.values()].flatMap((list) => list.sort((a, b) => a.start - b.start).filter((_, index) => !(list[index + 1]?.start < since - RUN_OVERLAP_MS)));
+  }
+  /** Sums up the runs not summed yet with one query for all of them (tally reads one run at a time). */
+  private warm(runs: readonly { run: string; meta: Json }[]) {
+    const missing = runs.filter(({ run }) => this.totals.get(run) === undefined); if (!missing.length) return; const rows = new Map<string, Record<string, unknown>[]>();
+    for (const row of this.database.prepare("SELECT run, snapshot FROM usage u WHERE run IN (SELECT value FROM json_each(?)) AND (event='cumulative' OR NOT EXISTS (SELECT 1 FROM usage o WHERE o.event=u.event AND o.run<>u.run AND o.rowid<u.rowid)) ORDER BY rowid").all(JSON.stringify(missing.map(({ run }) => run)))) { const run = String(row.run); const list = rows.get(run); if (list) list.push(row); else rows.set(run, [row]); }
+    for (const { run, meta } of missing) this.sum(run, meta, rows.get(run) ?? []);
+  }
+  /**
+   * What a chat used in each of these stretches of time (ms; a bot's runs: docs/bots.md, section 2), whichever of its runs
+   * it was in: each reply by the time it was logged, a Codex one by what its total gained then (codex_steps). The chat's rows
+   * are read once for all of them. A suggested reply is no part of a turn. Where two stretches meet, the later one has it.
+   * Nothing for a stretch with no usage; no cost where a model has no known price, or a custom agent's, which says only its session's.
+   */
+  usageBetween(sessionId: string, stretches: readonly { from: number; to: number }[]): (SpentUsage | undefined)[] {
+    if (this.closed || !stretches.length) return stretches.map(() => undefined);
+    const order = stretches.map((stretch, index) => ({ ...stretch, index, groups: new Map<string, UsageGroup & { engine: UsageRecord['engine'] }>() })).sort((a, b) => a.from - b.from);
+    const runs = this.runsOf([sessionId], order[0].from); const engines = new Map(runs.map(({ run, meta }) => [run, meta.engine as UsageRecord['engine']])); const ids = JSON.stringify(runs.map(({ run }) => run));
+    const add = (run: string, snapshot: Snapshot) => {
+      const at = Date.parse(snapshot.at ?? ''); if (Number.isNaN(at) || snapshot.compacted || snapshot.carried || snapshot.extra) return;
+      let low = 0; let high = order.length; while (low < high) { const middle = (low + high) >> 1; if (order[middle].from <= at) low = middle + 1; else high = middle; }
+      const stretch = order[low - 1]; if (!stretch || at > stretch.to) return;
+      const engine = engines.get(run)!; const day = snapshot.day ?? localDay(new Date(at)); const key = `${engine}\n${snapshot.model}\n${day}`; const group = stretch.groups.get(key) ?? { engine, model: snapshot.model, day, input: 0, output: 0, cached: 0, cacheWrite: 0, cacheWrite5m: 0 }; stretch.groups.set(key, group);
+      for (const name of ['input', 'output', 'cached', 'cacheWrite'] as const) group[name] += snapshot[name]; group.cacheWrite5m += snapshot.cacheWrite5m ?? 0;
+    };
+    for (const row of this.database.prepare("SELECT run, snapshot FROM usage u WHERE run IN (SELECT value FROM json_each(?)) AND event<>'cumulative' AND NOT EXISTS (SELECT 1 FROM usage o WHERE o.event=u.event AND o.run<>u.run AND o.rowid<u.rowid)").iterate(ids)) add(String(row.run), JSON.parse(String(row.snapshot)) as Snapshot);
+    for (const row of this.database.prepare('SELECT run, step FROM codex_steps WHERE run IN (SELECT value FROM json_each(?))').iterate(ids)) add(String(row.run), JSON.parse(String(row.step)) as Snapshot);
+    const rates = this.safeRates(); const spent: (SpentUsage | undefined)[] = stretches.map(() => undefined);
+    for (const { index, groups } of order) {
+      const used = { input: 0, output: 0 }; let cost: number | null = 0;
+      for (const group of groups.values()) { if (!group.input && !group.output && !group.cached && !group.cacheWrite) continue; used.input += wholeInput(group.engine, group); used.output += group.output; const part = group.engine === 'custom' ? null : groupCost(group.engine, group, rates); cost = part === null || cost === null ? null : cost + part; }
+      if (used.input || used.output) spent[index] = { ...used, ...(cost ? { costUsd: cost } : {}) };
+    }
+    return spent;
+  }
+  /** All that each of these sessions used (a task run's channel), by session; none for one that reported nothing. */
+  usageOf(sessionIds: readonly string[]): Map<string, SpentUsage> {
+    const spent = new Map<string, SpentUsage>(); if (this.closed || !sessionIds.length) return spent;
+    const runs = this.runsOf(sessionIds); this.warm(runs); const rates = this.safeRates(); const unpriced = new Set<string>();
+    for (const { run, session } of runs) {
+      const usage = this.runUsage(run, rates); if (!usage) continue; const input = wholeInput(usage.engine, usage); if (!input && !usage.output) continue;
+      const sum = spent.get(session) ?? { input: 0, output: 0 }; sum.input += input; sum.output += usage.output; if (usage.cost) sum.costUsd = (sum.costUsd ?? 0) + usage.cost; else unpriced.add(session); spent.set(session, sum);
+    }
+    for (const session of unpriced) delete spent.get(session)!.costUsd;
+    return spent;
+  }
+  /** What these sessions' work cost from local day `from` on, each day's models apart. A model that costs nothing by the token (Hermes' subscriptions) has no price to tell. */
+  dayCosts(sessionIds: readonly string[], from: string): DayCost[] {
+    if (this.closed || !sessionIds.length) return []; const since = new Date(`${from}T00:00:00`).getTime();
+    const runs = this.runsOf(sessionIds, since); this.warm(runs); const rates = this.safeRates(); const costs: DayCost[] = [];
+    for (const { run, meta } of runs) for (const group of this.tally(run)?.groups.values() ?? []) {
+      if (group.day < from) continue; const cost = meta.engine === 'custom' ? null : groupCost(meta.engine, group, rates) || null;
+      if (cost !== null || !group.extra) costs.push({ day: group.day, cost });
+    }
+    return costs;
+  }
+  /** What a run's own count of tokens cost at the model's rate (a bot's fresh run, which writes no log Trace follows); null: no known price. */
+  price(engine: 'claude' | 'codex', model: string, usage: { input: number; output: number; cached: number }, at: Date): number | null {
+    return usageCost({ engine, model, ...usage, cacheWrite: 0 } as unknown as UsageRecord, this.safeRates(), localDay(at));
   }
   list(): UsageRecord[] { const rates = this.safeRates(); return this.database.prepare('SELECT run FROM metadata ORDER BY rowid DESC LIMIT 2000').all().map((r) => this.runUsage(String(r.run), rates)).filter((r): r is UsageRecord => r !== null); }
   /**

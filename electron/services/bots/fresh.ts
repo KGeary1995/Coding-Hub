@@ -56,8 +56,9 @@ export function freshArgs(engine: 'claude' | 'codex', model: string, level: BotL
 /**
  * `ending`: the answer's last 4,000 characters when it is longer (its `Lesson:` lines are at its end: docs/bots.md,
  * section 12). `denied`: Claude Code's result listed `permission_denials` (Codex's exec never asks, so it has none).
+ * `cached`: how much of a Codex run's input came from its cache, to price it (Claude Code says its cost itself).
  */
-export interface FreshResult { text: string | null; error: string | null; limited: boolean; usage?: { input: number; output: number; costUsd?: number }; ending?: string; denied?: true }
+export interface FreshResult { text: string | null; error: string | null; limited: boolean; usage?: { input: number; output: number; costUsd?: number }; cached?: number; ending?: string; denied?: true }
 const count = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
 /**
  * What a fresh run said. Claude Code's `--output-format json` prints one `result` object (`result`, `is_error`, `usage`,
@@ -66,7 +67,7 @@ const count = (value: unknown) => typeof value === 'number' && Number.isFinite(v
  * chat/suggest.ts reads them), and `error` / `turn.failed` carry a failure.
  */
 export function readFresh(engine: 'claude' | 'codex', output: string, stderr: string, exitCode: number, limit = 4000): FreshResult {
-  let text: string | null = null; let error: string | null = null; let usage: FreshResult['usage']; let denied = false;
+  let text: string | null = null; let error: string | null = null; let usage: FreshResult['usage']; let cached = 0; let denied = false;
   for (const line of output.split(/\r?\n/)) {
     const trimmed = line.trim(); if (!trimmed.startsWith('{')) continue;
     let event: Record<string, unknown>; try { event = JSON.parse(trimmed) as Record<string, unknown>; } catch { continue; }
@@ -80,12 +81,12 @@ export function readFresh(engine: 'claude' | 'codex', output: string, stderr: st
     if (engine === 'codex') {
       const item = event.item as Record<string, unknown> | undefined;
       if (event.type === 'item.completed' && item?.type === 'agent_message' && typeof item.text === 'string') text = item.text;
-      if (event.type === 'turn.completed' && event.usage) { const u = event.usage as Record<string, unknown>; usage = { input: count(u.input_tokens), output: count(u.output_tokens) }; }
+      if (event.type === 'turn.completed' && event.usage) { const u = event.usage as Record<string, unknown>; usage = { input: count(u.input_tokens), output: count(u.output_tokens) }; cached = count(u.cached_input_tokens); }
       if (event.type === 'error' && typeof event.message === 'string') error = event.message;
       if (event.type === 'turn.failed') { const failed = event.error as Record<string, unknown> | undefined; error = typeof failed?.message === 'string' ? failed.message : 'The turn failed.'; }
     }
   }
   if (!text && !error && exitCode !== 0) error = stderr.trim().split(/\r?\n/).slice(-3).join(' ').slice(0, 500) || `The CLI exited with code ${exitCode}.`;
   if (error) error = error.slice(0, 1000);
-  return { text: text?.slice(0, limit) ?? null, error, limited: Boolean(error) && rateLimited(error ?? ''), ...(usage ? { usage } : {}), ...(text && text.length > limit ? { ending: text.slice(-4000) } : {}), ...(denied ? { denied: true as const } : {}) };
+  return { text: text?.slice(0, limit) ?? null, error, limited: Boolean(error) && rateLimited(error ?? ''), ...(usage ? { usage } : {}), ...(cached ? { cached } : {}), ...(text && text.length > limit ? { ending: text.slice(-4000) } : {}), ...(denied ? { denied: true as const } : {}) };
 }

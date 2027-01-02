@@ -161,6 +161,14 @@ describe('changing bots from a phone: GET /api/bot-settings, GET /api/bot-runs, 
     allow(); expect((await phone.manage(writes[0])).status).toBe(200); server.setCanRun(server.status().devices.find((item) => item.name === 'phone')!.id, false); expect((await phone.manage(writes[2])).status).toBe(403); expect(view(vera.id).skills.map((skill) => skill.name)).toEqual(['Triage', 'New']);
   });
 
+  it('sends a device no run’s usage or cost, in its chat or on its own', async () => {
+    const { vera, device, service, allow } = await served(); const phone = await device('phone'); const computer = await device('computer'); allow(); const host = (service as unknown as { host: BotHost }).host;
+    const routine = { name: 'Look', instruction: 'Look.', target: 'chat', paused: false, trigger: { kind: 'schedule', cron: '0 8 * * *', timezone: 'UTC' } }; const saved = await service.execute({ action: 'bot-routine-save', botId: vera.id, routine }) as BotData; await service.execute({ action: 'bot-run-now', botId: vera.id, routineId: saved.bots.find((bot) => bot.id === vera.id)!.routines.at(-1)!.id });
+    host.usage = () => ({ usageBetween: (_session, stretches) => stretches.map(() => ({ input: 1, output: 2, costUsd: 3 })), usageOf: () => new Map(), dayCosts: () => [], price: () => null });
+    expect((await service.execute({ action: 'bot-runs', botId: vera.id }) as unknown as { usage?: object }[])[0].usage).toEqual({ input: 1, output: 2, costUsd: 3 });
+    for (const who of [phone, computer]) { const [run] = (await who.runs(vera.id)).body; expect(Object.keys(run).sort()).toEqual(['at', 'id', 'note', 'result', 'routineId', 'startedAt', 'trigger', 'where']); }
+  });
+
   it('tells a device the skills its bot offers, each in full, and nothing of one it has none of', () => {
     const data = { bots: [{ id: '11111111-1111-4111-8111-111111111111', name: 'Vera', title: '', avatar: { kind: 'initial', color: '#4f8cff' }, engine: { engine: 'claude', model: '' }, folder: { kind: 'own' }, instructions: '', facts: [], skills: [TRIAGE], apps: [], permissions: 'ask', routineLevel: 'ask', budgets: { runsPerDay: 24, minutesPerRun: 30 }, routines: [] }], teams: [] } as unknown as BotData;
     const offer = { routineId: '22222222-2222-4222-8222-222222222222', routine: 'Morning check', skill: { name: 'Morning check', description: 'How ops does it.', instructions: 'Check the board.' } };

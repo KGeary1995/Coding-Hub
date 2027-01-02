@@ -20,6 +20,7 @@ import type { WebhookPayload } from '../../../shared/bot-webhook';
 import type { SendResult } from './send';
 import { remoteBots } from '../remote/phone-data';
 import { handoffRoutineId, roomRoutineId } from './handoff';
+import { TelemetryService } from '../hub/telemetry';
 
 const roots: string[] = [];
 afterEach(() => { vi.useRealTimers(); for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
@@ -275,6 +276,68 @@ describe('BotService', () => {
     await service.execute({ action: 'bot-run-now', botId: bot.id, routineId: routine.id }); await flush();
     expect(service.store.runs(bot.id).at(-1)).toMatchObject({ result: 'done', where: 'fresh', summary: 'Board is green.', usage: { input: 10, output: 5, costUsd: 0.01 } });
     expect(notices[0]).toContain('Board is green.'); expect(notes[0].key).toBe(bot.memoryKey);
+  });
+
+  describe('what a run cost (section 2)', () => {
+    const noon = new Date(2026, 11, 7, 12); const noonAnd = (seconds: number) => new Date(noon.getTime() + seconds * 1000);
+    /** Trace's own usage records beside the bots; `log` is one run of a chat, with its replies (seconds after noon, output tokens at $10 per million, model). */
+    function counted() {
+      const env = setup(noon.toISOString()); const home = path.join(env.root, 'claude'); const dir = path.join(home, 'projects', '-p'); fs.mkdirSync(dir, { recursive: true });
+      const telemetry = new TelemetryService(path.join(env.root, 'telemetry'), () => [{ model: 'm', input: 1, output: 10, cacheRead: 0.1, cacheWrite: 2 }], () => {}, () => {}, home, path.join(env.root, 'codex')); opened.push(telemetry); env.host.usage = () => telemetry;
+      const log = async (sessionId: string, ...lines: [number, number, string?][]) => {
+        const run = { runId: randomUUID(), sessionId, engine: 'claude' as const, cwd: '/p', pid: 1 }; telemetry.start(run, { engine: 'claude', model: '', thinking: { budget_tokens: null }, tokenLimits: { maxOutputTokens: null, maxSessionTokens: null } });
+        fs.writeFileSync(path.join(dir, `${run.runId}.jsonl`), lines.map(([seconds, output, model]) => JSON.stringify({ type: 'assistant', timestamp: noonAnd(seconds).toISOString(), message: { id: randomUUID(), model: model ?? 'm', usage: { input_tokens: 0, output_tokens: output } } }) + '\n').join('')); await telemetry.end(run.runId);
+      };
+      const made = async (change: Partial<BotInput> = {}, routine: Partial<RoutineInput> = {}) => { const bot = (await env.service.execute({ action: 'bot-save', bot: botInput(change) }) as BotData).bots[0]; const saved = (await env.service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput(routine) }) as BotData).bots[0].routines[0]; return { bot, routine: saved }; };
+      const go = (at: number, botId: string, routineId: string) => { env.clock.now = noonAnd(at); return env.service.execute({ action: 'bot-run-now', botId, routineId }); };
+      const ended = async (at: number, sessionId: string, failed = false) => { env.clock.now = noonAnd(at); env.service.chatEvent(sessionId, 'done', failed); await flush(); };
+      const runs = async (botId: string) => (await env.service.execute({ action: 'bot-runs', botId }) as BotRun[]).reverse(); const cost = (botId: string) => env.service.execute({ action: 'bot-cost', botId });
+      return { ...env, telemetry, log, made, go, ended, runs, cost };
+    }
+    const opened: TelemetryService[] = []; afterEach(() => { for (const telemetry of opened.splice(0)) telemetry.close(); });
+
+    it('is what its chat used from the message to the reply’s last lines, done, failed or going, and never another run’s; the records are not changed', async () => {
+      const env = counted(); const { bot, routine } = await env.made();
+      await env.go(0, bot.id, routine.id); await env.ended(10, bot.chatSessionId);
+      await env.go(11, bot.id, routine.id); await env.ended(20, bot.chatSessionId, true);
+      await env.go(60, bot.id, routine.id);
+      // Before the first; in it; in the second, which began within 2 seconds of the first's end, and its last line after its own end; the person's own turn; the one still going. The chat was started again in the second.
+      await env.log(bot.chatSessionId, [-5, 1], [5, 10], [11, 100], [15, 1000]); await env.log(bot.chatSessionId, [21.5, 10_000], [40, 7], [61, 100_000]);
+      const runs = await env.runs(bot.id); expect(runs.map((run) => [run.result, run.usage?.output])).toEqual([['done', 10], ['failed', 11_100], ['running', 100_000]]);
+      expect(runs[0].usage!.costUsd).toBeCloseTo(0.0001, 12); expect(env.service.store.runs(bot.id).some((run) => run.usage)).toBe(false);
+      expect(fs.readFileSync(path.join(env.root, 'bots', 'runs', `${bot.id}.json`), 'utf8')).not.toContain('"usage"');
+      // All of the chat, each token once, whoever wrote: 111,118 output tokens at $10 per million.
+      expect(await env.cost(bot.id)).toEqual({ today: expect.closeTo(1.11118, 6), week: expect.closeTo(1.11118, 6), unpriced: false });
+    });
+    it('is not split by a lead’s routine put to its Team room, which used nothing of its own', async () => {
+      const env = counted(); const { bot, routine } = await env.made(); await env.go(0, bot.id, routine.id); await env.ended(10, bot.chatSessionId); await env.log(bot.chatSessionId, [5, 10]);
+      env.service.store.putRun({ id: randomUUID(), botId: bot.id, routineId: routine.id, trigger: 'schedule', at: noonAnd(4).toISOString(), startedAt: noonAnd(4).toISOString(), endedAt: noonAnd(4).toISOString(), where: 'chat', result: 'done', note: 'Asked of the team in its Team room, where the work and its result are.' });
+      expect((await env.runs(bot.id)).map((run) => run.usage?.output)).toEqual([10, undefined]);
+    });
+    it('of one still going with nothing said yet is nothing, and its start is no later than its message', async () => {
+      const env = counted(); const { bot, routine } = await env.made(); await env.log(bot.chatSessionId, [-1, 50]); const deliver = env.host.deliver; env.host.deliver = async (...given) => { env.clock.now = noonAnd(8); return deliver(...given); };
+      await env.go(0, bot.id, routine.id); const [run] = await env.runs(bot.id); expect(run).toMatchObject({ result: 'running', startedAt: noon.toISOString() }); expect(run.usage).toBeUndefined();
+    });
+    it('has no cost where there is no known price, and never stops the list when the usage cannot be read', async () => {
+      const env = counted(); const { bot, routine } = await env.made(); await env.go(0, bot.id, routine.id); await env.ended(10, bot.chatSessionId); await env.log(bot.chatSessionId, [5, 10, 'nobody-lists-it']);
+      expect((await env.runs(bot.id))[0].usage).toEqual({ input: 0, output: 10 }); expect(await env.cost(bot.id)).toEqual({ today: 0, week: 0, unpriced: true });
+      const broken = () => { throw new Error('database is locked'); }; env.host.usage = () => ({ usageBetween: broken, usageOf: broken, dayCosts: broken, price: broken });
+      const [run] = await env.runs(bot.id); expect(run.result).toBe('done'); expect(run.usage).toBeUndefined(); await expect(env.cost(bot.id)).rejects.toThrow(); env.host.usage = () => null; expect(await env.runs(bot.id)).toHaveLength(1); await expect(env.cost(bot.id)).rejects.toThrow(/usage records/);
+    });
+    it('of a fresh run is its own, and of a task run its whole channel’s; the last 7 days hold today and the six before it', async () => {
+      const env = counted(); const { bot, routine } = await env.made({}, { target: 'fresh' }); const task = (await env.service.execute({ action: 'bot-routine-save', botId: bot.id, routine: routineInput({ name: 'Task', target: 'task' }) }) as BotData).bots[0].routines[1];
+      const day = 86_400; await env.go(-7 * day, bot.id, routine.id); await flush(); await env.go(-6 * day, bot.id, routine.id); await flush(); await env.go(0, bot.id, task.id); await flush();
+      const channel = env.board.opened[0].sessionId; await env.log(channel, [5, 1000], [900, 1000]); await env.log(bot.chatSessionId, [-7 * day, 1e6], [-6 * day, 3000]);
+      expect((await env.runs(bot.id)).map((run) => run.usage)).toEqual([{ input: 10, output: 5, costUsd: 0.01 }, { input: 10, output: 5, costUsd: 0.01 }, { input: 0, output: 2000, costUsd: expect.closeTo(0.02, 9) }]);
+      expect(await env.cost(bot.id)).toEqual({ today: expect.closeTo(0.02, 9), week: expect.closeTo(0.02 + 0.03 + 0.01, 9), unpriced: false });
+    });
+    it('of a Codex fresh run is priced at Trace’s rates, its cached input at the cached rate; with no model chosen it is not known', async () => {
+      const env = counted(); const { bot, routine } = await env.made({ engine: { engine: 'codex', model: 'm' } }, { target: 'fresh' });
+      env.output({ exitCode: 0, output: ['{"type":"item.completed","item":{"type":"agent_message","text":"Checked."}}', '{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":400,"output_tokens":100}}'].join('\n'), stderr: '', timedOut: false });
+      await env.go(0, bot.id, routine.id); await flush(); expect(env.service.store.runs(bot.id)[0].usage).toEqual({ input: 1000, output: 100, costUsd: expect.closeTo(0.00164, 9) });
+      await env.service.execute({ action: 'bot-save', bot: botInput({ id: bot.id, engine: { engine: 'codex', model: '' } }) }); await env.go(60, bot.id, routine.id); await flush();
+      expect(env.service.store.runs(bot.id)[1].usage).toEqual({ input: 1000, output: 100 }); expect(await env.cost(bot.id)).toEqual({ today: expect.closeTo(0.00164, 9), week: expect.closeTo(0.00164, 9), unpriced: true });
+    });
   });
 
   it('adds a Run now’s extra line after the instruction, for that run only, in a chat, a fresh and a task run', async () => {

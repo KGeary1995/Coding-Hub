@@ -87,6 +87,7 @@ export interface BotRun {
   where?: 'chat' | 'fresh' | 'runner' | 'task'; result: BotRunResult; note: string; summary?: string;
   /** A task run's task and channel. */
   taskId?: string; sessionId?: string;
+  /** Saved for a fresh or background run only; for a run in a chat or a task's channel it is worked out as the runs are read (docs/bots.md, section 2). */
   usage?: { input: number; output: number; costUsd?: number };
   /** An event's details (at most 8,000 characters) while the run waits, so one queued when Trace quit is caught up with them; dropped once it starts. */
   details?: string;
@@ -147,6 +148,8 @@ export interface BotData { bots: BotView[]; pausedAll: boolean; runnerRoutines: 
   plainSecrets?: true;
   /** Where Discord stands (docs/bots.md, section 18), for the Bots page's Connect Discord. */
   discord?: { state: import('./bot-discord').DiscordState; server: string | null } }
+/** What `bot-cost` answers: an estimate in US dollars of a bot's work today and in the last 7 local days, today included; `unpriced`: some of it has no known price and is in neither. */
+export interface BotCost { today: number; week: number; unpriced: boolean }
 /** What `bot-team-copies` answers: those of the folders asked about whose bots are in another project's team. */
 export interface BotTeamCopies { copies: string[] }
 /** What a save of a webhook routine answers once: its secret (docs/bots.md, section 5.3). */
@@ -178,6 +181,8 @@ export type BotRequest =
   | { action: 'bot-routine-secret'; botId: string; routineId: string }
   | { action: 'bot-run-now'; botId: string; routineId: string; docker?: true; /** A line after the instruction, for this run only (at most MAX_RUN_EXTRA characters; the wizard's first run). */ extra?: string }
   | { action: 'bot-runs'; botId: string }
+  /** What its work cost, its chat included (`BotCost`). */
+  | { action: 'bot-cost'; botId: string }
   // Teams (docs/bots.md, section 21). `directory` names a team by its project folder; only `bot-team-add` takes a folder that has no team yet, and the host checks it is a project Trace knows.
   | { action: 'bot-team-add'; directory: string; /** The bots it begins with: a team lead, nobody, or the same roles as another team (its folder). */ start: 'lead' | 'empty' | { like: string } }
   /** Which of these projects are copies (Git worktrees) of another, so have no team of their own to add: `BotTeamCopies`. */

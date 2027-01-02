@@ -56,13 +56,41 @@ or a CLI's configuration is written. At most 50 bots (20 until bot teams, stage 
 Run records are kept apart, `bots/runs/<bot id>.json`, newest 200 per bot: `id`, `routineId`, `trigger` (what fired it,
 in words, at most 500 characters), `at` (the time it was due or the event came), `startedAt`, `endedAt`, `where`
 (`chat`, `fresh`, `runner`), `result` (`running`, `done`, `failed`, `skipped`, `missed`, `held`, `limited`), `note`,
-`summary` (the reply's text, at most 4,000 characters), `usage` (tokens and cost when the CLI reported them) and, only
+`summary` (the reply's text, at most 4,000 characters), `usage` (tokens and cost of a fresh or background run; a run in
+the chat or a task's channel has it worked out on reading, below) and, only
 while the run waits or runs, `details` (an event's details: the at most 8,000 characters its message uses, an empty
 webhook body included, for a catch-up after a quit: 4.3; dropped as the run ends) and `folderMark` (the folder it was
 queued for, as a hash and never the path: 4.3, "Bound to its folder"; dropped as the run ends). A run the background
 runner has under way also keeps `outside` while it goes, when its message held text others wrote, so its reply is still
 taken as such if its routine is edited or Trace is started again meanwhile. One closed as lost keeps it, as the runner may
 still report it.
+
+**What a run used and cost.** All of it is an estimate, at the rates Trace uses everywhere (`usageCost`, by the day of
+use); tokens are input, cache included, and output. A model with no known price gives tokens and no cost, never $0.00.
+
+- **In the chat** (routines, Team room turns, handed-over jobs, channels' messages): worked out each time `bot-runs` is
+  asked, from Trace's own usage records (`TelemetryService.usageBetween`), and never saved in the run record. A run has
+  what the chat used from just before its message was sent (`startedAt`) until 2 seconds after it ended, for the reply's
+  last lines; where two runs meet, the later one has it. So a reply's end waits for nothing, a chat started again in the
+  middle of a run counts on, and a failed, stopped or timed-out run has what it used until then. One still going shows
+  what it used so far. Suggested replies are not in it. The chat's records are read once for all its runs.
+- **A task run** has all that its channel used, the person's own messages there too: the sheet says "its whole channel".
+- **A fresh or background run** has what its CLI printed at its end, saved with it. Claude Code says its cost itself;
+  Codex does not, so Trace prices it for the bot's model, and not at all when the bot has none chosen. A daily review's
+  turns are such runs. One stopped before its end printed nothing, and has no usage.
+
+Claude Code, Gemini CLI and Hermes Agent log each reply with its time. Codex logs one running total, so what each report
+added is kept beside it (`codex_steps` in `usage.db`, removed with the run's other usage after 366 days): a report
+repeated, or a total that starts again lower, adds nothing. Codex chat runs from before this was kept have no usage, and
+a Codex chat the background runner kept through a restart of Trace is not followed after it, so it reads low. A custom
+agent says what its session cost and not what a turn did, so its chat runs have tokens and no cost.
+
+**The Runs sheet's line** (`bot-cost`): what the bot's work cost today and in the last 7 days, today included, on this
+computer's days. It adds its whole chat, the person's own messages there too, its task runs' channels and its fresh and
+background runs; a run in the chat is part of the chat and counts once. It says when work with no known price is left
+out. Not in it: team objectives, a lead's reviews of files, and fresh, background and task runs older than the 200 kept.
+When it cannot be read there is no line, and the runs are listed all the same. Phones and linked computers are sent
+neither (section 24.9).
 
 **Runs a day** are counted apart from these records, in `bot-starts.json` (this computer's day, local midnight to
 midnight: `{ day, bots: { <bot id>: [run ids] } }`), as each run starts, Trace's and the runner's collected alike, each once by its
@@ -581,7 +609,8 @@ Trace serves its own.
   `user_facts` → `facts`, `skills`, `apps`, routines with `schedule_cron`, `timezone`, `paused`, `trigger_details`);
   imported routines start paused, as Hermes' importer does. Triggers Trace does not have (slack, linear, sentry,
   pagerduty, email, other) import as paused routines with `trigger: other`.
-- **Token and cost budgets** per bot, from the run records' usage.
+- **Token and cost budgets** per bot, from what its runs used (section 2). A chat run's is worked out on reading and is
+  not in its record, so a budget has to ask `bot-cost` or `TelemetryService`, not the run records.
 
 ## 10. Scheduled jobs became routines
 
