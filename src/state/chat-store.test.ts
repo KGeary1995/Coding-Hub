@@ -207,10 +207,10 @@ describe('chat threads', () => {
     useChatStore.setState({ threads: {} }); chatStarted('s', 'r', true);
     event({ type: 'history', messages: [], results: {}, working: true }); expect(busy()).toBe(true); expect(items().map((item) => item.kind)).toEqual(['notice']);
   });
-  it('keeps what a request says of where it runs and what more it asks for, for its card', () => {
+  it('keeps what a request says of where it runs, what more it asks for and the tool’s own name, for its card', () => {
     const asked = (requestId: string, more: object) => event({ type: 'permission', requestId, toolName: 'Shell', description: '', input: { command: 'ls' }, canAllowEdits: false, ...more });
-    asked('p1', { beyond: true, folders: ['/etc'] }); asked('p2', {});
-    expect(items().find((item) => item.id === 'p1')).toMatchObject({ beyond: true, folders: ['/etc'] }); expect(items().find((item) => item.id === 'p2')).not.toHaveProperty('beyond'); expect(items().find((item) => item.id === 'p2')).not.toHaveProperty('folders');
+    asked('p1', { beyond: true, folders: ['/etc'], tool: 'Bash' }); asked('p2', {});
+    expect(items().find((item) => item.id === 'p1')).toMatchObject({ beyond: true, folders: ['/etc'], tool: 'Bash' }); expect(items().find((item) => item.id === 'p2')).not.toHaveProperty('beyond'); expect(items().find((item) => item.id === 'p2')).not.toHaveProperty('folders');
   });
   it('shows a question answered in another window as answered, with its answers; a Skip or a closed one without (after 1.62.0)', () => {
     const asked = (requestId: string) => event({ type: 'permission', requestId, toolName: 'AskUserQuestion', description: '', input: { questions: [{ question: 'Which colour?', options: [{ label: 'Red' }] }] }, canAllowEdits: false });

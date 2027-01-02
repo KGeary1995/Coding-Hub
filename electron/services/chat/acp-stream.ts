@@ -657,7 +657,7 @@ export class AcpStream implements ChatStream {
     const places = (given: string[]) => given.map((place) => path.resolve(this.options.cwd, place)); const named = places(said.flatMap((one) => FOLDER_KEYS.map((key) => text(one.input[key])).filter(Boolean)));
     const folders = [...new Set([...(named.length ? named : places(['.'])), ...places(said.flatMap((one) => one.paths)).filter(isFolder)])];
     // Any tool's, as its words alone would not say that the folder is not the chat's.
-    const beyond = more || folders.some((folder) => !withinFolder(folder, this.options.cwd));
+    const beyond = more || folders.some((folder) => !withinFolder(folder, path.resolve(this.options.cwd)));
     this.emit({ type: 'permission', requestId, toolName, description: paths.length ? paths.join(', ') : title, input, canAllowEdits: false, ...(beyond ? { beyond: true as const } : {}), ...(folders.some((folder) => folder !== path.resolve(this.options.cwd)) ? { folders } : {}), ...(text(call.toolCallId) ? { toolUseId: text(call.toolCallId) } : {}) });
   }
 }

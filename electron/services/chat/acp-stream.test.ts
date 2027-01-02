@@ -170,6 +170,8 @@ describe('custom agent chat over ACP (AcpStream)', () => {
       expect(ask({ locations: [{ path: outside }] })).toMatchObject({ type: 'permission', toolName: 'List folder', beyond: true, folders: expect.arrayContaining([outside]) });
       const within = ask({ locations: [{ path: inside }] }); expect(within).toMatchObject({ folders: expect.arrayContaining([inside]) }); expect(within).not.toHaveProperty('beyond');
       const none = ask({}); expect(none).not.toHaveProperty('beyond'); expect(none).not.toHaveProperty('folders');
+      // The chat's own folder, however its path is written (on Windows, without its drive).
+      const loose = new AcpStream(() => {}, (event) => events.push(event), { cwd: `${cwd}${path.sep}sub${path.sep}..`, permissions: 'ask' }, { ...AGENT, name: 'Example' }); loose.push(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'session/request_permission', params: { sessionId: 's', toolCall: { toolCallId: 'own', kind: 'read', title: 'List folder', rawInput: {} }, options: [] } }) + '\n'); expect(events.at(-1)).toMatchObject({ toolUseId: 'own' }); expect(events.at(-1)).not.toHaveProperty('beyond');
       // Every key a folder may be under, which the request's words leave to `folders`.
       for (const key of FOLDER_KEYS) expect(ask({ kind: 'execute', title: 'ls', rawInput: { command: 'ls', [key]: outside } }), key).toMatchObject({ toolName: 'Shell', beyond: true, folders: [outside] });
     } finally { fs.rmSync(top, { recursive: true, force: true }); }

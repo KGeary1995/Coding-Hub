@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { askedQuestions, STOP_SAID, toolRequest, type ChatEvent, type ChatImage } from '../../../../shared/chat';
-import { approvalMinutes, APPROVAL_TEXT, BUTTON_STYLE, CATCH_UP_MAX, COMPONENT, discordCommand, discordLevel, discordLevelWords, discordMarker, DISCORD_TURNS_PER_DAY, imageHostAllowed, imageType, INTERACTION, INTERACTION_TOKEN, keptName, LATE_COMMAND_MS, laterId, MAX_BUTTONS, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LABEL, MESSAGE_FLAGS, refusedFile, sentAt, takesDiscord, talksFromDiscord, wholeWords, withDiscordFiles, writingMessage, type DiscordBotSettings, type DiscordCommand, type DiscordLevel } from '../../../../shared/bot-discord';
+import { approvalMinutes, APPROVAL_TEXT, BUTTON_STYLE, CATCH_UP_MAX, COMPONENT, DISCORD_MAX, discordCommand, discordLevel, discordLevelWords, discordMarker, DISCORD_TURNS_PER_DAY, imageHostAllowed, imageType, INTERACTION, INTERACTION_TOKEN, keptName, LATE_COMMAND_MS, laterId, MAX_BUTTONS, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_LABEL, MESSAGE_FLAGS, refusedFile, sentAt, takesDiscord, talksFromDiscord, wholeWords, withDiscordFiles, writingMessage, type DiscordBotSettings, type DiscordCommand, type DiscordLevel } from '../../../../shared/bot-discord';
 import { FILE_LIMIT, MAX_FILES, nameable } from '../../../../shared/attached-files';
 import { pausedWorkWords } from '../../../../shared/bot-teams';
 import { AwakeTimer } from '../../../../shared/awake-time';
@@ -381,11 +381,14 @@ export class DiscordTalk {
     const unsaid = question ? null : event.beyond ? 'asks for more than one command or edit in its folder (another folder, the network or other access)' : !(bot.engine === 'codex' || bot.engine === 'gemini') ? null : event.toolName === 'File changes' && !whole ? 'wants to edit files, but did not say which files' : bot.engine === 'gemini' && !whole ? `wants to use **${plain(event.toolName)}**, but did not say what for` : null;
     if (unsaid) { await this.post(channelId, `**${name}** ${unsaid}. Answer in Trace.`, []).catch(() => null); return; }
     const summary = redactSecrets(question ? question.question : whole || event.description).text; const described = question ? '' : redactSecrets(event.description).text.trim();
-    if (summary.length > APPROVAL_TEXT) { await this.post(channelId, `**${name}** wants to use **${plain(event.toolName)}**, with ${summary.length.toLocaleString('en')} characters that are too long to show here. Answer in Trace.`, []).catch(() => null); return; }
+    const tooLong = async () => { await this.post(channelId, `**${name}** wants to use **${plain(event.toolName)}**, with ${summary.length.toLocaleString('en')} characters that are too long to show here. Answer in Trace.`, []).catch(() => null); };
+    if (summary.length > APPROVAL_TEXT) return tooLong();
     // By its name alone, as Discord is told no path; one outside the bot's own is `beyond`, above.
     const where = question || !event.folders?.length ? '' : `\nIn the folder ${event.folders.map((folder) => `\`${path.basename(folder).replaceAll('`', '')}\``).join(', ')}, inside its own.`;
     const only = question ? '' : event.toolName === 'File changes' ? '\nOnly the files are named here, not what changes in them.' : bot.engine === 'claude' && ['Edit', 'Write', 'MultiEdit'].includes(tool) ? '\nOnly the file is named here; Trace shows the change.' : '';
     const content = question ? `**${name}** asks:\n${block(summary)}` : `**${name}** wants to use **${plain(event.toolName)}**:\n${block(summary)}${described && described !== summary ? `\n${described.slice(0, 300)}` : ''}${where}${only}`;
+    // With its reason and folder, and the line that later says how it went: a message Discord refuses would leave the owner untold.
+    if (content.length > DISCORD_MAX - 150) return tooLong();
     const nonce = randomBytes(16).toString('hex'); const id = (choice: string) => `ap:${nonce}:${choice}`;
     // Claude's alone: Codex's would be "this command, for the session", so it would run unasked in later turns from here; Gemini stays at Ask.
     const edits = event.canAllowEdits && bot.engine !== 'codex' && bot.engine !== 'gemini' && bot.permissions !== undefined && bot.permissions !== 'ask';

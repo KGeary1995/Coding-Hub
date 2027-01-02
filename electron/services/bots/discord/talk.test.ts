@@ -381,6 +381,11 @@ describe('Discord: approvals as buttons', () => {
     const { ops } = await asked('o1', { input: { command: 'npm test', dangerouslyDisableSandbox: true, description: 'Run them', timeout: 60_000 } }); expect(last(ops)!.content).toContain('npm test\n\ndangerouslyDisableSandbox: true'); expect(last(ops)!.content).not.toContain('60000'); expect(last(ops)!.content).not.toContain('Only the');
     chat(permission('o2', { toolName: 'Edit', description: '', input: { file_path: '/w/src/a.ts', old_string: 'one', new_string: 'two' } })); await until(() => /a\.ts/.test(last(ops)?.content ?? '')); expect(last(ops)!.content).toContain('Only the file is named here; Trace shows the change.');
   });
+  it('leaves to Trace one whose whole message is too long for Discord, not only its command', async () => {
+    const { coder } = await coderAsked(permission('l1', { toolName: 'Shell', description: 'Short', input: { command: 'ls' } })); const place = path.join(root, 'App', 'n'.repeat(200));
+    chat(permission('l2', { toolName: 'Shell', description: 'd'.repeat(300), input: { command: 'x'.repeat(1490) }, folders: [place] }), CODER_CHAT); await until(() => /too long to show here. Answer in Trace/.test(last(coder)?.content ?? '')); expect(customIds(last(coder))).toEqual([]);
+    chat(permission('l3', { toolName: 'Shell', description: 'd'.repeat(300), input: { command: 'x'.repeat(1490) } }), CODER_CHAT); await until(() => customIds(last(coder)).length > 0); expect(last(coder)!.content.length).toBeLessThanOrEqual(2000);
+  });
   it('says so for a Codex edit, which names its files alone', async () => {
     const { coder } = await coderAsked(permission('o3', { toolName: 'File changes', description: 'a.ts', input: { files: ['src/a.ts'] } })); expect(last(coder)!.content).toContain('Only the files are named here, not what changes in them.');
   });

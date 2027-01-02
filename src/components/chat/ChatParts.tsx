@@ -161,7 +161,7 @@ export function Permission({ item, agent, engine, answer, quiet = false }: { ite
   if (questions) return <Questions item={item} questions={questions} agent={agent} answer={answer} quiet={quiet} />;
   // An edit is approved seeing what it changes, not only the file's name (the streams pass the tool's input). Any other tool, or one given more than an edit has, seeing all it was given.
   const input = item.input && typeof item.input === 'object' ? item.input : {}; const changes = Object.keys(input).every((key) => EDIT_KEYS.includes(key)) ? toolChanges(input) : null;
-  const summary = changes ? toolSummary(item.toolName, input) : toolRequest(item.toolName, input, engine ? engine === 'claude' : agent === 'Claude');
+  const claude = engine ? engine === 'claude' : agent === 'Claude'; const summary = changes ? toolSummary(item.toolName, input) : toolRequest(claude ? item.tool ?? item.toolName : item.toolName, input, claude);
   return <div className={`chat-permission ${item.answer ?? 'open'}`} role={item.answer || quiet ? undefined : 'alert'}>
     <p><strong>{agent} wants to use {item.toolName}</strong>{item.description && item.description !== summary ? ` · ${item.description}` : ''}</p>
     {summary && <pre>{summary}</pre>}

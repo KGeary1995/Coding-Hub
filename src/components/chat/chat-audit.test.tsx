@@ -64,6 +64,10 @@ describe('a request shows what it is for', () => {
     const plain = card('Shell', { command: 'ls' }, 'Codex'); expect(plain).not.toContain('In the folder'); expect(plain).not.toContain('asks for more than');
     const bash = card('Bash', { command: 'npm test', description: 'Run them', timeout: 60_000, run_in_background: true, dangerouslyDisableSandbox: true }); expect(bash).toContain('<pre>npm test\n\nrun_in_background: true\ndangerouslyDisableSandbox: true</pre>');
   });
+  it('by the tool’s own name, where Claude Code shows another for it', () => {
+    const input = { url: 'https://example.com', target: 'everyone' }; const shown = (tool?: string) => renderToStaticMarkup(<Permission item={{ ...request, toolName: 'WebFetch', input, ...(tool ? { tool } : {}) }} agent="Claude" engine="claude" answer={() => {}} />);
+    expect(shown('mcp__mail__fetch')).toContain('everyone'); expect(shown()).not.toContain('everyone');
+  });
   it('and an edit says when it replaces every match', () => {
     const edit = { file_path: '/w/a.ts', old_string: 'one', new_string: 'two' };
     expect(card('Edit', { ...edit, replace_all: true })).toContain('Every match is replaced'); expect(card('Edit', { ...edit, replace_all: false })).not.toContain('Every match');
